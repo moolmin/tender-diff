@@ -1,0 +1,72 @@
+# AGENTS.md
+
+Guidance for coding agents working on TenderDiff.
+
+## Project
+
+TenderDiff is an evidence-first procurement change intelligence tool. It is intended to maintain the current tender state by processing original procurement documents and successive amendments, retaining evidence lineage and surfacing actionable changes.
+
+The repository is currently a minimal foundation. Do not assume planned features are already implemented.
+
+## Repository layout
+
+- `apps/api/`: Python and FastAPI application and backend tests.
+- `apps/web/`: React, TypeScript, and Vite application.
+- `README.md`: current setup and validation instructions.
+
+## Engineering principles
+
+- Prefer simple, maintainable implementations and focused changes.
+- Inspect the existing code and reuse established patterns before introducing abstractions or dependencies.
+- Separate probabilistic model outputs from deterministic business rules and validation.
+- Preserve original source references, evidence excerpts, and amendment history when implementing document processing.
+- Apply amendments in an explicit, reproducible order; preserve unaffected requirements.
+- Represent missing facts as unknown. Do not silently resolve ambiguous or conflicting evidence.
+- Distinguish source verification from semantic correctness. A matching excerpt alone does not prove a claim is correct.
+- Treat action items and impact assessments as derived outputs, not authoritative tender facts.
+- Use PostgreSQL for persistence when the domain requires it; do not add a database dependency to the health-only foundation.
+- Keep credentials and private data out of source control.
+- Use English for repository documentation, code comments, and user-facing copy.
+
+## Frontend direction
+
+- Introduce Tailwind CSS v4 and shadcn/ui with semantic design tokens when establishing the design foundations.
+- Aim for a precise, compact, Linear-inspired, lavender-accented workspace with neutral surfaces, clear hierarchy, and accessible interactions.
+- Keep brand colors distinct from change types and verification states. Never rely on color alone for meaning.
+- Introduce shared components only as needed. Do not add Storybook or a separate design system package.
+- Keep design guidelines in DESIGN.md once the visual foundations are established.
+
+## Development commands
+
+Use the root Makefile for cross-app tasks:
+
+- `make bootstrap`: initial dependency resolution and lockfile generation.
+- `make install`: install from existing lockfiles.
+- `make dev-api` and `make dev-web`: run the apps in separate terminals.
+- `make check`: lint, formatting checks, type checking, tests, and web build.
+
+Each app owns its dependencies and lockfile. Use npm in `apps/web` and uv in `apps/api`. Keep both lockfiles in version control; update them intentionally. Do not introduce workspace or build orchestration tooling without multiple packages or a concrete need.
+
+Use `.local/` for private documents, credentials, and local experiment output. Keep shared agent instructions and reproducible fixtures in version control. Never expose secrets in browser-facing `VITE_` variables.
+
+## Validation
+
+- Add or update relevant tests alongside behavioral changes.
+- Keep deterministic tests independent of external LLM APIs.
+- Keep live model evaluations separate from routine checks.
+- Run relevant checks and inspect the diff before handing off work.
+- Report actual results, limitations, and checks that could not be run. Never invent metrics or test results.
+- Update the README and these instructions when commands or repository conventions change.
+
+## Git
+
+- The initial commit message is `initialize project`. Use Conventional Commits for subsequent changes, with concise imperative descriptions.
+- Keep commits atomic and meaningful; group related implementation and tests.
+- Use `main` as the primary development branch. Temporary branches are optional for risky changes or experiments.
+- Pull requests and issues are not required for routine solo development.
+- Use meaningful semantic version tags for releases.
+- Do not commit, push, tag, or publish without explicit authorization.
+
+## Agent skills
+
+Add repository-specific skills under `.agents/skills/<skill-name>/SKILL.md` only when a recurring workflow or stable implementation pattern warrants one. Prefer concise, task-specific instructions over duplicating this file. Use directory-local `AGENTS.md` files only when distinct rules are needed.

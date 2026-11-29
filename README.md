@@ -1,0 +1,84 @@
+# TenderDiff
+
+Evidence-first procurement change intelligence.
+
+TenderDiff aims to maintain an auditable view of a tender as original procurement documents and successive amendments evolve. It identifies meaningful changes, preserves source evidence, and surfaces actionable information without treating unsupported interpretations as authoritative facts.
+
+## Status
+
+Early development. The foundation contains a minimal web application and API health endpoint. Document ingestion, AI extraction, evidence verification, sequential reconciliation, persistence, and evaluation are not implemented yet.
+
+## Getting started
+
+### Prerequisites
+
+- Node.js 22.12+ and npm (Node 22 LTS recommended)
+- Python 3.12 (managed by uv if necessary)
+- [uv](https://docs.astral.sh/uv/)
+- GNU Make (optional; the app-level commands below can be used directly)
+
+### Install dependencies
+
+From the repository root, use `make bootstrap` for the initial setup if lockfiles are not present. This resolves dependencies and creates `apps/web/package-lock.json` and `apps/api/uv.lock`. Commit both lockfiles. After they are committed, use `make install` for reproducible installs.
+
+Equivalent commands for the initial setup:
+
+```sh
+(cd apps/web && npm install)
+(cd apps/api && uv sync)
+```
+
+For subsequent checkouts, use `npm ci` and `uv sync --locked` in their respective directories. Update lockfiles deliberately when dependencies change.
+
+### Run locally
+
+Run the following commands in separate terminals, from the repository root:
+
+```sh
+make dev-api
+```
+
+```sh
+make dev-web
+```
+
+Without Make, run `uv run --locked uvicorn app.main:app --reload --host 127.0.0.1 --port 8000` from `apps/api` and `npm run dev` from `apps/web`.
+
+Open [http://localhost:5173](http://localhost:5173). The development server proxies `/api` requests to the local API, and the page displays the API connection status.
+
+- Health: [http://127.0.0.1:8000/api/health](http://127.0.0.1:8000/api/health)
+- API docs: [http://127.0.0.1:8000/docs](http://127.0.0.1:8000/docs)
+
+No credentials, database, or model API key are required. To override the browser-facing API base URL, copy `.env.example` to `.env` at the repository root. Variables prefixed with `VITE_` are public browser configuration; never place secrets in them. The local Vite proxy is not a production deployment configuration.
+
+## Development
+
+| Command | Purpose |
+| --- | --- |
+| `make lint` | Lint both apps |
+| `make format` | Format both apps |
+| `make format-check` | Check formatting |
+| `make typecheck` | Type-check the web app |
+| `make test` | Run backend tests |
+| `make build` | Build the web app |
+| `make check` | Run all validation checks |
+
+Make is a convenience layer. The native commands remain available in each app: `npm run lint`, `npm run format:check`, `npm run typecheck`, and `npm run build` in `apps/web`; `uv run --locked ruff check .`, `uv run --locked ruff format --check .`, and `uv run --locked pytest` in `apps/api`.
+
+## Repository layout
+
+```text
+apps/
+  api/    FastAPI application and backend tests
+  web/    React and TypeScript application
+```
+
+Each app owns its manifest and lockfile. The root Makefile provides shared commands without coupling the package managers. Keep local procurement documents, secrets, and experimental output in the ignored `.local/` directory. Only publish fixtures with appropriate rights and no private information.
+
+## Technology direction
+
+The foundation uses React, TypeScript, Vite, FastAPI, Pydantic, and pytest. PostgreSQL, Tailwind CSS v4, shadcn/ui, document intelligence, and evaluation will be introduced incrementally.
+
+## License
+
+[MIT](LICENSE)

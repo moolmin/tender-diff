@@ -1,0 +1,50 @@
+# Dependencies and virtual environments
+node_modules/
+.venv/
+
+# JavaScript build output and caches
+/apps/web/dist/
+/apps/web/dist-ssr/
+*.tsbuildinfo
+.eslintcache
+.npm/
+
+# Python bytecode, build output, and tool caches
+__pycache__/
+*.py[cod]
+*.egg-info/
+/apps/api/build/
+/apps/api/dist/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+
+# Test and coverage output
+coverage/
+.coverage
+.coverage.*
+htmlcov/
+playwright-report/
+test-results/
+
+# Local environment files (track sanitized examples)
+.env
+.env.*
+!.env.example
+!.env.*.example
+.envrc
+
+# Local data and credentials kept outside tracked fixtures
+/.local/
+
+# Debug logs
+npm-debug.log*
+
+# Machine-local agent settings
+AGENTS.override.md
+.claude/settings.local.json
+.claude/worktrees/
+
+# Operating system files
+.DS_Store
+Thumbs.db
