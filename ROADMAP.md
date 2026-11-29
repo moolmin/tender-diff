@@ -13,10 +13,10 @@ TenderDiff is developed incrementally, with an emphasis on reliable procurement 
 
 ### Phase 1 — Development Infrastructure
 
-- [ ] Verify dependency lockfiles
-- [ ] Validate local development commands
-- [ ] Configure GitHub Actions
-- [ ] Establish automated quality checks
+- [x] Verify dependency lockfiles
+- [x] Validate local development commands
+- [x] Configure GitHub Actions
+- [x] Establish automated quality checks
 
 ### Phase 2 — Product Design
 
