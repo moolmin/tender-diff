@@ -23,7 +23,7 @@ TenderDiff is developed incrementally, with an emphasis on reliable procurement 
 - [x] Define product scope and target users
 - [x] Define core user flows
 - [x] Establish information architecture
-- [ ] Define visual direction and design guidelines
+- [x] Define visual direction and design guidelines
 
 ### Phase 3 — Design System
 

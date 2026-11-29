@@ -35,6 +35,7 @@ The repository is currently a minimal foundation. Do not assume planned features
 - Keep brand colors distinct from change types and verification states. Never rely on color alone for meaning.
 - Introduce shared components only as needed. Do not add Storybook or a separate design system package.
 - Keep design guidelines in DESIGN.md once the visual foundations are established.
+- Follow [DESIGN.md](DESIGN.md) for the visual direction and frontend styling conventions.
 
 ## Development commands
 
