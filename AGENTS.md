@@ -70,3 +70,15 @@ Use `.local/` for private documents, credentials, and local experiment output. K
 ## Agent skills
 
 Add repository-specific skills under `.agents/skills/<skill-name>/SKILL.md` only when a recurring workflow or stable implementation pattern warrants one. Prefer concise, task-specific instructions over duplicating this file. Use directory-local `AGENTS.md` files only when distinct rules are needed.
+
+## Roadmap Maintenance
+
+- Read `ROADMAP.md` before starting a new task.
+- Use the roadmap to identify the current milestone and development priorities.
+- Keep roadmap items synchronized with the actual implementation.
+- Mark an item as complete only when its acceptance criteria have been met and relevant validation has passed.
+- Update `ROADMAP.md` as part of the same commit as the corresponding implementation.
+- Leave unrelated roadmap items unchanged.
+- Update the roadmap when scope, requirements, or technical decisions change.
+- Do not mark incomplete or unverified work as completed.
+- Do not create separate commits solely for routine checklist updates.

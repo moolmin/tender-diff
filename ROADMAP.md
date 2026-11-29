@@ -1,0 +1,108 @@
+# Roadmap
+
+TenderDiff is developed incrementally, with an emphasis on reliable procurement intelligence, verifiable evidence, and a refined product experience.
+
+## v0.1.0 — Initial Release
+
+### Phase 0 — Project Foundation
+
+- [x] Initialize repository
+- [x] Set up frontend and backend applications
+- [x] Establish development tooling
+- [x] Add repository-level agent instructions
+
+### Phase 1 — Development Infrastructure
+
+- [ ] Verify dependency lockfiles
+- [ ] Validate local development commands
+- [ ] Configure GitHub Actions
+- [ ] Establish automated quality checks
+
+### Phase 2 — Product Design
+
+- [ ] Define product scope and target users
+- [ ] Define core user flows
+- [ ] Establish information architecture
+- [ ] Define visual direction and design guidelines
+
+### Phase 3 — Design System
+
+- [ ] Configure Tailwind CSS v4
+- [ ] Initialize shadcn/ui
+- [ ] Establish lavender brand and semantic design tokens
+- [ ] Configure typography and icons
+- [ ] Implement application shell
+- [ ] Establish reusable UI patterns
+
+### Phase 4 — Domain & Persistence
+
+- [ ] Define tender domain models
+- [ ] Configure PostgreSQL
+- [ ] Establish database migrations
+- [ ] Create initial procurement fixtures
+
+### Phase 5 — Document Intelligence
+
+- [ ] Implement document upload
+- [ ] Extract page-level document content
+- [ ] Implement structured LLM extraction
+- [ ] Normalize tender requirements
+
+### Phase 6 — Evidence & Reconciliation
+
+- [ ] Persist source evidence and lineage
+- [ ] Implement deterministic evidence verification
+- [ ] Apply sequential amendments
+- [ ] Derive current tender state
+- [ ] Detect ambiguous and conflicting requirements
+
+### Phase 7 — Analysis Engine
+
+- [ ] Identify material changes
+- [ ] Generate evidence-backed change summaries
+- [ ] Derive actionable change items
+
+### Phase 8 — Product Experience
+
+- [ ] Implement tender workspace
+- [ ] Integrate backend APIs
+- [ ] Display current tender state
+- [ ] Implement amendment timeline
+- [ ] Implement evidence inspector
+- [ ] Display review states and action items
+- [ ] Handle loading, empty, and error states
+
+### Phase 9 — Evaluation & Reliability
+
+- [ ] Create annotated evaluation datasets
+- [ ] Implement LLM-only baseline
+- [ ] Evaluate extraction accuracy
+- [ ] Evaluate amendment reconciliation
+- [ ] Measure evidence grounding
+- [ ] Measure latency and cost
+- [ ] Cover critical failure cases
+- [ ] Publish evaluation results and limitations
+
+### Phase 10 — Release
+
+- [ ] Document architecture and engineering decisions
+- [ ] Finalize README and quickstart
+- [ ] Record product demo
+- [ ] Complete release validation
+- [ ] Publish v0.1.0
+
+## Future Considerations
+
+- [ ] Vendor-specific impact analysis
+- [ ] Extended document format support
+- [ ] Automated amendment monitoring
+- [ ] Expanded evaluation datasets
+- [ ] Dark mode
+
+## Development Notes
+
+- Introduce repository-local agent skills when reusable development patterns emerge.
+- Add regression tests alongside behavioral changes.
+- Complete and validate each logical change before marking it as done.
+- Keep the roadmap flexible as implementation reveals new requirements.
+- Prioritize a working end-to-end product over unnecessary infrastructure.
