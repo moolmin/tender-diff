@@ -10,40 +10,55 @@ import {
   SidebarMenu,
   SidebarMenuButton,
   SidebarMenuItem,
+  useSidebar,
 } from '@/components/ui/sidebar';
 
-const navigation = [
+export const appNavigation = [
   { label: 'Tenders', to: '/tenders', icon: Files },
   { label: 'Evaluations', to: '/evaluations', icon: ClipboardCheck },
 ] as const;
 
 export function AppSidebar() {
   const pathname = useRouterState({ select: (state) => state.location.pathname });
+  const { isMobile, setOpenMobile } = useSidebar();
 
   return (
     <Sidebar collapsible="icon" variant="inset">
-      <SidebarHeader className="h-12 justify-center px-3">
-        <Link to="/tenders" className="flex items-center gap-2.5 rounded-md px-1 py-1.5">
-          <span className="flex-center size-7 shrink-0 rounded-md bg-sidebar-accent text-sidebar-accent-foreground">
+      <SidebarHeader className="h-12 justify-center px-3 group-data-[collapsible=icon]:px-2">
+        <Link
+          to="/tenders"
+          className="flex h-8 items-center gap-2 rounded-md px-2 focus-visible:ring-2 focus-visible:ring-sidebar-ring focus-visible:outline-none"
+        >
+          <span className="flex-center size-4 shrink-0 text-primary">
             <Files aria-hidden="true" className="size-4 stroke-[1.75]" />
           </span>
-          <span className="truncate text-sm font-semibold tracking-tight">TenderDiff</span>
+          <span className="truncate text-sm font-semibold tracking-tight group-data-[collapsible=icon]:hidden">
+            TenderDiff
+          </span>
         </Link>
       </SidebarHeader>
-      <SidebarContent className="pt-2">
+      <SidebarContent className="pt-3">
         <SidebarGroup>
-          <SidebarGroupLabel>Workspace</SidebarGroupLabel>
+          <SidebarGroupLabel className="h-7 px-3 text-[11px]">Workspace</SidebarGroupLabel>
           <SidebarGroupContent>
             <SidebarMenu>
-              {navigation.map(({ label, to, icon: Icon }) => (
+              {appNavigation.map(({ label, to, icon: Icon }) => (
                 <SidebarMenuItem key={to}>
-                  <SidebarMenuButton asChild isActive={pathname === to} tooltip={label}>
+                  <SidebarMenuButton
+                    asChild
+                    isActive={pathname === to}
+                    tooltip={label}
+                    className="px-3 hover:bg-muted hover:text-sidebar-foreground data-[active=true]:bg-sidebar-accent"
+                  >
                     <Link
                       to={to}
                       activeOptions={{ exact: true }}
                       aria-current={pathname === to ? 'page' : undefined}
+                      onClick={() => {
+                        if (isMobile) setOpenMobile(false);
+                      }}
                     >
-                      <Icon aria-hidden="true" />
+                      <Icon aria-hidden="true" className="stroke-[1.75]" />
                       <span>{label}</span>
                     </Link>
                   </SidebarMenuButton>

@@ -72,8 +72,8 @@ function SheetContent({
         {showCloseButton && (
           <SheetPrimitive.Close
             className={cn(
-              'absolute top-4 right-4 rounded-xs opacity-70 ring-offset-background transition-opacity',
-              'hover:opacity-100 focus:ring-2 focus:ring-ring focus:ring-offset-2 focus:outline-hidden',
+              'absolute top-2 right-2 grid size-11 place-items-center rounded-md opacity-70 ring-offset-background transition-opacity',
+              'hover:bg-accent hover:opacity-100 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:outline-hidden',
               'disabled:pointer-events-none data-[state=open]:bg-secondary',
             )}
           >
