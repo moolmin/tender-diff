@@ -1,6 +1,8 @@
 import os
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, date, datetime
 from decimal import Decimal
+from threading import Barrier
 from uuid import uuid4
 
 import pytest
@@ -33,6 +35,33 @@ from app.db.models import (
     TenderStateChange,
     TenderStateRecord,
     TenderStateRequirement,
+)
+from app.db.repositories import (
+    AmendmentRepository,
+    EvidenceRepository,
+    FactRepository,
+    RepositoryIntegrityError,
+    ReviewIssueRepository,
+    SourceDocumentRepository,
+    TenderRepository,
+    TenderStateRepository,
+)
+from app.domain.models import (
+    AcceptedFact,
+    ChangeRecord,
+    DateValue,
+    DocumentKind,
+    EvidenceLocation,
+    EvidenceSpan,
+    ExtractedFact,
+    OperationKind,
+    Requirement,
+    ReviewIssue,
+    SourceDocument,
+    Tender,
+    TenderState,
+    UpdateRequirement,
+    VerificationResult,
 )
 
 pytestmark = pytest.mark.integration
@@ -100,6 +129,7 @@ def test_procurement_schema_migration_constraints_and_history(migrated_schema) -
     with engine.connect() as connection:
         assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "c91a5c8e32df"
     command.check(alembic)
+
     with engine.connect() as connection:
         tables = set(
             connection.scalars(
@@ -735,3 +765,534 @@ def test_procurement_schema_migration_constraints_and_history(migrated_schema) -
     with engine.connect() as connection:
         assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "c91a5c8e32df"
     command.check(alembic)
+
+
+def test_domain_repositories_persist_validated_tender_and_evidence_fact(migrated_schema) -> None:
+    engine, _ = migrated_schema
+    tender_id, document_id, evidence_id, state_id = (uuid4() for _ in range(4))
+    now = datetime(2026, 1, 1, tzinfo=UTC)
+    tender = Tender(id=tender_id, title="Repository test", created_at=now)
+    document = SourceDocument(
+        id=document_id,
+        tender_id=tender_id,
+        kind=DocumentKind.ORIGINAL,
+        filename="rfp.pdf",
+        content_sha256="a" * 64,
+    )
+    evidence = EvidenceSpan(
+        id=evidence_id,
+        tender_id=tender_id,
+        source_document_id=document_id,
+        quote="Deadline is February 1.",
+        location=EvidenceLocation(page=1),
+    )
+    accepted = AcceptedFact(
+        tender_id=tender_id,
+        field_name="deadline",
+        value=DateValue(value=date(2026, 2, 1)),
+        evidence_ids=(evidence_id,),
+    )
+
+    with Session(engine) as session, session.begin():
+        TenderRepository(session).add(tender)
+        SourceDocumentRepository(session).add(document)
+        EvidenceRepository(session).add(evidence)
+        state = TenderState(
+            id=state_id,
+            tender_id=tender_id,
+            version=1,
+            as_of_order=0,
+            requirements=(),
+            accepted_facts=(accepted,),
+        )
+        TenderStateRepository(session).append(state, revision_ids={})
+
+    with Session(engine) as session:
+        assert TenderRepository(session).get(tender_id) == tender
+        restored = TenderStateRepository(session).get(tender_id)
+        assert restored is not None
+        assert restored.accepted_facts == (accepted,)
+
+
+def test_candidate_persistence_deduplicates_repeated_evidence_ids(migrated_schema) -> None:
+    engine, _ = migrated_schema
+    tender_id, document_id, evidence_id, candidate_id = (uuid4() for _ in range(4))
+    now = datetime(2026, 1, 1, tzinfo=UTC)
+    tender = Tender(id=tender_id, title="Candidate", created_at=now)
+    document = SourceDocument(
+        id=document_id,
+        tender_id=tender_id,
+        kind=DocumentKind.ORIGINAL,
+        filename="rfp.pdf",
+        content_sha256="a" * 64,
+    )
+    evidence = EvidenceSpan(
+        id=evidence_id,
+        tender_id=tender_id,
+        source_document_id=document_id,
+        quote="Deadline is February 1.",
+        location=EvidenceLocation(page=1),
+    )
+    candidate = ExtractedFact(
+        id=candidate_id,
+        tender_id=tender_id,
+        source_document_id=document_id,
+        field_name="deadline",
+        value=DateValue(value=date(2026, 2, 1)),
+        evidence_ids=(evidence_id, evidence_id),
+        verification=VerificationResult(
+            source_match="matched",
+            structural_validation="valid",
+            semantic_status="uncertain",
+        ),
+    )
+    with Session(engine) as session, session.begin():
+        TenderRepository(session).add(tender)
+        SourceDocumentRepository(session).add(document)
+        EvidenceRepository(session).add(evidence)
+        FactRepository(session).add_candidate(candidate)
+
+    with Session(engine) as session:
+        restored = FactRepository(session).get_candidate(tender_id, candidate_id)
+        assert restored is not None
+        assert restored.evidence_ids == (evidence_id,)
+
+
+def test_state_append_persists_applied_changes_atomically(migrated_schema) -> None:
+    engine, _ = migrated_schema
+    tender_id, original_id, amendment_id, original_evidence_id, amendment_evidence_id = (
+        uuid4() for _ in range(5)
+    )
+    state1_id, state2_id, requirement_id, revision1_id, revision2_id, operation_id, change_id = (
+        uuid4() for _ in range(7)
+    )
+    now = datetime(2026, 1, 1, tzinfo=UTC)
+    tender = Tender(id=tender_id, title="Applied change", created_at=now)
+    original = SourceDocument(
+        id=original_id,
+        tender_id=tender_id,
+        kind=DocumentKind.ORIGINAL,
+        filename="rfp.pdf",
+        content_sha256="a" * 64,
+    )
+    amendment = SourceDocument(
+        id=amendment_id,
+        tender_id=tender_id,
+        kind=DocumentKind.AMENDMENT,
+        filename="amendment.pdf",
+        content_sha256="b" * 64,
+        amendment_order=1,
+    )
+    initial_evidence = EvidenceSpan(
+        id=original_evidence_id,
+        tender_id=tender_id,
+        source_document_id=original_id,
+        quote="Deadline is February 1.",
+        location=EvidenceLocation(page=1),
+    )
+    change_evidence = EvidenceSpan(
+        id=amendment_evidence_id,
+        tender_id=tender_id,
+        source_document_id=amendment_id,
+        quote="Deadline is February 15.",
+        location=EvidenceLocation(page=1),
+    )
+    initial = Requirement(
+        id=requirement_id,
+        tender_id=tender_id,
+        name="deadline",
+        value=DateValue(value=date(2026, 2, 1)),
+        evidence_ids=(original_evidence_id,),
+    )
+    updated = initial.model_copy(
+        update={
+            "value": DateValue(value=date(2026, 2, 15)),
+            "evidence_ids": (amendment_evidence_id,),
+        }
+    )
+    state1 = TenderState(
+        id=state1_id,
+        tender_id=tender_id,
+        version=1,
+        as_of_order=0,
+        requirements=(initial,),
+    )
+    state2 = TenderState(
+        id=state2_id,
+        tender_id=tender_id,
+        version=2,
+        as_of_order=1,
+        requirements=(updated,),
+        applied_change_ids=(change_id,),
+    )
+    operation = UpdateRequirement(
+        id=operation_id,
+        tender_id=tender_id,
+        source_document_id=amendment_id,
+        evidence_ids=(amendment_evidence_id,),
+        kind=OperationKind.UPDATE,
+        target_requirement_id=requirement_id,
+        new_value=updated.value,
+    )
+    change = ChangeRecord(
+        id=change_id,
+        tender_id=tender_id,
+        source_document_id=amendment_id,
+        operation_id=operation_id,
+        requirement_id=requirement_id,
+        kind=OperationKind.UPDATE,
+        previous_value=initial.value,
+        new_value=updated.value,
+        evidence_ids=(amendment_evidence_id,),
+        from_state_id=state1_id,
+        to_state_id=state2_id,
+    )
+
+    with Session(engine) as session, session.begin():
+        TenderRepository(session).add(tender)
+        SourceDocumentRepository(session).add(original)
+        SourceDocumentRepository(session).add(amendment)
+        EvidenceRepository(session).add(initial_evidence)
+        EvidenceRepository(session).add(change_evidence)
+        TenderStateRepository(session).append(
+            state1,
+            revision_ids={requirement_id: revision1_id},
+            revision_sources={requirement_id: original_id},
+        )
+        AmendmentRepository(session).add_operation(operation)
+        with pytest.raises(RepositoryIntegrityError, match="applied-change IDs"):
+            TenderStateRepository(session).append(
+                state2,
+                revision_ids={requirement_id: revision2_id},
+                revision_sources={requirement_id: amendment_id},
+                changes=(change.model_copy(update={"id": uuid4()}),),
+            )
+        with pytest.raises(RepositoryIntegrityError, match="does not match"):
+            TenderStateRepository(session).append(
+                state2,
+                revision_ids={requirement_id: revision1_id},
+                changes=(change,),
+            )
+        assert session.get(TenderStateRecord, state2_id) is None
+        TenderStateRepository(session).append(
+            state2,
+            revision_ids={requirement_id: revision2_id},
+            revision_sources={requirement_id: amendment_id},
+            changes=(change,),
+        )
+
+    with Session(engine) as session:
+        assert TenderStateRepository(session).get(tender_id, version=1) == state1
+        assert TenderStateRepository(session).get(tender_id, version=2) == state2
+        assert AmendmentRepository(session).get_change(tender_id, change_id) == change
+
+
+def test_accepted_fact_write_rejects_missing_and_cross_tender_evidence_atomically(
+    migrated_schema,
+) -> None:
+    engine, _ = migrated_schema
+    tender_id, other_tender_id, document_id, other_document_id, state_id = (
+        uuid4() for _ in range(5)
+    )
+    evidence_id, foreign_evidence_id, missing_evidence_id = (uuid4() for _ in range(3))
+    now = datetime(2026, 1, 1, tzinfo=UTC)
+    with Session(engine) as session, session.begin():
+        session.add_all(
+            [
+                TenderRecord(id=tender_id, title="A", created_at=now),
+                TenderRecord(id=other_tender_id, title="B", created_at=now),
+                SourceDocumentRecord(
+                    id=document_id,
+                    tender_id=tender_id,
+                    kind="original",
+                    filename="a.pdf",
+                    content_sha256="a" * 64,
+                ),
+                SourceDocumentRecord(
+                    id=other_document_id,
+                    tender_id=other_tender_id,
+                    kind="original",
+                    filename="b.pdf",
+                    content_sha256="b" * 64,
+                ),
+                EvidenceSpanRecord(
+                    id=evidence_id,
+                    tender_id=tender_id,
+                    source_document_id=document_id,
+                    quote="Evidence A",
+                ),
+                EvidenceSpanRecord(
+                    id=foreign_evidence_id,
+                    tender_id=other_tender_id,
+                    source_document_id=other_document_id,
+                    quote="Evidence B",
+                ),
+                TenderStateRecord(id=state_id, tender_id=tender_id, version=1, as_of_order=0),
+            ]
+        )
+
+    with Session(engine) as session, session.begin():
+        repository = FactRepository(session)
+        invalid_facts = (
+            AcceptedFact(
+                tender_id=tender_id,
+                field_name="missing",
+                value=DateValue(value=date(2026, 2, 1)),
+                evidence_ids=(missing_evidence_id,),
+            ),
+            AcceptedFact(
+                tender_id=tender_id,
+                field_name="foreign",
+                value=DateValue(value=date(2026, 2, 1)),
+                evidence_ids=(foreign_evidence_id,),
+            ),
+        )
+        for fact in invalid_facts:
+            with pytest.raises(RepositoryIntegrityError):
+                repository.add_accepted(state_id, fact)
+        accepted = AcceptedFact(
+            tender_id=tender_id,
+            field_name="valid",
+            value=DateValue(value=date(2026, 2, 1)),
+            evidence_ids=(evidence_id,),
+        )
+        repository.add_accepted(state_id, accepted)
+
+    with Session(engine) as session:
+        assert (
+            session.scalar(
+                select(AcceptedFactRecord.id).where(
+                    AcceptedFactRecord.field_name.in_(["missing", "foreign"])
+                )
+            )
+            is None
+        )
+        assert (
+            session.scalar(
+                select(AcceptedFactEvidence.evidence_id).where(
+                    AcceptedFactEvidence.fact_id == accepted.id
+                )
+            )
+            == evidence_id
+        )
+
+
+def test_snapshot_revisions_are_explicit_and_later_revisions_are_rejected(migrated_schema) -> None:
+    engine, _ = migrated_schema
+    tender_id, document_id, evidence_id, state1_id, state2_id, state3_id = (
+        uuid4() for _ in range(6)
+    )
+    requirement_id, revision1_id, revision2_id = (uuid4() for _ in range(3))
+    now = datetime(2026, 1, 1, tzinfo=UTC)
+    with Session(engine) as session, session.begin():
+        session.add_all(
+            [
+                TenderRecord(id=tender_id, title="Chronology", created_at=now),
+                SourceDocumentRecord(
+                    id=document_id,
+                    tender_id=tender_id,
+                    kind="original",
+                    filename="rfp.pdf",
+                    content_sha256="a" * 64,
+                ),
+                EvidenceSpanRecord(
+                    id=evidence_id,
+                    tender_id=tender_id,
+                    source_document_id=document_id,
+                    quote="Deadline",
+                ),
+            ]
+        )
+
+    requirement = Requirement(
+        id=requirement_id,
+        tender_id=tender_id,
+        name="deadline",
+        value=DateValue(value=date(2026, 2, 1)),
+        evidence_ids=(evidence_id,),
+    )
+    repository_state1 = TenderState(
+        id=state1_id,
+        tender_id=tender_id,
+        version=1,
+        as_of_order=0,
+        requirements=(requirement,),
+    )
+    with Session(engine) as session, session.begin():
+        TenderStateRepository(session).append(
+            repository_state1,
+            revision_ids={requirement_id: revision1_id},
+            revision_sources={requirement_id: document_id},
+        )
+
+    requirement2 = requirement.model_copy(update={"value": DateValue(value=date(2026, 2, 15))})
+    repository_state2 = TenderState(
+        id=state2_id,
+        tender_id=tender_id,
+        version=2,
+        as_of_order=1,
+        requirements=(requirement2,),
+    )
+    with Session(engine) as session, session.begin():
+        TenderStateRepository(session).append(
+            repository_state2,
+            revision_ids={requirement_id: revision2_id},
+            revision_sources={requirement_id: document_id},
+        )
+
+    repository_state3 = TenderState(
+        id=state3_id,
+        tender_id=tender_id,
+        version=3,
+        as_of_order=2,
+        requirements=(requirement,),
+    )
+    with Session(engine) as session, session.begin():
+        TenderStateRepository(session).append(
+            repository_state3,
+            revision_ids={requirement_id: revision1_id},
+        )
+
+    # Simulate legacy/direct SQL corruption: a revision has a later recorded introduction state.
+    later_state_id, later_revision_id = uuid4(), uuid4()
+    with Session(engine) as session, session.begin():
+        session.add(
+            TenderStateRecord(id=later_state_id, tender_id=tender_id, version=5, as_of_order=4)
+        )
+        session.flush()
+        session.add(
+            RequirementRevision(
+                id=later_revision_id,
+                tender_id=tender_id,
+                requirement_id=requirement_id,
+                introduced_in_state_id=later_state_id,
+                source_document_id=document_id,
+                name=requirement.name,
+                value={"kind": "date", "value": "2026-02-01"},
+            )
+        )
+        session.add(
+            RequirementRevisionEvidence(
+                revision_id=later_revision_id,
+                evidence_id=evidence_id,
+                tender_id=tender_id,
+            )
+        )
+
+    earlier_attempt = TenderState(
+        id=uuid4(),
+        tender_id=tender_id,
+        version=4,
+        as_of_order=3,
+        requirements=(requirement,),
+    )
+    with Session(engine) as session:
+        with pytest.raises(RepositoryIntegrityError, match="later requirement revision"):
+            TenderStateRepository(session).append(
+                earlier_attempt,
+                revision_ids={requirement_id: later_revision_id},
+            )
+        session.rollback()
+
+    with Session(engine) as session:
+        assert session.get(TenderStateRecord, earlier_attempt.id) is None
+        assert (
+            session.scalar(
+                select(TenderStateRequirement.state_id).where(
+                    TenderStateRequirement.state_id == earlier_attempt.id
+                )
+            )
+            is None
+        )
+        assert TenderStateRepository(session).get(tender_id, version=1) == repository_state1
+        assert TenderStateRepository(session).get(tender_id, version=2) == repository_state2
+        assert TenderStateRepository(session).get(tender_id, version=3) == repository_state3
+
+
+def test_unresolved_proposal_and_review_issue_round_trip(migrated_schema) -> None:
+    engine, _ = migrated_schema
+    tender_id, document_id, evidence_id = (uuid4() for _ in range(3))
+    now = datetime(2026, 1, 1, tzinfo=UTC)
+    with Session(engine) as session, session.begin():
+        session.add_all(
+            [
+                TenderRecord(id=tender_id, title="Review", created_at=now),
+                SourceDocumentRecord(
+                    id=document_id,
+                    tender_id=tender_id,
+                    kind="amendment",
+                    filename="amendment.pdf",
+                    content_sha256="a" * 64,
+                    amendment_order=None,
+                ),
+                EvidenceSpanRecord(
+                    id=evidence_id,
+                    tender_id=tender_id,
+                    source_document_id=document_id,
+                    quote="The amended deadline is stated here.",
+                ),
+            ]
+        )
+    operation = UpdateRequirement(
+        tender_id=tender_id,
+        source_document_id=document_id,
+        evidence_ids=(evidence_id,),
+        kind=OperationKind.UPDATE,
+        target_requirement_id=None,
+        new_value=DateValue(value=date(2026, 2, 15)),
+    )
+    issue = ReviewIssue(
+        tender_id=tender_id,
+        kind="unresolved_target",
+        description="The amendment target is unclear.",
+        source_document_ids=(document_id,),
+        evidence_ids=(evidence_id,),
+        operation_id=operation.id,
+    )
+    with Session(engine) as session, session.begin():
+        AmendmentRepository(session).add_operation(operation)
+        ReviewIssueRepository(session).add(issue)
+    with Session(engine) as session:
+        assert AmendmentRepository(session).get_operation(tender_id, operation.id) == operation
+        assert ReviewIssueRepository(session).list_unresolved(tender_id) == (issue,)
+
+
+def test_concurrent_state_appends_serialize_per_tender(migrated_schema) -> None:
+    engine, _ = migrated_schema
+    tender_id = uuid4()
+    with Session(engine) as session, session.begin():
+        session.add(
+            TenderRecord(
+                id=tender_id,
+                title="Concurrent appends",
+                created_at=datetime(2026, 1, 1, tzinfo=UTC),
+            )
+        )
+    barrier = Barrier(2)
+
+    def append_state() -> bool:
+        state = TenderState(
+            tender_id=tender_id,
+            version=1,
+            as_of_order=0,
+            requirements=(),
+        )
+        barrier.wait()
+        try:
+            with Session(engine) as session, session.begin():
+                TenderStateRepository(session).append(state, revision_ids={})
+            return True
+        except RepositoryIntegrityError:
+            return False
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        outcomes = list(executor.map(lambda _: append_state(), range(2)))
+
+    assert sorted(outcomes) == [False, True]
+    with Session(engine) as session:
+        assert (
+            session.scalar(
+                select(TenderStateRecord.id).where(TenderStateRecord.tender_id == tender_id)
+            )
+            is not None
+        )

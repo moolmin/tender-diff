@@ -1,0 +1,830 @@
+"""Domain-oriented PostgreSQL repositories.
+
+Repositories accept a caller-owned Session, flush but never commit, and leave the
+transaction boundary to the service or endpoint coordinating the logical write.
+"""
+
+import json
+from collections.abc import Mapping
+from typing import Any
+from uuid import UUID
+
+from pydantic import TypeAdapter, ValidationError
+from sqlalchemy import case, select
+from sqlalchemy.orm import Session
+
+from app.db.models import (
+    AcceptedFactEvidence,
+    AcceptedFactRecord,
+    AmendmentOperationEvidence,
+    AmendmentOperationRecord,
+    ChangeEvidence,
+    ChangeRecordORM,
+    EvidenceSpanRecord,
+    ExtractedFactEvidence,
+    ExtractedFactRecord,
+    RequirementIdentity,
+    RequirementRevision,
+    RequirementRevisionEvidence,
+    ReviewIssueEvidence,
+    ReviewIssueRecord,
+    ReviewIssueSourceDocument,
+    SourceDocumentRecord,
+    TenderRecord,
+    TenderStateChange,
+    TenderStateRecord,
+    TenderStateRequirement,
+)
+from app.domain.models import (
+    AcceptedFact,
+    AddRequirement,
+    AmendmentOperation,
+    ChangeRecord,
+    DocumentKind,
+    EvidenceLocation,
+    EvidenceSpan,
+    ExtractedFact,
+    OperationKind,
+    ProcurementValue,
+    Requirement,
+    ReviewIssue,
+    SourceDocument,
+    Tender,
+    TenderState,
+    UpdateRequirement,
+)
+
+_VALUE = TypeAdapter(ProcurementValue)
+_OPERATION = TypeAdapter(AmendmentOperation)
+
+
+class RepositoryIntegrityError(ValueError):
+    """A persisted relationship cannot be represented by the requested domain value."""
+
+
+def _value_json(value: ProcurementValue) -> dict[str, Any]:
+    return value.model_dump(mode="json")
+
+
+def _value_domain(value: Any) -> ProcurementValue:
+    try:
+        return _VALUE.validate_json(json.dumps(value))
+    except ValidationError as exc:
+        raise RepositoryIntegrityError("Persisted procurement value is invalid") from exc
+
+
+def _tender_domain(row: TenderRecord) -> Tender:
+    return Tender(id=row.id, title=row.title, buyer=row.buyer, created_at=row.created_at)
+
+
+def _document_domain(row: SourceDocumentRecord) -> SourceDocument:
+    return SourceDocument(
+        id=row.id,
+        tender_id=row.tender_id,
+        kind=DocumentKind(row.kind),
+        filename=row.filename,
+        content_sha256=row.content_sha256,
+        published_at=row.published_at,
+        amendment_order=row.amendment_order,
+    )
+
+
+def _evidence_domain(row: EvidenceSpanRecord) -> EvidenceSpan:
+    return EvidenceSpan(
+        id=row.id,
+        tender_id=row.tender_id,
+        source_document_id=row.source_document_id,
+        quote=row.quote,
+        location=EvidenceLocation(
+            page=row.page,
+            section=row.section,
+            paragraph=row.paragraph,
+            start_offset=row.start_offset,
+            end_offset=row.end_offset,
+        ),
+    )
+
+
+class TenderRepository:
+    def __init__(self, session: Session) -> None:
+        self.session = session
+
+    def add(self, tender: Tender) -> None:
+        self.session.add(
+            TenderRecord(
+                id=tender.id,
+                title=tender.title,
+                buyer=tender.buyer,
+                created_at=tender.created_at,
+            )
+        )
+        self.session.flush()
+
+    def get(self, tender_id: UUID) -> Tender | None:
+        row = self.session.get(TenderRecord, tender_id)
+        return _tender_domain(row) if row else None
+
+
+class SourceDocumentRepository:
+    def __init__(self, session: Session) -> None:
+        self.session = session
+
+    def add(self, document: SourceDocument) -> None:
+        self.session.add(
+            SourceDocumentRecord(
+                id=document.id,
+                tender_id=document.tender_id,
+                kind=document.kind.value,
+                filename=document.filename,
+                content_sha256=document.content_sha256,
+                published_at=document.published_at,
+                amendment_order=document.amendment_order,
+            )
+        )
+        self.session.flush()
+
+    def get(self, tender_id: UUID, document_id: UUID) -> SourceDocument | None:
+        row = self.session.scalar(
+            select(SourceDocumentRecord).where(
+                SourceDocumentRecord.tender_id == tender_id,
+                SourceDocumentRecord.id == document_id,
+            )
+        )
+        return _document_domain(row) if row else None
+
+    def list_for_tender(self, tender_id: UUID) -> tuple[SourceDocument, ...]:
+        rows = self.session.scalars(
+            select(SourceDocumentRecord)
+            .where(SourceDocumentRecord.tender_id == tender_id)
+            .order_by(
+                case((SourceDocumentRecord.kind == DocumentKind.ORIGINAL.value, 0), else_=1),
+                SourceDocumentRecord.amendment_order.nulls_last(),
+                SourceDocumentRecord.id,
+            )
+        )
+        return tuple(_document_domain(row) for row in rows)
+
+
+class EvidenceRepository:
+    def __init__(self, session: Session) -> None:
+        self.session = session
+
+    def add(self, evidence: EvidenceSpan) -> None:
+        location = evidence.location
+        self.session.add(
+            EvidenceSpanRecord(
+                id=evidence.id,
+                tender_id=evidence.tender_id,
+                source_document_id=evidence.source_document_id,
+                quote=evidence.quote,
+                page=location.page,
+                section=location.section,
+                paragraph=location.paragraph,
+                start_offset=location.start_offset,
+                end_offset=location.end_offset,
+            )
+        )
+        self.session.flush()
+
+    def list_by_ids(
+        self, tender_id: UUID, evidence_ids: tuple[UUID, ...]
+    ) -> tuple[EvidenceSpan, ...]:
+        rows = self.session.scalars(
+            select(EvidenceSpanRecord)
+            .where(
+                EvidenceSpanRecord.tender_id == tender_id, EvidenceSpanRecord.id.in_(evidence_ids)
+            )
+            .order_by(EvidenceSpanRecord.id)
+        )
+        return tuple(_evidence_domain(row) for row in rows)
+
+
+class FactRepository:
+    """Persists candidate uncertainty and evidence-complete accepted state facts."""
+
+    def __init__(self, session: Session) -> None:
+        self.session = session
+
+    def add_candidate(self, candidate: ExtractedFact) -> None:
+        row = ExtractedFactRecord(
+            id=candidate.id,
+            tender_id=candidate.tender_id,
+            source_document_id=candidate.source_document_id,
+            field_name=candidate.field_name,
+            value=_value_json(candidate.value),
+            source_match=candidate.verification.source_match,
+            structural_validation=candidate.verification.structural_validation,
+            semantic_status=candidate.verification.semantic_status,
+            verification_notes=candidate.verification.notes,
+        )
+        self.session.add(row)
+        self.session.flush()
+        self.session.add_all(
+            ExtractedFactEvidence(
+                fact_id=candidate.id,
+                evidence_id=evidence_id,
+                tender_id=candidate.tender_id,
+                source_document_id=candidate.source_document_id,
+            )
+            for evidence_id in set(candidate.evidence_ids)
+        )
+        self.session.flush()
+
+    def get_candidate(self, tender_id: UUID, candidate_id: UUID) -> ExtractedFact | None:
+        row = self.session.scalar(
+            select(ExtractedFactRecord).where(
+                ExtractedFactRecord.id == candidate_id,
+                ExtractedFactRecord.tender_id == tender_id,
+            )
+        )
+        if row is None:
+            return None
+        evidence_ids = tuple(
+            self.session.scalars(
+                select(ExtractedFactEvidence.evidence_id)
+                .where(ExtractedFactEvidence.fact_id == candidate_id)
+                .order_by(ExtractedFactEvidence.evidence_id)
+            )
+        )
+        try:
+            return ExtractedFact(
+                id=row.id,
+                tender_id=tender_id,
+                source_document_id=row.source_document_id,
+                field_name=row.field_name,
+                value=_value_domain(row.value),
+                evidence_ids=evidence_ids,
+                verification={
+                    "source_match": row.source_match,
+                    "structural_validation": row.structural_validation,
+                    "semantic_status": row.semantic_status,
+                    "notes": row.verification_notes,
+                },
+            )
+        except ValidationError as exc:
+            raise RepositoryIntegrityError("Persisted extraction candidate is invalid") from exc
+
+    def add_accepted(self, state_id: UUID, fact: AcceptedFact) -> None:
+        # Validation precedes mutation; the savepoint also protects callers that catch errors.
+        evidence = self.session.scalars(
+            select(EvidenceSpanRecord.id).where(
+                EvidenceSpanRecord.tender_id == fact.tender_id,
+                EvidenceSpanRecord.id.in_(fact.evidence_ids),
+            )
+        ).all()
+        if len(set(evidence)) != len(set(fact.evidence_ids)):
+            raise RepositoryIntegrityError(
+                "Accepted fact evidence is missing or belongs to another tender"
+            )
+        with self.session.begin_nested():
+            self.session.add(
+                AcceptedFactRecord(
+                    id=fact.id,
+                    state_id=state_id,
+                    tender_id=fact.tender_id,
+                    field_name=fact.field_name,
+                    value=_value_json(fact.value),
+                )
+            )
+            self.session.flush()
+            self.session.add_all(
+                AcceptedFactEvidence(
+                    fact_id=fact.id,
+                    state_id=state_id,
+                    evidence_id=evidence_id,
+                    tender_id=fact.tender_id,
+                )
+                for evidence_id in set(fact.evidence_ids)
+            )
+            self.session.flush()
+            if not self.session.scalar(
+                select(AcceptedFactEvidence.evidence_id)
+                .where(
+                    AcceptedFactEvidence.fact_id == fact.id,
+                    AcceptedFactEvidence.state_id == state_id,
+                    AcceptedFactEvidence.tender_id == fact.tender_id,
+                )
+                .limit(1)
+            ):
+                raise RepositoryIntegrityError("Accepted fact requires supporting evidence")
+
+
+class AmendmentRepository:
+    """Stores proposals separately from applied transitions."""
+
+    def __init__(self, session: Session) -> None:
+        self.session = session
+
+    def add_operation(self, operation: AmendmentOperation) -> None:
+        if isinstance(operation, AddRequirement):
+            if set(operation.requirement.evidence_ids) != set(operation.evidence_ids):
+                raise RepositoryIntegrityError(
+                    "Proposed requirement evidence must match operation evidence"
+                )
+            requirement_id = operation.requirement.id
+            proposed_name = operation.requirement.name
+            proposed_value = _value_json(operation.requirement.value)
+            if self.session.get(RequirementIdentity, requirement_id) is None:
+                self.session.add(
+                    RequirementIdentity(id=requirement_id, tender_id=operation.tender_id)
+                )
+                self.session.flush()
+        elif isinstance(operation, UpdateRequirement):
+            requirement_id = operation.target_requirement_id
+            proposed_name = None
+            proposed_value = _value_json(operation.new_value)
+        else:
+            requirement_id = operation.target_requirement_id
+            proposed_name = None
+            proposed_value = None
+        self.session.add(
+            AmendmentOperationRecord(
+                id=operation.id,
+                tender_id=operation.tender_id,
+                source_document_id=operation.source_document_id,
+                kind=operation.kind.value,
+                requirement_id=requirement_id,
+                proposed_name=proposed_name,
+                proposed_value=proposed_value,
+            )
+        )
+        self.session.flush()
+        self.session.add_all(
+            AmendmentOperationEvidence(
+                operation_id=operation.id,
+                evidence_id=evidence_id,
+                tender_id=operation.tender_id,
+            )
+            for evidence_id in set(operation.evidence_ids)
+        )
+        self.session.flush()
+
+    def add_change(self, change: ChangeRecord) -> None:
+        self.session.add(
+            ChangeRecordORM(
+                id=change.id,
+                tender_id=change.tender_id,
+                source_document_id=change.source_document_id,
+                operation_id=change.operation_id,
+                requirement_id=change.requirement_id,
+                kind=change.kind.value,
+                previous_value=(
+                    _value_json(change.previous_value)
+                    if change.previous_value is not None
+                    else None
+                ),
+                new_value=_value_json(change.new_value) if change.new_value is not None else None,
+                from_state_id=change.from_state_id,
+                to_state_id=change.to_state_id,
+            )
+        )
+        self.session.flush()
+        self.session.add_all(
+            ChangeEvidence(
+                change_id=change.id,
+                evidence_id=evidence_id,
+                tender_id=change.tender_id,
+            )
+            for evidence_id in set(change.evidence_ids)
+        )
+        self.session.flush()
+
+    def get_change(self, tender_id: UUID, change_id: UUID) -> ChangeRecord | None:
+        row = self.session.scalar(
+            select(ChangeRecordORM).where(
+                ChangeRecordORM.id == change_id,
+                ChangeRecordORM.tender_id == tender_id,
+            )
+        )
+        if row is None:
+            return None
+        evidence_ids = tuple(
+            self.session.scalars(
+                select(ChangeEvidence.evidence_id)
+                .where(ChangeEvidence.change_id == change_id)
+                .order_by(ChangeEvidence.evidence_id)
+            )
+        )
+        try:
+            return ChangeRecord(
+                id=row.id,
+                tender_id=tender_id,
+                source_document_id=row.source_document_id,
+                operation_id=row.operation_id,
+                requirement_id=row.requirement_id,
+                kind=OperationKind(row.kind),
+                previous_value=(
+                    _value_domain(row.previous_value) if row.previous_value is not None else None
+                ),
+                new_value=_value_domain(row.new_value) if row.new_value is not None else None,
+                evidence_ids=evidence_ids,
+                from_state_id=row.from_state_id,
+                to_state_id=row.to_state_id,
+            )
+        except ValidationError as exc:
+            raise RepositoryIntegrityError("Persisted change violates domain invariants") from exc
+
+    def get_operation(self, tender_id: UUID, operation_id: UUID) -> AmendmentOperation | None:
+        row = self.session.scalar(
+            select(AmendmentOperationRecord).where(
+                AmendmentOperationRecord.id == operation_id,
+                AmendmentOperationRecord.tender_id == tender_id,
+            )
+        )
+        if row is None:
+            return None
+        evidence_ids = tuple(
+            self.session.scalars(
+                select(AmendmentOperationEvidence.evidence_id)
+                .where(AmendmentOperationEvidence.operation_id == operation_id)
+                .order_by(AmendmentOperationEvidence.evidence_id)
+            )
+        )
+        common = {
+            "id": row.id,
+            "tender_id": tender_id,
+            "source_document_id": row.source_document_id,
+            "evidence_ids": evidence_ids,
+            "kind": OperationKind(row.kind),
+        }
+        try:
+            if row.kind == OperationKind.ADD.value:
+                payload = common | {
+                    "requirement": {
+                        "id": row.requirement_id,
+                        "tender_id": tender_id,
+                        "name": row.proposed_name,
+                        "value": row.proposed_value,
+                        "evidence_ids": evidence_ids,
+                    }
+                }
+            else:
+                payload = common | (
+                    {"target_requirement_id": row.requirement_id}
+                    if row.kind == OperationKind.REMOVE.value
+                    else {
+                        "target_requirement_id": row.requirement_id,
+                        "new_value": row.proposed_value,
+                    }
+                )
+            return _OPERATION.validate_json(json.dumps(payload, default=str))
+        except ValidationError as exc:
+            raise RepositoryIntegrityError("Persisted amendment operation is invalid") from exc
+
+
+class ReviewIssueRepository:
+    def __init__(self, session: Session) -> None:
+        self.session = session
+
+    def add(self, issue: ReviewIssue) -> None:
+        self.session.add(
+            ReviewIssueRecord(
+                id=issue.id,
+                tender_id=issue.tender_id,
+                kind=issue.kind,
+                description=issue.description,
+                operation_id=issue.operation_id,
+                resolved_at=issue.resolved_at,
+            )
+        )
+        self.session.flush()
+        self.session.add_all(
+            ReviewIssueSourceDocument(
+                issue_id=issue.id,
+                source_document_id=document_id,
+                tender_id=issue.tender_id,
+            )
+            for document_id in set(issue.source_document_ids)
+        )
+        self.session.add_all(
+            ReviewIssueEvidence(
+                issue_id=issue.id,
+                evidence_id=evidence_id,
+                tender_id=issue.tender_id,
+            )
+            for evidence_id in set(issue.evidence_ids)
+        )
+        self.session.flush()
+
+    def list_unresolved(self, tender_id: UUID) -> tuple[ReviewIssue, ...]:
+        rows = list(
+            self.session.scalars(
+                select(ReviewIssueRecord)
+                .where(
+                    ReviewIssueRecord.tender_id == tender_id,
+                    ReviewIssueRecord.resolved_at.is_(None),
+                )
+                .order_by(ReviewIssueRecord.id)
+            )
+        )
+        if not rows:
+            return ()
+        issue_ids = [row.id for row in rows]
+        sources: dict[UUID, list[UUID]] = {issue_id: [] for issue_id in issue_ids}
+        evidence: dict[UUID, list[UUID]] = {issue_id: [] for issue_id in issue_ids}
+        source_rows = self.session.execute(
+            select(ReviewIssueSourceDocument.issue_id, ReviewIssueSourceDocument.source_document_id)
+            .where(ReviewIssueSourceDocument.issue_id.in_(issue_ids))
+            .order_by(
+                ReviewIssueSourceDocument.issue_id,
+                ReviewIssueSourceDocument.source_document_id,
+            )
+        )
+        for issue_id, source_id in source_rows:
+            sources[issue_id].append(source_id)
+        evidence_rows = self.session.execute(
+            select(ReviewIssueEvidence.issue_id, ReviewIssueEvidence.evidence_id)
+            .where(ReviewIssueEvidence.issue_id.in_(issue_ids))
+            .order_by(ReviewIssueEvidence.issue_id, ReviewIssueEvidence.evidence_id)
+        )
+        for issue_id, evidence_id in evidence_rows:
+            evidence[issue_id].append(evidence_id)
+        return tuple(self._domain(row, sources[row.id], evidence[row.id]) for row in rows)
+
+    def _domain(
+        self, row: ReviewIssueRecord, source_ids: list[UUID], evidence_ids: list[UUID]
+    ) -> ReviewIssue:
+        try:
+            return ReviewIssue(
+                id=row.id,
+                tender_id=row.tender_id,
+                kind=row.kind,
+                description=row.description,
+                source_document_ids=tuple(source_ids),
+                evidence_ids=tuple(evidence_ids),
+                operation_id=row.operation_id,
+                resolved_at=row.resolved_at,
+            )
+        except ValidationError as exc:
+            raise RepositoryIntegrityError("Persisted review issue is invalid") from exc
+
+
+class TenderStateRepository:
+    def __init__(self, session: Session) -> None:
+        self.session = session
+
+    def append(
+        self,
+        state: TenderState,
+        revision_ids: Mapping[UUID, UUID],
+        revision_sources: Mapping[UUID, UUID] | None = None,
+        *,
+        changes: tuple[ChangeRecord, ...] = (),
+    ) -> None:
+        """Append a full snapshot with explicit revision membership.
+
+        revision_sources identifies newly introduced revisions and their source documents.
+        """
+        revision_sources = revision_sources or {}
+        change_ids = tuple(change.id for change in changes)
+        if (
+            len(change_ids) != len(set(change_ids))
+            or set(change_ids) != set(state.applied_change_ids)
+            or any(
+                change.tender_id != state.tender_id or change.to_state_id != state.id
+                for change in changes
+            )
+        ):
+            raise RepositoryIntegrityError(
+                "Changes must uniquely match the state applied-change IDs and target state"
+            )
+        requirement_ids = {item.id for item in state.requirements}
+        if set(revision_ids) != requirement_ids or not set(revision_sources) <= requirement_ids:
+            raise RepositoryIntegrityError("Every state requirement needs an explicit revision")
+        # A tender row serializes supported appends even when versions do not yet exist.
+        tender = self.session.scalar(
+            select(TenderRecord).where(TenderRecord.id == state.tender_id).with_for_update()
+        )
+        if tender is None:
+            raise RepositoryIntegrityError("Tender does not exist")
+        for requirement_id, revision_id in revision_ids.items():
+            if requirement_id in revision_sources:
+                if self.session.get(RequirementRevision, revision_id) is not None:
+                    raise RepositoryIntegrityError("Requirement revision ID already exists")
+                continue
+            selected = self.session.get(RequirementRevision, revision_id)
+            if selected is None:
+                raise RepositoryIntegrityError("Selected requirement revision does not exist")
+            introduced_version = self.session.scalar(
+                select(TenderStateRecord.version).where(
+                    TenderStateRecord.id == selected.introduced_in_state_id,
+                    TenderStateRecord.tender_id == state.tender_id,
+                )
+            )
+            if introduced_version is None or introduced_version > state.version:
+                raise RepositoryIntegrityError(
+                    "Snapshot cannot select a later requirement revision"
+                )
+        if self.session.scalar(
+            select(TenderStateRecord.id).where(
+                TenderStateRecord.tender_id == state.tender_id,
+                TenderStateRecord.version == state.version,
+            )
+        ):
+            raise RepositoryIntegrityError("Tender state version already exists")
+        latest = self.session.scalar(
+            select(TenderStateRecord)
+            .where(TenderStateRecord.tender_id == state.tender_id)
+            .order_by(TenderStateRecord.version.desc())
+            .limit(1)
+        )
+        if latest and (state.version <= latest.version or state.as_of_order < latest.as_of_order):
+            raise RepositoryIntegrityError("Tender states must be appended in recorded order")
+        with self.session.begin_nested():
+            record = TenderStateRecord(
+                id=state.id,
+                tender_id=state.tender_id,
+                version=state.version,
+                as_of_order=state.as_of_order,
+            )
+            self.session.add(record)
+            self.session.flush()
+            members: list[TenderStateRequirement] = []
+            for requirement in state.requirements:
+                if requirement.tender_id != state.tender_id:
+                    raise RepositoryIntegrityError("Requirement belongs to another tender")
+                revision_id = revision_ids[requirement.id]
+                source_id = revision_sources.get(requirement.id)
+                revision = self.session.get(RequirementRevision, revision_id)
+                if source_id is not None:
+                    identity = self.session.get(RequirementIdentity, requirement.id)
+                    if identity is None:
+                        self.session.add(
+                            RequirementIdentity(id=requirement.id, tender_id=state.tender_id)
+                        )
+                        self.session.flush()
+                    revision = RequirementRevision(
+                        id=revision_id,
+                        tender_id=state.tender_id,
+                        requirement_id=requirement.id,
+                        introduced_in_state_id=state.id,
+                        source_document_id=source_id,
+                        name=requirement.name,
+                        value=_value_json(requirement.value),
+                    )
+                    self.session.add(revision)
+                    self.session.flush()
+                    self.session.add_all(
+                        RequirementRevisionEvidence(
+                            revision_id=revision_id,
+                            evidence_id=evidence_id,
+                            tender_id=state.tender_id,
+                        )
+                        for evidence_id in set(requirement.evidence_ids)
+                    )
+                    self.session.flush()
+                if revision is None:
+                    raise RepositoryIntegrityError("Selected requirement revision does not exist")
+                if (
+                    revision.tender_id != state.tender_id
+                    or revision.requirement_id != requirement.id
+                    or revision.name != requirement.name
+                    or _value_domain(revision.value) != requirement.value
+                ):
+                    raise RepositoryIntegrityError(
+                        "Selected revision does not match the domain requirement"
+                    )
+                revision_evidence = set(
+                    self.session.scalars(
+                        select(RequirementRevisionEvidence.evidence_id).where(
+                            RequirementRevisionEvidence.revision_id == revision.id,
+                            RequirementRevisionEvidence.tender_id == state.tender_id,
+                        )
+                    )
+                )
+                if revision_evidence != set(requirement.evidence_ids):
+                    raise RepositoryIntegrityError(
+                        "Selected revision evidence does not match requirement"
+                    )
+                introduced_version = self.session.scalar(
+                    select(TenderStateRecord.version).where(
+                        TenderStateRecord.id == revision.introduced_in_state_id,
+                        TenderStateRecord.tender_id == state.tender_id,
+                    )
+                )
+                if introduced_version is None or introduced_version > state.version:
+                    raise RepositoryIntegrityError(
+                        "Snapshot cannot select a later requirement revision"
+                    )
+                members.append(
+                    TenderStateRequirement(
+                        state_id=state.id,
+                        requirement_id=requirement.id,
+                        revision_id=revision.id,
+                        tender_id=state.tender_id,
+                    )
+                )
+            self.session.add_all(members)
+            self.session.flush()
+            for fact in state.accepted_facts:
+                FactRepository(self.session).add_accepted(state.id, fact)
+            for change in changes:
+                AmendmentRepository(self.session).add_change(change)
+            self.session.add_all(
+                TenderStateChange(state_id=state.id, change_id=change_id, tender_id=state.tender_id)
+                for change_id in state.applied_change_ids
+            )
+            self.session.flush()
+
+    def get(self, tender_id: UUID, version: int | None = None) -> TenderState | None:
+        statement = select(TenderStateRecord).where(TenderStateRecord.tender_id == tender_id)
+        if version is not None:
+            statement = statement.where(TenderStateRecord.version == version)
+        else:
+            statement = statement.order_by(TenderStateRecord.version.desc()).limit(1)
+        record = self.session.scalar(statement)
+        if record is None:
+            return None
+        rows = self.session.execute(
+            select(TenderStateRequirement, RequirementRevision)
+            .join(RequirementRevision, TenderStateRequirement.revision_id == RequirementRevision.id)
+            .where(
+                TenderStateRequirement.state_id == record.id,
+                TenderStateRequirement.tender_id == tender_id,
+            )
+            .order_by(TenderStateRequirement.requirement_id)
+        ).all()
+        revision_ids = [revision.id for _, revision in rows]
+        evidence_by_revision: dict[UUID, list[UUID]] = {
+            revision_id: [] for revision_id in revision_ids
+        }
+        if revision_ids:
+            for revision_id, evidence_id in self.session.execute(
+                select(
+                    RequirementRevisionEvidence.revision_id,
+                    RequirementRevisionEvidence.evidence_id,
+                )
+                .where(
+                    RequirementRevisionEvidence.tender_id == tender_id,
+                    RequirementRevisionEvidence.revision_id.in_(revision_ids),
+                )
+                .order_by(
+                    RequirementRevisionEvidence.revision_id,
+                    RequirementRevisionEvidence.evidence_id,
+                )
+            ):
+                evidence_by_revision[revision_id].append(evidence_id)
+        requirements = tuple(
+            Requirement(
+                id=membership.requirement_id,
+                tender_id=tender_id,
+                name=revision.name,
+                value=_value_domain(revision.value),
+                evidence_ids=tuple(evidence_by_revision[revision.id]),
+            )
+            for membership, revision in rows
+        )
+        accepted_rows = self.session.scalars(
+            select(AcceptedFactRecord)
+            .where(
+                AcceptedFactRecord.state_id == record.id, AcceptedFactRecord.tender_id == tender_id
+            )
+            .order_by(AcceptedFactRecord.id)
+        )
+        accepted_list = list(accepted_rows)
+        accepted_evidence: dict[UUID, list[UUID]] = {fact.id: [] for fact in accepted_list}
+        if accepted_list:
+            for fact_id, evidence_id in self.session.execute(
+                select(AcceptedFactEvidence.fact_id, AcceptedFactEvidence.evidence_id)
+                .where(
+                    AcceptedFactEvidence.tender_id == tender_id,
+                    AcceptedFactEvidence.state_id == record.id,
+                    AcceptedFactEvidence.fact_id.in_([fact.id for fact in accepted_list]),
+                )
+                .order_by(AcceptedFactEvidence.fact_id, AcceptedFactEvidence.evidence_id)
+            ):
+                accepted_evidence[fact_id].append(evidence_id)
+        accepted = tuple(
+            AcceptedFact(
+                id=fact.id,
+                tender_id=tender_id,
+                field_name=fact.field_name,
+                value=_value_domain(fact.value),
+                evidence_ids=tuple(accepted_evidence[fact.id]),
+            )
+            for fact in accepted_list
+        )
+        changes = tuple(
+            self.session.scalars(
+                select(TenderStateChange.change_id)
+                .where(
+                    TenderStateChange.state_id == record.id,
+                    TenderStateChange.tender_id == tender_id,
+                )
+                .order_by(TenderStateChange.change_id)
+            )
+        )
+        try:
+            return TenderState(
+                id=record.id,
+                tender_id=tender_id,
+                version=record.version,
+                as_of_order=record.as_of_order,
+                requirements=requirements,
+                accepted_facts=accepted,
+                applied_change_ids=changes,
+            )
+        except ValidationError as exc:
+            raise RepositoryIntegrityError(
+                "Persisted tender state violates domain invariants"
+            ) from exc
