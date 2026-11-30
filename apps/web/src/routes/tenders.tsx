@@ -1,5 +1,6 @@
 import { createFileRoute } from '@tanstack/react-router';
 import { Files } from 'lucide-react';
+import { cn } from '@/lib/utils';
 
 const previewTenders = [
   {
@@ -65,12 +66,17 @@ function TendersPage() {
           aria-label="Development fixture preview"
           className="overflow-hidden rounded-lg border bg-card"
         >
-          <div className="flex items-center gap-2 border-b bg-muted/40 px-4 py-2.5 text-xs text-muted-foreground">
+          <div
+            className={cn(
+              'flex items-center gap-2 border-b bg-muted/40 px-4 py-2.5',
+              'text-xs text-muted-foreground',
+            )}
+          >
             <span className="size-1.5 rounded-full bg-primary" />
             Development preview · fictional sample data for layout review
           </div>
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[760px] border-collapse text-left text-sm">
+            <table className="w-full min-w-190 border-collapse text-left text-sm">
               <thead className="bg-card text-xs font-medium text-muted-foreground">
                 <tr className="h-10 border-b">
                   <th scope="col" className="w-[42%] px-4 font-medium">
@@ -92,7 +98,7 @@ function TendersPage() {
               </thead>
               <tbody className="divide-y divide-border/70">
                 {previewTenders.map((tender) => (
-                  <tr key={tender.id} className="h-[68px] transition-colors hover:bg-muted/35">
+                  <tr key={tender.id} className="h-17 transition-colors hover:bg-muted/35">
                     <td className="px-4 py-2">
                       <div className="flex min-w-0 items-center gap-3">
                         <span className="flex size-8 shrink-0 items-center justify-center rounded-md border bg-background text-muted-foreground">
@@ -130,7 +136,12 @@ function TendersPage() {
           </div>
         </section>
       ) : (
-        <section className="flex min-h-72 flex-col items-center justify-center rounded-lg border border-dashed bg-card px-6 py-12 text-center">
+        <section
+          className={cn(
+            'flex min-h-72 flex-col items-center justify-center',
+            'rounded-lg border border-dashed bg-card px-6 py-12 text-center',
+          )}
+        >
           <span className="mb-4 flex size-10 items-center justify-center rounded-lg bg-accent text-accent-foreground">
             <Files aria-hidden="true" className="size-5" />
           </span>
