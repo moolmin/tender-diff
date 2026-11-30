@@ -31,8 +31,8 @@ TenderDiff is developed incrementally, with an emphasis on reliable procurement 
 - [x] Initialize shadcn/ui
 - [x] Establish lavender brand and semantic design tokens
 - [x] Configure typography and icons
-- [ ] Implement application shell
-- [ ] Establish reusable UI patterns
+- [x] Implement application shell
+- [x] Establish reusable UI patterns
 
 ### Phase 4 — Domain & Persistence
 

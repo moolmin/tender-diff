@@ -6,7 +6,7 @@ TenderDiff aims to maintain an auditable view of a tender as original procuremen
 
 ## Status
 
-Early development. The foundation contains a minimal web application and API health endpoint. Document ingestion, AI extraction, evidence verification, sequential reconciliation, persistence, and evaluation are not implemented yet.
+Early development. The web app now has a routed workspace shell for Tenders and Evaluations. Tender management, document ingestion, AI extraction, evidence verification, sequential reconciliation, persistence, and evaluation workflows are not implemented yet. The API currently provides only a health endpoint.
 
 ## Getting started
 
@@ -44,7 +44,7 @@ make dev-web
 
 Without Make, run `uv run --locked uvicorn app.main:app --reload --host 127.0.0.1 --port 8000` from `apps/api` and `npm run dev` from `apps/web`.
 
-Open [http://localhost:5173](http://localhost:5173). The development server proxies `/api` requests to the local API, and the page displays the API connection status.
+Open [http://localhost:5173](http://localhost:5173). The root route redirects to the Tenders workspace. The development server proxies `/api` requests to the local API.
 
 - Health: [http://127.0.0.1:8000/api/health](http://127.0.0.1:8000/api/health)
 - API docs: [http://127.0.0.1:8000/docs](http://127.0.0.1:8000/docs)
@@ -77,7 +77,7 @@ Each app owns its manifest and lockfile. The root Makefile provides shared comma
 
 ## Technology direction
 
-The foundation uses React, TypeScript, Vite, FastAPI, Pydantic, and pytest. PostgreSQL, Tailwind CSS v4, shadcn/ui, document intelligence, and evaluation will be introduced incrementally.
+The foundation uses React, TypeScript, Vite, TanStack Router, Tailwind CSS v4, shadcn/ui, FastAPI, Pydantic, and pytest. Document intelligence, persistence, and evaluation workflows will be introduced incrementally.
 
 ## License
 

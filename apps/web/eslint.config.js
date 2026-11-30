@@ -5,7 +5,7 @@ import globals from 'globals';
 import tseslint from 'typescript-eslint';
 
 export default defineConfig([
-  globalIgnores(['dist/', 'dist-ssr/', 'coverage/']),
+  globalIgnores(['dist/', 'dist-ssr/', 'coverage/', 'src/routeTree.gen.ts']),
   {
     files: ['src/**/*.{ts,tsx}'],
     extends: [
