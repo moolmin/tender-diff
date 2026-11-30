@@ -78,8 +78,8 @@ Use `.local/` for private documents, credentials, and local experiment output. K
 
 - The initial commit message is `initialize project`. Use Conventional Commits for subsequent changes, with concise imperative descriptions.
 - Keep commits atomic and meaningful; group related implementation and tests.
-- Use `main` as the primary development branch. Temporary branches are optional for risky changes or experiments.
-- Pull requests and issues are not required for routine solo development.
+- Develop each roadmap phase on its own phase-based branch, then integrate the completed phase into `main` while preserving its meaningful individual commits.
+- Use pull requests to review and integrate phase work when useful; they are optional for trivial changes. Describe the change and report only validation that was actually run, including its result.
 - Use meaningful semantic version tags for releases.
 - Do not commit, push, tag, or publish without explicit authorization.
 
