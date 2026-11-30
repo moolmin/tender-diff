@@ -21,16 +21,16 @@ export function AppSidebar() {
   const pathname = useRouterState({ select: (state) => state.location.pathname });
 
   return (
-    <Sidebar collapsible="icon" variant="sidebar">
-      <SidebarHeader className="h-14 justify-center border-b border-sidebar-border px-3">
+    <Sidebar collapsible="icon" variant="inset">
+      <SidebarHeader className="h-12 justify-center px-3">
         <Link to="/tenders" className="flex items-center gap-2.5 rounded-md px-1 py-1.5">
-          <span className="flex size-7 shrink-0 items-center justify-center rounded-md bg-primary text-primary-foreground">
-            <Files aria-hidden="true" className="size-4" />
+          <span className="flex size-7 shrink-0 items-center justify-center rounded-md bg-sidebar-accent text-sidebar-accent-foreground">
+            <Files aria-hidden="true" className="size-4 stroke-[1.75]" />
           </span>
           <span className="truncate text-sm font-semibold tracking-tight">TenderDiff</span>
         </Link>
       </SidebarHeader>
-      <SidebarContent className="pt-3">
+      <SidebarContent className="pt-2">
         <SidebarGroup>
           <SidebarGroupLabel>Workspace</SidebarGroupLabel>
           <SidebarGroupContent>

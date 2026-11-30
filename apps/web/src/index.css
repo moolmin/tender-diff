@@ -91,7 +91,7 @@
   --verification-unverified: var(--neutral-600);
   --verification-conflict: oklch(0.48 0.16 28);
   --verification-review: var(--status-pending);
-  --sidebar: var(--neutral-50);
+  --sidebar: var(--neutral-100);
   --sidebar-foreground: var(--foreground);
   --sidebar-primary: var(--primary);
   --sidebar-primary-foreground: var(--primary-foreground);
@@ -116,5 +116,16 @@
   :focus-visible {
     outline: 2px solid var(--ring);
     outline-offset: 2px;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+      scroll-behavior: auto !important;
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+    }
   }
 }

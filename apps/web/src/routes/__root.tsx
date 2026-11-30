@@ -1,7 +1,6 @@
 import { createRootRoute, Outlet, useRouterState } from '@tanstack/react-router';
 import { Files } from 'lucide-react';
 import { AppSidebar } from '@/components/layout/app-sidebar';
-import { Separator } from '@/components/ui/separator';
 import { SidebarInset, SidebarProvider, SidebarTrigger } from '@/components/ui/sidebar';
 import { TooltipProvider } from '@/components/ui/tooltip';
 
@@ -18,10 +17,9 @@ function RootLayout() {
     <TooltipProvider>
       <SidebarProvider defaultOpen>
         <AppSidebar />
-        <SidebarInset className="min-w-0">
-          <header className="sticky top-0 z-10 flex h-14 shrink-0 items-center gap-3 border-b bg-background/95 px-4 backdrop-blur supports-[backdrop-filter]:bg-background/80 sm:px-6">
+        <SidebarInset className="min-h-[calc(100svh-1rem)] min-w-0 bg-card md:overflow-hidden">
+          <header className="sticky top-0 z-10 flex h-12 shrink-0 items-center gap-2 border-b border-border/70 bg-card px-4 sm:px-6">
             <SidebarTrigger />
-            <Separator orientation="vertical" className="h-5" />
             <nav aria-label="Breadcrumb">
               <ol className="flex items-center gap-2 text-sm">
                 <li className="text-muted-foreground">Workspace</li>
@@ -38,7 +36,7 @@ function RootLayout() {
               </ol>
             </nav>
           </header>
-          <main className="min-w-0 flex-1 px-4 py-7 sm:px-6 sm:py-8">
+          <main className="min-w-0 flex-1 px-4 py-6 sm:px-7 sm:py-7">
             <Outlet />
           </main>
         </SidebarInset>

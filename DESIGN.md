@@ -1,121 +1,97 @@
 # TenderDiff Design Guidelines
 
-This document defines the intended visual language and implementation conventions for the frontend. It is a design contract, not a description of implemented UI. The app stylesheet will become the canonical source of actual token values when the design system is introduced.
+This is the implementation contract for TenderDiff's light-mode application. It defines a focused, evidence-first procurement workspace using TenderDiff's muted lavender identity and the existing shadcn/ui components.
 
-## Design principles
+The CSS custom properties and `@theme inline` mappings in `apps/web/src/index.css` are the canonical source for actual colors, fonts, radii, and semantic token values. This document defines how those tokens and components are used; it must not become a second source of token values.
 
-- Build a refined, Linear-inspired productivity workspace without copying another product's interface.
-- Prioritize readable procurement facts, amendment history, evidence, and uncertainty over decoration.
-- Use neutral surfaces, compact layouts, subtle borders, and restrained shadows. Reserve lavender for brand emphasis and focus.
-- Keep hierarchy and interaction states predictable. Pair color with text, iconography, or structure.
-- Treat the interface as a review aid: derived interpretations and action items must remain distinguishable from source facts.
+## Product principles
 
-## Brand and color
+- Put tender identity, current facts, amendment changes, source evidence, and uncertainty ahead of decoration.
+- Use neutral surfaces for structure. Reserve muted lavender for TenderDiff identity, selected navigation, and keyboard focus.
+- Show source facts separately from extracted interpretations, verification, and derived review actions.
+- Keep the interface compact and calm, with enough room to scan long procurement names and evidence details.
+- Use text, icons, and structure with color for every consequential status. Color alone never communicates meaning.
 
-Use a soft lavender identity against cool, near-neutral surfaces. These are proposed starting values in OKLCH; refine them in the implementation stylesheet after contrast checks. Do not encode these values into components.
+## Application shell
 
-| Primitive | Proposed value | Use |
-| --- | --- | --- |
-| `brand-100` | `oklch(0.96 0.025 295)` | Soft lavender tint |
-| `brand-300` | `oklch(0.84 0.075 295)` | Decorative or selected tint |
-| `brand-500` | `oklch(0.62 0.16 295)` | Brand accent |
-| `brand-700` | `oklch(0.46 0.14 295)` | Strong accent and accessible text on light surfaces |
-| `neutral-0` | `oklch(1 0 0)` | Raised surface |
-| `neutral-50` | `oklch(0.985 0.003 285)` | App canvas |
-| `neutral-100` | `oklch(0.965 0.004 285)` | Secondary surface |
-| `neutral-200` | `oklch(0.92 0.006 285)` | Border and divider |
-| `neutral-600` | `oklch(0.52 0.015 285)` | Muted text |
-| `neutral-900` | `oklch(0.22 0.015 285)` | Primary text |
+- On desktop, use a 240px sidebar and a flexible main area. The sidebar may collapse to the existing 48px icon rail; icon-only controls need tooltips and accessible names.
+- Use the shadcn `inset` sidebar variant. The page canvas sits behind the sidebar; place one white workspace inside the canvas with an 8px outer inset, 12px corner radius, and no prominent shadow.
+- Keep the sidebar visually quieter than the workspace. Use a neutral tinted surface, no full-height decorative divider, and compact navigation rows.
+- Use a 48px shell header. Align its toggle, breadcrumb, and any page actions vertically; avoid a second toolbar unless the page has real controls that need it.
+- When a page needs real filters or sorting, use a 40px toolbar directly above its content; keep toolbar controls 32–36px high and separate it from the table with spacing rather than another full-width border.
+- Main content starts 24px below the shell header and uses 24px horizontal padding, increasing to 28px on larger screens. Set a 1152px content maximum for list pages; detail workspaces may use available width when comparison requires it.
+- Keep the workspace at least the viewport height minus its top and bottom inset. Let long content scroll within the page without hiding focus or sticky controls.
 
-### Token architecture
+## Sidebar and navigation
 
-1. **Primitive tokens** describe the palette and are not used directly by feature components.
-2. **Semantic UI tokens** describe purpose: `background`, `foreground`, `card`, `muted`, `muted-foreground`, `border`, `input`, `ring`, `primary`, `primary-foreground`, `secondary`, `accent`, `destructive`, and their shadcn/ui-compatible equivalents.
-3. **Tailwind utilities** map semantic CSS custom properties to utility names via `@theme inline`; component markup uses utilities such as `bg-background`, `text-foreground`, `border-border`, and `ring-ring`.
-4. **Component variants** express interaction and emphasis (for example, primary, secondary, outline, and destructive buttons) using semantic tokens, never raw palette values.
+- The brand row is 48px high. Keep the mark small and lavender; do not use a filled brand block as a large navigation accent.
+- Primary navigation rows are 32px high with 12px horizontal padding, 8px icon-to-label gap, and 14px labels. Group labels use 11px medium text and muted foreground.
+- Use Lucide icons at 16px with a consistent 1.75px stroke. Align icons to the center of a 16px box.
+- Hover uses a faint neutral surface. Active navigation uses a soft lavender surface and stronger text weight, plus `aria-current`; do not add a loud border or saturated fill.
+- Focus-visible uses the semantic ring and remains visible against both sidebar and workspace surfaces. Disabled items use muted text and reduced opacity, with a discoverable explanation when the reason is not obvious.
+- At mobile widths, use the existing shadcn sheet behavior. Closing the sheet returns focus to its trigger; navigation must remain reachable by keyboard.
 
-Define actual values as CSS custom properties in the main stylesheet, then map them with `@theme inline`. Keep light mode as the initial theme; dark mode is a future option and should reuse semantic token names. Use OKLCH for new color values where practical. Keep Tailwind's default spacing scale.
+## Type and icon hierarchy
 
-### Change and verification colors
+- Use self-hosted Geist Variable for interface text and Geist Mono Variable for tender IDs, document IDs, and aligned numeric values.
+- Page titles: 20px / 28px, weight 600, slight negative tracking. Section titles: 15px / 22px, weight 600. Body: 14px / 20px. Secondary labels: 12px / 16px. Avoid essential content below 12px.
+- Table headers and metadata use 12px / 16px, medium weight. Numeric columns use tabular figures and consistent alignment.
+- Use sentence case and concise labels. Do not use all-caps headings for visual decoration.
+- Use Lucide React only for interface icons. Standard sizes are 16px in navigation and tables, 20px for a compact empty-state mark, and 14px for inline status. Use 1.75px stroke where configurable.
+- Decorative icons are hidden from assistive technology. Icon-only actions have a visible tooltip and accessible label.
 
-Change type and evidence verification are separate dimensions. Give each a semantic label and icon or text treatment as well as color; do not make color the only signal.
+## Spacing and component sizing
 
-| Meaning | Semantic token direction | Suggested hue |
-| --- | --- | --- |
-| Added | `change-added` | Green |
-| Modified | `change-modified` | Amber |
-| Removed | `change-removed` | Red |
-| Unchanged | `change-unchanged` | Neutral |
-| Source verified | `verification-verified` | Muted green |
-| Unverified | `verification-unverified` | Neutral |
-| Conflicting evidence | `verification-conflict` | Red/orange |
-| Needs human review | `verification-review` | Amber |
+- Use Tailwind's default spacing scale. Prefer 4px increments; use 8px for tight groups, 12px between related controls, 16px between content groups, and 24px between sections.
+- Standard buttons and navigation controls are at least 32px high. Form controls are 36px high or larger. Preserve a 44px minimum touch target on mobile where layout allows.
+- Keep table rows 64px high when a primary label and one metadata line are present; use 40px for single-line dense rows. Do not shrink text to fit: truncate only secondary metadata and retain an accessible full value.
+- Avoid nested cards. Use a border to define a meaningful data region, not every grouping of text.
 
-API connectivity states use separate `status-*` semantic tokens: connected uses muted green, pending uses amber, unavailable uses red, and unknown uses neutral. Brand tokens remain reserved for product identity and primary interaction emphasis.
+## Surfaces, borders, and elevation
 
-Verification means that a source reference or excerpt was checked according to the defined verification process. It does not establish that an interpretation is semantically correct. Keep semantic correctness, evidence verification, and human review status as distinct fields and visual signals. Missing or conflicting facts remain visibly unknown or unresolved.
+- Use the page canvas, sidebar, white workspace, and popover/dialog as the four structural surface levels. Do not introduce extra shades for decorative panels.
+- Use the stylesheet's semantic background, card, muted, border, sidebar, and popover tokens. Components must not contain raw color values.
+- Prefer a 1px low-contrast border for tables, inputs, and overlays. Use separators only when proximity and whitespace cannot communicate grouping.
+- Controls use the small radius token; table containers and workspace panels use the medium radius token; dialogs may use the large radius token. Avoid pill styling except for compact status labels where it improves scanning.
+- Do not add shadows to static cards, tables, or navigation. Restrict elevation to menus, dialogs, sheets, and other surfaces that overlap content.
 
-## Typography and iconography
+## Tables and procurement information
 
-- Self-host Geist variable fonts for interface text and Geist Mono variable for identifiers, codes, and aligned numeric values. Provide sensible system fallbacks.
-- Use a compact type scale with comfortable line height for dense content. Use weight, size, and spacing to establish hierarchy; avoid tiny body text.
-- Use Lucide React icons consistently. Pair unfamiliar or consequential icons with visible labels or accessible names; decorative icons are hidden from assistive technology.
+- Use semantic tables for genuinely tabular data, with a clear header row and stable column alignment. Use 40px header rows, 64px content rows with two lines of identity text, and subtle horizontal separators.
+- Keep tender title and authority together. Put stable identifiers in Geist Mono; align dates and status consistently; right-align currency and use tabular numerals.
+- On narrow screens, allow the table region to scroll horizontally with a clear minimum width. Keep the tender identity column available first and do not clip keyboard focus.
+- Show change type, verification, and human review as separate concepts. Use distinct text and icon labels as well as semantic colors. Missing facts remain unknown; conflicting evidence remains visibly unresolved.
+- Do not make rows look interactive unless they have a real navigation or action. Use buttons and links only for implemented actions.
 
-## Spacing, sizing, borders, and elevation
+## Empty, loading, and error states
 
-- Keep Tailwind's default spacing scale. Prefer consistent scale values over one-off spacing.
-- Make controls comfortably targetable even in dense tables. Use compact rows, but preserve adequate hit areas and clear focus indicators.
-- Use subtle neutral borders to separate workspace regions. Reserve shadows for layered surfaces such as menus, dialogs, and the evidence inspector.
-- Use modest, consistent radii: smaller on controls and table containers, larger on cards and overlays. Avoid pill shapes except for compact status badges.
+- Empty states explain what belongs here and why the space is empty. Use a small icon, a short heading, one concise sentence, and an action only when that action exists.
+- Loading states reserve the final content dimensions and use the existing Skeleton primitive. Avoid flashing full-page spinners for local content.
+- Errors state what failed in plain language and provide a retry action only when retry is implemented. Keep error and empty states distinct.
+- Development fixtures must be explicitly labeled, fictional, and guarded from production builds. Never imply that preview content is operational procurement data.
 
-## Application layout and navigation
+## Interaction and accessibility
 
-- Use a persistent, compact primary navigation for Tenders and Evaluations; keep tender-specific navigation within its workspace.
-- Organize a tender workspace around Overview, Requirements, Changes, Documents, and Action items, following the product information architecture. Evidence opens contextually, not as a separate primary destination.
-- Keep the page title, tender identity, and current review context visible. Use responsive layouts that preserve the primary content before secondary panels.
-- Use familiar links for navigation and buttons for actions. Make active navigation state apparent beyond color alone.
+- Use native links for navigation and buttons for actions. Preserve logical tab order, visible focus, accessible names, and keyboard-operable menus and sheets.
+- Hover, selected, focus, pressed, and disabled states must be distinguishable without relying on color alone. Ensure text and focus-ring contrast against the surface behind them.
+- Respect `prefers-reduced-motion`. Motion should communicate a state change, remain brief, and never carry status information by itself.
+- Associate form labels, descriptions, and validation messages programmatically. Announce asynchronous results when users need to know they completed.
 
-## Data tables and amendment timeline
+## Responsive behavior
 
-- Tables should support quick scanning: concise column labels, aligned values, stable row rhythm, restrained separators, and clear empty/loading/error states.
-- Keep change type, review state, and key requirement text visible without forcing users to open a row. Avoid truncating source meaning without an accessible way to inspect it.
-- Present amendments in explicit chronological order, with date/order, source document, and processing or review state. Make the responsible amendment clear for each change; do not imply causality where it is unknown.
-- Show prior and current values together for a modified requirement. Preserve unaffected requirements as unchanged rather than hiding them in a way that implies deletion.
+- At 768px and wider, show the collapsible sidebar and inset white workspace.
+- Below 768px, use the shadcn mobile sheet for navigation, remove the desktop inset and workspace rounding, and keep the header at 48px.
+- At 640px and below, use 16px main-content side padding. Stack page title and actions when needed; preserve readable labels and horizontal scroll for genuinely wide tables.
+- Support widths down to 320px without page-level horizontal overflow. Keep controls usable at 200% zoom and allow long tender names and authority labels to wrap or truncate with an accessible full value.
 
-## Evidence inspector
+## Implementation conventions
 
-- Open evidence in a contextual side panel or drawer so the user retains the current requirement or change context.
-- Show the source document, page or location when available, excerpt, and relevant amendment. Distinguish quoted source text from extracted or generated interpretation.
-- Represent unavailable source details as unknown. A matching excerpt indicates source support, not semantic correctness.
-- Provide a predictable close action and preserve the user's place in the main workflow.
+- Use Tailwind CSS v4 semantic utilities such as `bg-background`, `text-foreground`, `border-border`, and `ring-ring`.
+- Reuse the existing shadcn primitives in `apps/web/src/components/ui/`. Keep tender-specific compositions in feature or layout components; add a shared primitive only when there is a concrete repeated need.
+- Keep actual token values in `apps/web/src/index.css`, mapped with CSS-first `@theme inline`. Do not create a Tailwind v3 config or copy token values into TypeScript.
+- Use `cn` from `apps/web/src/lib/utils.ts` for conditional class composition. Keep styling in utilities unless a reusable or browser-level rule is clearer in CSS.
+- Do not add another component library, Storybook, or speculative design-system package.
 
-## Interaction, states, and motion
+## References
 
-- Provide visible hover, focus-visible, pressed, selected, disabled, loading, empty, success, and error states where relevant. Disabled controls must remain understandable; loading states should avoid unexpected layout shifts.
-- Support keyboard operation, logical focus order, visible focus, and Escape to dismiss transient overlays. Return focus to the invoking control when a dialog or drawer closes.
-- Keep motion brief and functional: use it to communicate state changes or panel transitions, not as decoration. Respect `prefers-reduced-motion` and avoid motion as the only status cue.
-- Use native semantic elements and accessible names. Associate form labels and errors with controls; announce asynchronous status changes where appropriate.
-
-## Frontend styling conventions
-
-- Configure Tailwind CSS v4 through `@tailwindcss/vite` in Vite and import Tailwind from the application stylesheet. Prefer CSS-first configuration with `@theme` and `@theme inline`; do not introduce a v3 `tailwind.config.js` or `@tailwind base/components/utilities` unless a documented compatibility need requires it.
-- Keep custom properties and semantic theme values in the stylesheet. It is the source of truth; avoid parallel token copies in TypeScript or component-local hardcoded colors.
-- Use shadcn/ui-compatible semantic variables and components where useful. Use Class Variance Authority (CVA) for meaningful component variants, and `clsx` with `tailwind-merge` for conditional and conflict-aware class composition.
-- Use semantic utility classes in React markup. Keep custom CSS for cases utilities cannot express clearly; avoid `@apply` as a default abstraction.
-- Keep component state and accessible behavior explicit in React. Do not add a component library layer or styling abstraction without a concrete repeated need.
-
-## Anti-patterns
-
-- Hardcoded color values in feature components or using the brand lavender for every status.
-- Communicating change, verification, or review state through color alone.
-- Treating source verification as proof of semantic correctness, or presenting model interpretation as an authoritative tender fact.
-- Silently resolving missing, ambiguous, or conflicting evidence.
-- Dense layouts with tiny text, click targets, or unlabeled icon-only actions.
-- Heavy shadows, decorative gradients, excessive rounding, gratuitous animation, or copied layouts from another product.
-- Tailwind v3 setup patterns, duplicate token sources, unnecessary custom spacing scales, or speculative shared components.
-
-## Implementation references
-
-- [Tailwind CSS with Vite](https://tailwindcss.com/docs/installation/using-vite) and [theme variables / `@theme inline`](https://tailwindcss.com/docs/theme)
-- [shadcn/ui theming](https://ui.shadcn.com/docs/theming) and [Tailwind v4 guidance](https://ui.shadcn.com/docs/tailwind-v4)
-- [React Quick Start](https://react.dev/learn) and [Vite CSS and JSX features](https://vite.dev/guide/features.html)
+For component behavior, follow the [official shadcn/ui Sidebar documentation](https://ui.shadcn.com/docs/components/sidebar).

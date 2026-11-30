@@ -31,7 +31,7 @@ The repository is currently a minimal foundation. Do not assume planned features
 ## Frontend direction
 
 - Introduce Tailwind CSS v4 and shadcn/ui with semantic design tokens when establishing the design foundations.
-- Aim for a precise, compact, Linear-inspired, lavender-accented workspace with neutral surfaces, clear hierarchy, and accessible interactions.
+- Aim for a precise, compact, lavender-accented workspace with neutral surfaces, clear hierarchy, and accessible interactions.
 - Keep brand colors distinct from change types and verification states. Never rely on color alone for meaning.
 - Introduce shared components only as needed. Do not add Storybook or a separate design system package.
 - Keep design guidelines in DESIGN.md once the visual foundations are established.
