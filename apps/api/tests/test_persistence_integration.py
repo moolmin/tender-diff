@@ -98,7 +98,7 @@ def test_procurement_schema_migration_constraints_and_history(migrated_schema) -
     alembic = Config("alembic.ini")
 
     with engine.connect() as connection:
-        assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "bd1d65cb6f27"
+        assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "c91a5c8e32df"
     command.check(alembic)
     with engine.connect() as connection:
         tables = set(
@@ -658,6 +658,19 @@ def test_procurement_schema_migration_constraints_and_history(migrated_schema) -
     )
     _insert_invalid(
         engine,
+        "INSERT INTO extracted_facts (id, tender_id, source_document_id, field_name, "
+        "value, source_match, structural_validation, semantic_status) "
+        "VALUES (:id, :tender, :doc, 'bad kind', CAST(:value AS jsonb), "
+        "'matched', 'valid', 'uncertain')",
+        {
+            "id": str(uuid4()),
+            "tender": str(tender_id),
+            "doc": str(doc1),
+            "value": '{"kind":null,"value":"x"}',
+        },
+    )
+    _insert_invalid(
+        engine,
         "INSERT INTO extracted_fact_evidence "
         "(fact_id, evidence_id, tender_id, source_document_id) "
         "VALUES (:fact, :evidence, :tender, :document)",
@@ -702,10 +715,23 @@ def test_procurement_schema_migration_constraints_and_history(migrated_schema) -
                 text("DELETE FROM source_documents WHERE id = :id"), {"id": str(doc0)}
             )
 
+    with engine.connect() as connection:
+        tender_count = connection.scalar(text("SELECT count(*) FROM tenders"))
+
+    command.downgrade(alembic, "bd1d65cb6f27")
+    with engine.connect() as connection:
+        assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "bd1d65cb6f27"
+        assert connection.scalar(text("SELECT count(*) FROM tenders")) == tender_count
+    command.upgrade(alembic, "head")
+    with engine.connect() as connection:
+        assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "c91a5c8e32df"
+        assert connection.scalar(text("SELECT count(*) FROM tenders")) == tender_count
+    command.check(alembic)
+
     command.downgrade(alembic, "base")
     with engine.connect() as connection:
         assert connection.scalar(text("SELECT version_num FROM alembic_version")) is None
     command.upgrade(alembic, "head")
     with engine.connect() as connection:
-        assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "bd1d65cb6f27"
+        assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "c91a5c8e32df"
     command.check(alembic)

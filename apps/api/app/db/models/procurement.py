@@ -29,6 +29,7 @@ def _value_check(column: str) -> str:
         f"jsonb_typeof({column}) = 'object' "
         f"AND {column} ? 'kind' AND {column} ? 'value' "
         f"AND {column} - 'kind' - 'value' = '{{}}'::jsonb "
+        f"AND jsonb_typeof({column}->'kind') = 'string' "
         f"AND ({column}->>'kind', jsonb_typeof({column}->'value')) IN "
         "(('text', 'string'), ('date', 'string'), ('decimal', 'string'), ('boolean', 'boolean'))"
     )
