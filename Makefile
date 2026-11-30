@@ -1,6 +1,6 @@
 .DEFAULT_GOAL := check
 
-.PHONY: bootstrap install dev-web dev-api lint format format-check typecheck test build check
+.PHONY: bootstrap install dev-web dev-api db-up db-down db-status db-migrate db-test db-test-prepare lint format format-check typecheck test build check
 
 # Resolve dependencies and create or update lockfiles intentionally.
 bootstrap:
@@ -17,6 +17,24 @@ dev-web:
 
 dev-api:
 	cd apps/api && uv run --locked uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
+
+db-up:
+	docker compose up -d db
+
+db-down:
+	docker compose stop db
+
+db-status:
+	docker compose ps db
+
+db-migrate:
+	cd apps/api && uv run --locked alembic upgrade head
+
+db-test-prepare:
+	docker compose exec -T db sh -c 'createdb -U "$$POSTGRES_USER" -O "$$DB_USER" tenderdiff_test'
+
+db-test:
+	set -a; . ./.env; set +a; cd apps/api && uv run --locked pytest -m integration
 
 lint:
 	cd apps/web && npm run lint

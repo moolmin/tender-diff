@@ -5,5 +5,9 @@
   "editor.quickSuggestions": {
     "strings": "on"
   },
-  "tailwindCSS.classFunctions": ["cn", "cva"]
+  "tailwindCSS.classFunctions": [
+    "cn",
+    "cva"
+  ],
+  "python.terminal.useEnvFile": true
 }
