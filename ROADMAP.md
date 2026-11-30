@@ -38,7 +38,7 @@ TenderDiff is developed incrementally, with an emphasis on reliable procurement 
 
 ### Phase 4 — Domain & Persistence
 
-- [ ] Define tender domain models
+- [x] Define tender domain models
 - [ ] Configure PostgreSQL
 - [ ] Establish database migrations
 - [ ] Create initial procurement fixtures
