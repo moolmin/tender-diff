@@ -77,6 +77,8 @@ Use `.local/` for private documents, credentials, and local experiment output. K
 
 Add repository-specific skills under `.agents/skills/<skill-name>/SKILL.md` only when a recurring workflow or stable implementation pattern warrants one. Prefer concise, task-specific instructions over duplicating this file. Use directory-local `AGENTS.md` files only when distinct rules are needed.
 
+For frontend implementation, refactoring, or UI review, follow [the frontend development skill](.agents/skills/frontend-development/SKILL.md).
+
 ## Roadmap Maintenance
 
 - Read `ROADMAP.md` before starting a new task.
