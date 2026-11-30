@@ -36,6 +36,11 @@ The repository is currently a minimal foundation. Do not assume planned features
 - Introduce shared components only as needed. Do not add Storybook or a separate design system package.
 - Keep design guidelines in DESIGN.md once the visual foundations are established.
 - Follow [DESIGN.md](DESIGN.md) for the visual direction and frontend styling conventions.
+- Keep frontend styles in `apps/web/src/styles/`: `index.css` imports Tailwind and the ordered token, theme, and base files. Keep CSS values canonical there; don't add duplicate variables or a Tailwind v3 config.
+- Compose conditional classes with the existing `cn()` helper. Keep short class lists inline; for longer lists, group `cn()` arguments by responsibility (layout, sizing, surfaces, typography, interaction, motion, responsive, conditional, then consumer overrides). Preserve CVA variants and class conflict precedence.
+- Use Tailwind CSS v4 CSS-first configuration and the official Vite plugin. Keep semantic values in stylesheet tokens and map them through `@theme inline`; don't add legacy config files or runtime-generated utility names.
+- Use semantic z-index tokens from `tokens.css` for shared stacking layers. Avoid undocumented arbitrary z-index values; keep local stacking values only when they serve a component-specific purpose.
+- Use canonical Tailwind utility forms when equivalent (for example, `w-0.5` instead of `w-[2px]`). Keep short class lists inline and group longer `cn()` calls by responsibility.
 
 ## Development commands
 

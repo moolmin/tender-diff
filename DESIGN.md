@@ -2,7 +2,7 @@
 
 This is the implementation contract for TenderDiff's light-mode application. It defines a focused, evidence-first procurement workspace using TenderDiff's muted lavender identity and the existing shadcn/ui components.
 
-The CSS custom properties and `@theme inline` mappings in `apps/web/src/index.css` are the canonical source for actual colors, fonts, radii, and semantic token values. This document defines how those tokens and components are used; it must not become a second source of token values.
+The CSS custom properties in `apps/web/src/styles/tokens.css` and `@theme inline` mappings in `apps/web/src/styles/theme.css` are the canonical source for actual colors, fonts, radii, and semantic token values. This document defines how those tokens and components are used; it must not become a second source of token values.
 
 ## Product principles
 
@@ -54,6 +54,7 @@ The CSS custom properties and `@theme inline` mappings in `apps/web/src/index.cs
 - Prefer a 1px low-contrast border for tables, inputs, and overlays. Use separators only when proximity and whitespace cannot communicate grouping.
 - Controls use the small radius token; table containers and workspace panels use the medium radius token; dialogs may use the large radius token. Avoid pill styling except for compact status labels where it improves scanning.
 - Do not add shadows to static cards, tables, or navigation. Restrict elevation to menus, dialogs, sheets, and other surfaces that overlap content.
+- Shared overlapping surfaces use the semantic stacking tokens in `tokens.css`; portals still need deliberate layer ordering because z-index cannot escape a containing stacking context.
 
 ## Tables and procurement information
 
@@ -88,7 +89,8 @@ The CSS custom properties and `@theme inline` mappings in `apps/web/src/index.cs
 
 - Use Tailwind CSS v4 semantic utilities such as `bg-background`, `text-foreground`, `border-border`, and `ring-ring`.
 - Reuse the existing shadcn primitives in `apps/web/src/components/ui/`. Keep tender-specific compositions in feature or layout components; add a shared primitive only when there is a concrete repeated need.
-- Keep actual token values in `apps/web/src/index.css`, mapped with CSS-first `@theme inline`. Do not create a Tailwind v3 config or copy token values into TypeScript.
+- Keep actual token values in `apps/web/src/styles/tokens.css`, mapped with CSS-first `@theme inline` in `apps/web/src/styles/theme.css`. Do not create a Tailwind v3 config or copy token values into TypeScript.
+- Organize `tokens.css` into labeled sections for primitive colors, semantic colors, component/domain colors, typography, sizing, radius, elevation, stacking, and motion; omit categories without tokens. Keep `theme.css` focused on Tailwind utility mappings.
 - Use `cn` from `apps/web/src/lib/utils.ts` for conditional class composition. Keep styling in utilities unless a reusable or browser-level rule is clearer in CSS.
 - Do not add another component library, Storybook, or speculative design-system package.
 

@@ -18,7 +18,7 @@ function RootLayout() {
       <SidebarProvider defaultOpen>
         <AppSidebar />
         <SidebarInset className="min-h-[calc(100svh-1rem)] min-w-0 bg-card md:overflow-hidden">
-          <header className="sticky top-0 z-10 flex h-12 shrink-0 items-center gap-2 border-b border-border/70 bg-card px-4 sm:px-6">
+          <header className="sticky top-0 z-(--z-sticky) flex h-12 shrink-0 items-center gap-2 border-b border-border/70 bg-card px-4 sm:px-6">
             <SidebarTrigger />
             <nav aria-label="Breadcrumb">
               <ol className="flex items-center gap-2 text-sm">
