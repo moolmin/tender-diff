@@ -220,6 +220,8 @@ class ChangeRecord(DomainModel):
 
     @model_validator(mode="after")
     def validate_values(self) -> "ChangeRecord":
+        if self.from_state_id == self.to_state_id:
+            raise ValueError("A change must connect distinct tender states")
         if self.kind == OperationKind.ADD and (
             self.previous_value is not None or self.new_value is None
         ):

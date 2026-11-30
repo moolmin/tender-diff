@@ -355,6 +355,24 @@ def test_change_record_value_shape_matches_change_kind() -> None:
         )
 
 
+def test_change_record_requires_distinct_tender_states() -> None:
+    state_id = UUID("00000000-0000-0000-0000-000000000050")
+
+    with pytest.raises(ValidationError, match="distinct tender states"):
+        ChangeRecord(
+            tender_id=TENDER_ID,
+            source_document_id=DOC_1,
+            operation_id=UUID("00000000-0000-0000-0000-000000000040"),
+            requirement_id=REQ_DEADLINE,
+            kind=OperationKind.UPDATE,
+            previous_value=DateValue(value=date(2026, 2, 1)),
+            new_value=DateValue(value=date(2026, 2, 15)),
+            evidence_ids=(EV_1,),
+            from_state_id=state_id,
+            to_state_id=state_id,
+        )
+
+
 def test_local_tender_membership_and_review_issue() -> None:
     with pytest.raises(ValidationError):
         TenderState(
