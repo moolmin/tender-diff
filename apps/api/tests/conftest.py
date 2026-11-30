@@ -32,27 +32,48 @@ def _rc4(key: bytes, data: bytes) -> bytes:
 
 
 def make_pdf(
-    page_count: int = 1, *, password: str | None = None, image_only: bool = False
+    page_count: int = 1,
+    *,
+    password: str | None = None,
+    image_only: bool = False,
+    text: str | None = None,
+    media_box: tuple[int, int, int, int] = (0, 0, 612, 792),
+    crop_box: tuple[int, int, int, int] | None = None,
+    rotation: int = 0,
+    text_matrix: tuple[int, int, int, int, int, int] = (1, 0, 0, 1, 72, 720),
 ) -> bytes:
     objects: dict[int, bytes] = {}
     page_ids = list(range(3, page_count + 3))
     content_ids = list(range(page_count + 3, 2 * page_count + 3))
     image_id = 2 * page_count + 3 if image_only else None
-    encryption_id = 2 * page_count + 4 if image_only else 2 * page_count + 3
+    font_id = 2 * page_count + 3 + int(image_only) if text is not None else None
+    encryption_id = 2 * page_count + 3 + int(image_only) + int(font_id is not None)
     objects[1] = b"<< /Type /Catalog /Pages 2 0 R >>"
     kids = " ".join(f"{page_id} 0 R" for page_id in page_ids)
     objects[2] = f"<< /Type /Pages /Kids [{kids}] /Count {page_count} >>".encode()
     for page_id, content_id in zip(page_ids, content_ids, strict=True):
-        resources = (
-            f"/Resources << /XObject << /Im0 {image_id} 0 R >> >>"
-            if image_id is not None
-            else "/Resources << >>"
-        )
+        resource_entries = []
+        if image_id is not None:
+            resource_entries.append(f"/XObject << /Im0 {image_id} 0 R >>")
+        if font_id is not None:
+            resource_entries.append(f"/Font << /F1 {font_id} 0 R >>")
+        resources = f"/Resources << {' '.join(resource_entries)} >>"
+        media = " ".join(map(str, media_box))
+        crop = f"/CropBox [{' '.join(map(str, crop_box))}] " if crop_box else ""
         objects[page_id] = (
-            f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] "
-            f"{resources} /Contents {content_id} 0 R >>"
+            f"<< /Type /Page /Parent 2 0 R /MediaBox [{media}] {crop}"
+            f"/Rotate {rotation} {resources} /Contents {content_id} 0 R >>"
         ).encode()
         content = b"q 100 0 0 100 10 10 cm /Im0 Do Q" if image_only else b""
+        if text is not None:
+            encoded = (
+                text.encode("cp1252")
+                .replace(b"\\", b"\\\\")
+                .replace(b"(", b"\\(")
+                .replace(b")", b"\\)")
+            )
+            matrix = " ".join(map(str, text_matrix)).encode()
+            content += b" BT /F1 12 Tf " + matrix + b" Tm (" + encoded + b") Tj ET"
         objects[content_id] = (
             f"<< /Length {len(content)} >>\nstream\n".encode() + content + b"\nendstream"
         )
@@ -63,6 +84,10 @@ def make_pdf(
             b"/ColorSpace /DeviceRGB /BitsPerComponent 8 /Length 3 >>\nstream\n"
             + pixels
             + b"\nendstream"
+        )
+    if font_id is not None:
+        objects[font_id] = (
+            b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>"
         )
 
     document_id = bytes.fromhex("0123456789abcdef0123456789abcdef")
