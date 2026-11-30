@@ -101,7 +101,7 @@ function TendersPage() {
                   <tr key={tender.id} className="h-17 transition-colors hover:bg-muted/35">
                     <td className="px-4 py-2">
                       <div className="flex min-w-0 items-center gap-3">
-                        <span className="flex size-8 shrink-0 items-center justify-center rounded-md border bg-background text-muted-foreground">
+                        <span className="flex-center size-8 shrink-0 rounded-md border bg-background text-muted-foreground">
                           <Files aria-hidden="true" className="size-4 stroke-[1.75]" />
                         </span>
                         <div className="min-w-0">
@@ -138,11 +138,11 @@ function TendersPage() {
       ) : (
         <section
           className={cn(
-            'flex min-h-72 flex-col items-center justify-center',
+            'flex-col-center min-h-72',
             'rounded-lg border border-dashed bg-card px-6 py-12 text-center',
           )}
         >
-          <span className="mb-4 flex size-10 items-center justify-center rounded-lg bg-accent text-accent-foreground">
+          <span className="flex-center mb-4 size-10 rounded-lg bg-accent text-accent-foreground">
             <Files aria-hidden="true" className="size-5" />
           </span>
           <h2 className="text-base font-medium">No tenders yet</h2>

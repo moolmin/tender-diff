@@ -24,7 +24,7 @@ export function AppSidebar() {
     <Sidebar collapsible="icon" variant="inset">
       <SidebarHeader className="h-12 justify-center px-3">
         <Link to="/tenders" className="flex items-center gap-2.5 rounded-md px-1 py-1.5">
-          <span className="flex size-7 shrink-0 items-center justify-center rounded-md bg-sidebar-accent text-sidebar-accent-foreground">
+          <span className="flex-center size-7 shrink-0 rounded-md bg-sidebar-accent text-sidebar-accent-foreground">
             <Files aria-hidden="true" className="size-4 stroke-[1.75]" />
           </span>
           <span className="truncate text-sm font-semibold tracking-tight">TenderDiff</span>

@@ -53,7 +53,7 @@ function RootLayout() {
 
 function NotFound() {
   return (
-    <section className="mx-auto flex max-w-lg flex-col items-center py-20 text-center">
+    <section className="mx-auto flex-col-center max-w-lg py-20 text-center">
       <Files aria-hidden="true" className="mb-4 size-8 text-muted-foreground" />
       <h1 className="text-lg font-semibold">Page not found</h1>
       <p className="mt-1 text-sm text-muted-foreground">This workspace page does not exist.</p>
