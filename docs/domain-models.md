@@ -1,0 +1,9 @@
+# Domain model boundaries
+
+The API domain package separates immutable source metadata and evidence from extraction candidates, accepted facts, proposed amendment operations, applied change records, and versioned tender snapshots. Procurement values use tagged text, date, decimal, and boolean variants so JSON round-trips preserve their original types even when a string resembles a date or number. It does not ingest files, verify evidence, reconcile amendments, or persist records.
+
+Each source document carries a SHA-256 digest and stable identifier so storage can retain and detect alteration of the original bytes. An amendment's `amendment_order` is absent while ordering is unresolved; it is never inferred from upload order. Requirements retain their identifiers when their values change, and snapshots retain prior values rather than being updated in place.
+
+The models enforce local rules: required evidence on accepted facts and requirements, valid document metadata, timezone-aware tender creation instants, immutable nested tuples, unique requirement identifiers per snapshot, tender membership for state members, and changes between distinct tender states. A candidate's source match, structural validation, and semantic status remain independent.
+
+Cross-record lineage cannot be proven by an isolated model. A future reconciliation service must check that evidence and operation references exist, share a tender, and point to the stated source; that changes connect consecutive valid states; that an operation's source is the amendment being applied; and that unresolved or conflicting operations are not applied. PostgreSQL constraints and transactions should enforce persisted foreign-key ownership and unique amendment order. Reconciliation must preserve unaffected requirements and distinguish an explicit removal operation from an omitted field. These models represent the relationships but do not claim to perform those checks.

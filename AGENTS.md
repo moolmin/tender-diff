@@ -28,6 +28,16 @@ The repository is currently a minimal foundation. Do not assume planned features
 - Keep credentials and private data out of source control.
 - Use English for repository documentation, code comments, and user-facing copy.
 
+### Database work
+
+- Before changing schemas, migrations, queries, indexes, transactions, connection management, or data access, consult `.agents/skills/supabase-postgres-best-practices/SKILL.md` when present. If it is unavailable, consult its upstream source and record that limitation; do not install it without authorization.
+- Check authoritative PostgreSQL, SQLAlchemy, Alembic, Python, and Pydantic documentation that matches the versions in `apps/api/uv.lock`; do not upgrade dependencies just to follow newer examples.
+- Keep domain models independent of persistence. Preserve evidence provenance, stable requirement identities, and historical state; represent unresolved facts explicitly.
+- Keep transaction ownership explicit: the service or endpoint that owns a logical write also owns its transaction boundary.
+- Validate PostgreSQL-specific behavior against real PostgreSQL, using an isolated test database.
+- Explain non-obvious domain and database decisions with concise comments that state the reason.
+- Avoid unnecessary infrastructure, abstractions, and premature optimization; base indexes and tuning on actual access patterns and measurements.
+
 ## Frontend direction
 
 - Introduce Tailwind CSS v4 and shadcn/ui with semantic design tokens when establishing the design foundations.
@@ -68,8 +78,8 @@ Use `.local/` for private documents, credentials, and local experiment output. K
 
 - The initial commit message is `initialize project`. Use Conventional Commits for subsequent changes, with concise imperative descriptions.
 - Keep commits atomic and meaningful; group related implementation and tests.
-- Use `main` as the primary development branch. Temporary branches are optional for risky changes or experiments.
-- Pull requests and issues are not required for routine solo development.
+- Develop each roadmap phase on its own phase-based branch, then integrate the completed phase into `main` while preserving its meaningful individual commits.
+- Use pull requests to review and integrate phase work when useful; they are optional for trivial changes. Describe the change and report only validation that was actually run, including its result.
 - Use meaningful semantic version tags for releases.
 - Do not commit, push, tag, or publish without explicit authorization.
 

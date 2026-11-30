@@ -49,7 +49,13 @@ Open [http://localhost:5173](http://localhost:5173). The root route redirects to
 - Health: [http://127.0.0.1:8000/api/health](http://127.0.0.1:8000/api/health)
 - API docs: [http://127.0.0.1:8000/docs](http://127.0.0.1:8000/docs)
 
-No credentials, database, or model API key are required. To override the browser-facing API base URL, copy `.env.example` to `.env` at the repository root. Variables prefixed with `VITE_` are public browser configuration; never place secrets in them. The local Vite proxy is not a production deployment configuration.
+The current health-only API does not require a database or model API key. To override the browser-facing API base URL or configure local PostgreSQL, copy `.env.example` to `.env` at the repository root. Variables prefixed with `VITE_` are public browser configuration; never place secrets in them. The local Vite proxy is not a production deployment configuration.
+
+### PostgreSQL (local development)
+
+Copy `.env.example` to `.env`; its database credentials are for local development only. Start PostgreSQL with `make db-up`, check readiness with `make db-status`, and stop it with `make db-down`. PostgreSQL 18.7 uses the persistent `postgres_data` named volume. Stopping the service preserves data. `docker compose down -v` deletes the local volume and all database data.
+
+The API uses synchronous SQLAlchemy with Psycopg 3. Database settings use `DB_*` variables from `.env` or the process environment. Apply the reviewed procurement schema with `make db-migrate`. For PostgreSQL integration tests, first create the isolated test database with `make db-test-prepare`, then run `make db-test`; tests require `TEST_DATABASE_URL` and refuse databases other than `tenderdiff_test`. See [database infrastructure and migration guidance](docs/database.md) and the [procurement persistence model](docs/persistence.md).
 
 ## Development
 
@@ -60,6 +66,9 @@ No credentials, database, or model API key are required. To override the browser
 | `make format-check` | Check formatting |
 | `make typecheck` | Type-check the web app |
 | `make test` | Run backend tests |
+| `make db-up` / `make db-down` / `make db-status` | Start, stop, or inspect local PostgreSQL |
+| `make db-migrate` | Apply reviewed Alembic migrations |
+| `make db-test-prepare` / `make db-test` | Create the isolated local test database and run PostgreSQL integration tests |
 | `make build` | Build the web app |
 | `make check` | Run all validation checks |
 
