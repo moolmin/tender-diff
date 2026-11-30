@@ -32,6 +32,84 @@ class GeometryMapping(StrEnum):
     UNAVAILABLE = "unavailable"
 
 
+class TableExtractionStatus(StrEnum):
+    DISABLED = "disabled"
+    NO_TABLES = "no_tables"
+    SUCCESS = "success"
+    PARTIAL = "partial"
+    FAILED = "failed"
+
+
+class TableCellStatus(StrEnum):
+    TEXT = "text"
+    EMPTY = "empty"
+    MISSING = "missing"
+    UNAVAILABLE = "unavailable"
+
+
+class OCRAssessmentStatus(StrEnum):
+    NOT_INDICATED = "not_indicated"
+    LIKELY_REQUIRED = "likely_required"
+    POSSIBLY_REQUIRED = "possibly_required"
+    UNKNOWN = "unknown"
+
+
+class ParsedTableCell(ParsingModel):
+    row_index: int = Field(ge=0)
+    column_index: int = Field(ge=0)
+    text: str | None
+    bounding_box: "BoundingBox | None"
+    status: TableCellStatus
+
+    @model_validator(mode="after")
+    def valid_cell(self) -> "ParsedTableCell":
+        if self.status == TableCellStatus.MISSING and (
+            self.text is not None or self.bounding_box is not None
+        ):
+            raise ValueError("Missing cells cannot contain extracted data")
+        if self.status == TableCellStatus.EMPTY and self.text != "":
+            raise ValueError("Empty cells require an extracted empty string")
+        if self.status == TableCellStatus.EMPTY and self.bounding_box is None:
+            raise ValueError("Empty cells require detected source geometry")
+        if self.status == TableCellStatus.TEXT and (not self.text or self.bounding_box is None):
+            raise ValueError("Text cells require text and source geometry")
+        if self.status == TableCellStatus.UNAVAILABLE and self.bounding_box is not None:
+            raise ValueError("Unavailable cells cannot claim reliable geometry")
+        return self
+
+
+class ParsedTable(ParsingModel):
+    page_number: int = Field(ge=1)
+    table_index: int = Field(ge=0)
+    bounding_box: "BoundingBox"
+    row_count: int = Field(ge=1)
+    column_count: int = Field(ge=1)
+    cells: tuple[ParsedTableCell, ...]
+    warnings: tuple["ParsingWarning", ...] = ()
+
+    @model_validator(mode="after")
+    def valid_cells(self) -> "ParsedTable":
+        positions = [(c.row_index, c.column_index) for c in self.cells]
+        if len(positions) != len(set(positions)) or any(
+            r >= self.row_count or c >= self.column_count for r, c in positions
+        ):
+            raise ValueError("Table cell positions must be unique and within dimensions")
+        expected_positions = {
+            (row, column) for row in range(self.row_count) for column in range(self.column_count)
+        }
+        if set(positions) != expected_positions:
+            raise ValueError("Every table grid position must be represented, including gaps")
+        return self
+
+
+class OCRAssessment(ParsingModel):
+    status: OCRAssessmentStatus
+    non_whitespace_text_characters: int | None = Field(ge=0)
+    image_count: int | None = Field(ge=0)
+    image_coverage_ratio: float | None = Field(ge=0, le=1)
+    reason_codes: tuple[str, ...]
+
+
 class ParsingWarning(ParsingModel):
     code: str
     message: str
@@ -87,6 +165,10 @@ class ParsedPage(ParsingModel):
     status: ParsingStatus
     warnings: tuple[ParsingWarning, ...] = ()
     error_code: str | None = None
+    tables: tuple[ParsedTable, ...] = ()
+    table_extraction_status: TableExtractionStatus = TableExtractionStatus.DISABLED
+    table_warnings: tuple[ParsingWarning, ...] = ()
+    ocr_assessment: OCRAssessment | None = None
 
     @model_validator(mode="after")
     def valid_page(self) -> "ParsedPage":
@@ -112,6 +194,25 @@ class ParsedPage(ParsingModel):
             raise ValueError("Failed pages require an error code")
         if self.status == ParsingStatus.FAILED and (self.text or self.spans):
             raise ValueError("Failed pages cannot present partial text as successful content")
+        indexes = [t.table_index for t in self.tables]
+        if any(t.page_number != self.page_number for t in self.tables) or indexes != sorted(
+            set(indexes)
+        ):
+            raise ValueError("Tables must have ordered page-local indexes and page association")
+        has_tables = bool(self.tables)
+        has_table_warnings = bool(self.table_warnings)
+        valid_table_outcome = {
+            TableExtractionStatus.DISABLED: not has_tables and not has_table_warnings,
+            TableExtractionStatus.NO_TABLES: not has_tables and not has_table_warnings,
+            TableExtractionStatus.SUCCESS: has_tables and not has_table_warnings,
+            TableExtractionStatus.PARTIAL: has_tables and has_table_warnings,
+            TableExtractionStatus.FAILED: not has_tables and has_table_warnings,
+        }[self.table_extraction_status]
+        if not valid_table_outcome:
+            raise ValueError("Table extraction status must match results and warnings")
+        if self.status == ParsingStatus.FAILED and self.ocr_assessment is not None:
+            if self.ocr_assessment.status != OCRAssessmentStatus.UNKNOWN:
+                raise ValueError("Failed pages require an unknown OCR assessment")
         return self
 
 
