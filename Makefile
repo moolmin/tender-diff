@@ -34,7 +34,7 @@ db-test-prepare:
 	docker compose exec -T db sh -c 'createdb -U "$$POSTGRES_USER" -O "$$DB_USER" tenderdiff_test'
 
 db-test:
-	set -a; . ./.env; set +a; cd apps/api && uv run --locked pytest -m integration
+	set -a; . ./.env; set +a; cd apps/api && TEST_DATABASE_URL="$$(uv run --locked python -c 'from app.db.config import get_database_settings; print(get_database_settings().url.set(database="tenderdiff_test").render_as_string(hide_password=False))')" uv run --locked pytest -m integration
 
 lint:
 	cd apps/web && npm run lint

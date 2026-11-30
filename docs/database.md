@@ -33,7 +33,7 @@ make db-test-prepare
 make db-test
 ```
 
-Integration fixtures only accept a `postgresql+psycopg` URL for a loopback host, with credentials and a database name exactly `tenderdiff_test`. Migration tests create and drop a uniquely named schema inside that isolated test database; they never drop the database's public schema. CI starts a fresh PostgreSQL 18.7 service with that database. Pure domain tests do not require PostgreSQL.
+`make db-test` derives the `tenderdiff_test` URL from the same `DB_*` settings used by the app, avoiding a second copy of the app-role password. Direct integration-test runs may set `TEST_DATABASE_URL`; fixtures accept only a `postgresql+psycopg` URL for a loopback host, with credentials and database name exactly `tenderdiff_test`. Migration tests create and drop a uniquely named schema inside that isolated test database; they never drop the database's public schema. CI starts a fresh PostgreSQL 18.7 service with that database. Pure domain tests do not require PostgreSQL.
 
 ## References consulted
 
