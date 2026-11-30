@@ -47,7 +47,7 @@ TenderDiff is developed incrementally, with an emphasis on reliable procurement 
 ### Phase 5 — Document Intelligence
 
 - [x] Implement immutable local blob storage
-- [ ] Implement document upload
+- [x] Validate PDF documents and register logical source documents
 - [ ] Extract page-level document content
 - [ ] Implement structured LLM extraction
 - [ ] Normalize tender requirements

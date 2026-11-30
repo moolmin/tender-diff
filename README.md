@@ -6,7 +6,7 @@ TenderDiff aims to maintain an auditable view of a tender as original procuremen
 
 ## Status
 
-Early development. The web app now has a routed workspace shell for Tenders and Evaluations. Tender management, document ingestion, AI extraction, evidence verification, sequential reconciliation, persistence, and evaluation workflows are not implemented yet. The API currently provides only a health endpoint.
+Early development. The web app now has a routed workspace shell for Tenders and Evaluations. The backend provides domain-level PDF ingestion and procurement persistence, but the API currently exposes only a health endpoint. Document parsing, AI extraction, evidence verification, sequential reconciliation, and evaluation workflows remain in progress.
 
 ## Getting started
 
@@ -90,7 +90,11 @@ The foundation uses React, TypeScript, Vite, TanStack Router, Tailwind CSS v4, s
 
 ### Document storage
 
-The API's local blob storage uses an explicit root directory and defaults to `~/.local/share/tenderdiff`. Set `DOCUMENT_STORAGE_ROOT` to choose another application-controlled directory outside the repository. Storage is not initialized during API startup; callers construct it with `DocumentStorageSettings().root` when document ingestion is wired in. The root must not be writable by untrusted users. Local publication requires hard-link support on the filesystem containing that root.
+The ingestion service accepts PDF files only. It checks a case-insensitive `.pdf` filename, the `%PDF-` signature, and basic structural readability with pdfplumber. The default limits are 25 MiB (`MAX_FILE_SIZE_BYTES`) and 300 pages (`MAX_PDF_PAGES`). Empty, malformed, encrypted, or over-limit PDFs are rejected. Valid scanned or image-only PDFs are accepted. MIME type is advisory and does not prove the file format.
+
+Original bytes are stored unchanged under their SHA-256 digest in the local content-addressed store. `DOCUMENT_STORAGE_ROOT` selects its application-controlled root, which defaults to `~/.local/share/tenderdiff`; it must be outside the repository and not writable by untrusted users. Publication requires hard-link support on the root filesystem. Ingestion reuses a source document for the same tender and content hash when kind and amendment order agree; a different filename does not create a second logical document. Reusing the same bytes with conflicting metadata, or occupying an existing original/amendment-order slot with different bytes, is a conflict. Different tenders can refer to the same physical blob.
+
+PDF structural validation does not establish malware safety, complete parseability, or semantic correctness. Complex or malicious PDFs may still consume substantial parser CPU or memory despite the file-size and page-count limits. The filesystem and PostgreSQL do not share a transaction: a database failure or rollback can leave a valid, unreferenced blob, which is retained for safety. Abrupt termination can also leave staging files. The storage root is not initialized during unrelated API startup, and no upload endpoint is exposed yet.
 
 ## License
 

@@ -18,3 +18,5 @@ class DocumentStorageSettings(BaseSettings):
         default_factory=lambda: Path.home() / ".local" / "share" / "tenderdiff",
         validation_alias="DOCUMENT_STORAGE_ROOT",
     )
+    max_file_size_bytes: int = Field(default=25 * 1024 * 1024, gt=0)
+    max_pdf_pages: int = Field(default=300, gt=0)

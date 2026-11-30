@@ -15,3 +15,14 @@ def test_document_storage_root_can_be_configured_with_environment(
     monkeypatch.setenv("DOCUMENT_STORAGE_ROOT", str(tmp_path))
 
     assert DocumentStorageSettings(_env_file=None).root == tmp_path
+
+
+def test_document_validation_limits_are_configurable_and_positive() -> None:
+    settings = DocumentStorageSettings(
+        _env_file=None,
+        max_file_size_bytes=1024,
+        max_pdf_pages=12,
+    )
+
+    assert settings.max_file_size_bytes == 1024
+    assert settings.max_pdf_pages == 12

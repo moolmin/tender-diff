@@ -11,6 +11,7 @@ from uuid import UUID
 
 from pydantic import TypeAdapter, ValidationError
 from sqlalchemy import case, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.db.models import (
@@ -60,6 +61,14 @@ _OPERATION = TypeAdapter(AmendmentOperation)
 
 class RepositoryIntegrityError(ValueError):
     """A persisted relationship cannot be represented by the requested domain value."""
+
+
+class DocumentRegistrationConflict(ValueError):
+    """A source document conflicts with an existing logical document or tender slot."""
+
+
+class MissingTenderError(ValueError):
+    """A source document references a tender that does not exist."""
 
 
 def _value_json(value: ProcurementValue) -> dict[str, Any]:
@@ -142,6 +151,78 @@ class SourceDocumentRepository:
             )
         )
         self.session.flush()
+
+    def register(self, document: SourceDocument) -> tuple[SourceDocument, bool]:
+        existing = self._by_content_hash(document.tender_id, document.content_sha256)
+        if existing is not None:
+            return self._reuse_or_conflict(existing, document)
+        slot_conflict = self._by_slot(document)
+        if slot_conflict is not None:
+            raise DocumentRegistrationConflict("Tender document slot is already occupied")
+
+        # Flush caller-owned pending state before the savepoint; begin_nested flushes regardless.
+        self.session.flush()
+        try:
+            with self.session.begin_nested():
+                self.add(document)
+        except IntegrityError as exc:
+            constraint_name = getattr(getattr(exc.orig, "diag", None), "constraint_name", None)
+            if constraint_name == "fk_source_documents_tender_id_tenders":
+                raise MissingTenderError("Tender does not exist") from exc
+            if constraint_name not in {
+                "uq_source_documents_tender_content_sha256",
+                "uq_source_documents_one_original",
+                "uq_source_documents_amendment_order",
+            }:
+                raise
+
+            existing = self._by_content_hash(document.tender_id, document.content_sha256)
+            if existing is not None:
+                return self._reuse_or_conflict(existing, document)
+            if self._by_slot(document) is not None:
+                raise DocumentRegistrationConflict(
+                    "Tender document slot is already occupied"
+                ) from exc
+            # At a non-default isolation level, a concurrent winner may not be visible here.
+            raise DocumentRegistrationConflict(
+                "Concurrent source-document registration conflicts with this document"
+            ) from exc
+        return document, True
+
+    def _by_content_hash(self, tender_id: UUID, content_sha256: str) -> SourceDocument | None:
+        row = self.session.scalar(
+            select(SourceDocumentRecord).where(
+                SourceDocumentRecord.tender_id == tender_id,
+                SourceDocumentRecord.content_sha256 == content_sha256,
+            )
+        )
+        return _document_domain(row) if row else None
+
+    def _by_slot(self, document: SourceDocument) -> SourceDocument | None:
+        query = select(SourceDocumentRecord).where(
+            SourceDocumentRecord.tender_id == document.tender_id
+        )
+        if document.kind == DocumentKind.ORIGINAL:
+            query = query.where(SourceDocumentRecord.kind == DocumentKind.ORIGINAL.value)
+        elif document.amendment_order is not None:
+            query = query.where(
+                SourceDocumentRecord.kind == DocumentKind.AMENDMENT.value,
+                SourceDocumentRecord.amendment_order == document.amendment_order,
+            )
+        else:
+            return None
+        row = self.session.scalar(query)
+        return _document_domain(row) if row else None
+
+    @staticmethod
+    def _reuse_or_conflict(
+        existing: SourceDocument, candidate: SourceDocument
+    ) -> tuple[SourceDocument, bool]:
+        if existing.kind != candidate.kind or existing.amendment_order != candidate.amendment_order:
+            raise DocumentRegistrationConflict(
+                "Content is already registered with conflicting document metadata"
+            )
+        return existing, False
 
     def get(self, tender_id: UUID, document_id: UUID) -> SourceDocument | None:
         row = self.session.scalar(

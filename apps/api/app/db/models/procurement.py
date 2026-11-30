@@ -52,6 +52,9 @@ class SourceDocumentRecord(Base):
     __tablename__ = "source_documents"
     __table_args__ = (
         UniqueConstraint("id", "tender_id", name="uq_source_documents_id_tender"),
+        UniqueConstraint(
+            "tender_id", "content_sha256", name="uq_source_documents_tender_content_sha256"
+        ),
         CheckConstraint("length(filename) > 0", name="filename_nonempty"),
         CheckConstraint("content_sha256 ~ '^[0-9a-f]{64}$'", name="sha256_format"),
         CheckConstraint("amendment_order IS NULL OR amendment_order >= 1", name="order_positive"),

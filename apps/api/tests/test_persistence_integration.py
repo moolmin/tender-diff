@@ -1,9 +1,11 @@
+import hashlib
+import io
 import os
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, date, datetime
 from decimal import Decimal
 from threading import Barrier
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 from alembic import command
@@ -46,6 +48,14 @@ from app.db.repositories import (
     TenderRepository,
     TenderStateRepository,
 )
+from app.documents.ingestion import (
+    DocumentIngestionService,
+    DocumentIngestionStorageError,
+    LogicalDocumentConflictError,
+    TenderNotFoundError,
+)
+from app.documents.storage import LocalBlobStorage
+from app.documents.validation import InvalidPDFError
 from app.domain.models import (
     AcceptedFact,
     ChangeRecord,
@@ -127,7 +137,7 @@ def test_procurement_schema_migration_constraints_and_history(migrated_schema) -
     alembic = Config("alembic.ini")
 
     with engine.connect() as connection:
-        assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "c91a5c8e32df"
+        assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "4a9301c8b4a2"
     command.check(alembic)
 
     with engine.connect() as connection:
@@ -154,6 +164,11 @@ def test_procurement_schema_migration_constraints_and_history(migrated_schema) -
         }
         assert "uq_source_documents_one_original" in source_indexes
         assert "uq_source_documents_amendment_order" in source_indexes
+        source_constraints = {
+            constraint["name"]
+            for constraint in inspect(connection).get_unique_constraints("source_documents")
+        }
+        assert "uq_source_documents_tender_content_sha256" in source_constraints
 
     tender_id, other_tender_id = uuid4(), uuid4()
     doc0, doc1, doc2 = uuid4(), uuid4(), uuid4()
@@ -754,7 +769,7 @@ def test_procurement_schema_migration_constraints_and_history(migrated_schema) -
         assert connection.scalar(text("SELECT count(*) FROM tenders")) == tender_count
     command.upgrade(alembic, "head")
     with engine.connect() as connection:
-        assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "c91a5c8e32df"
+        assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "4a9301c8b4a2"
         assert connection.scalar(text("SELECT count(*) FROM tenders")) == tender_count
     command.check(alembic)
 
@@ -763,7 +778,7 @@ def test_procurement_schema_migration_constraints_and_history(migrated_schema) -
         assert connection.scalar(text("SELECT version_num FROM alembic_version")) is None
     command.upgrade(alembic, "head")
     with engine.connect() as connection:
-        assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "c91a5c8e32df"
+        assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "4a9301c8b4a2"
     command.check(alembic)
 
 
@@ -1296,3 +1311,271 @@ def test_concurrent_state_appends_serialize_per_tender(migrated_schema) -> None:
             )
             is not None
         )
+
+
+def test_document_ingestion_duplicate_conflict_and_transaction_contract(
+    migrated_schema, tmp_path, pdf_factory
+) -> None:
+    engine, _ = migrated_schema
+    storage = LocalBlobStorage(tmp_path)
+    tender_id, other_tender_id = uuid4(), uuid4()
+    now = datetime(2026, 1, 1, tzinfo=UTC)
+    with Session(engine) as session, session.begin():
+        session.add_all(
+            [
+                TenderRecord(id=tender_id, title="Ingestion tender", created_at=now),
+                TenderRecord(id=other_tender_id, title="Other tender", created_at=now),
+            ]
+        )
+
+    original = pdf_factory(2)
+    with Session(engine) as session:
+        service = DocumentIngestionService(session, storage)
+        result = service.ingest(
+            io.BytesIO(original),
+            tender_id=tender_id,
+            kind=DocumentKind.ORIGINAL,
+            filename="original.pdf",
+        )
+        assert result.created
+        assert result.document.content_sha256 == hashlib.sha256(original).hexdigest()
+        with storage.open(result.document.content_sha256) as stored:
+            assert stored.read() == original
+        session.commit()
+
+    with Session(engine) as session, session.begin():
+        service = DocumentIngestionService(session, storage)
+        repeated = service.ingest(
+            io.BytesIO(original),
+            tender_id=tender_id,
+            kind=DocumentKind.ORIGINAL,
+            filename="renamed.pdf",
+        )
+        assert not repeated.created
+        assert repeated.document.filename == "original.pdf"
+        with pytest.raises(LogicalDocumentConflictError):
+            service.ingest(
+                io.BytesIO(original),
+                tender_id=tender_id,
+                kind=DocumentKind.AMENDMENT,
+                filename="same-bytes.pdf",
+                amendment_order=1,
+            )
+        with pytest.raises(LogicalDocumentConflictError):
+            service.ingest(
+                io.BytesIO(pdf_factory()),
+                tender_id=tender_id,
+                kind=DocumentKind.ORIGINAL,
+                filename="different-original.pdf",
+            )
+        amendment = service.ingest(
+            io.BytesIO(pdf_factory(3)),
+            tender_id=tender_id,
+            kind=DocumentKind.AMENDMENT,
+            filename="amendment.pdf",
+            amendment_order=1,
+        )
+        assert amendment.created
+        with pytest.raises(LogicalDocumentConflictError):
+            service.ingest(
+                io.BytesIO(pdf_factory(4)),
+                tender_id=tender_id,
+                kind=DocumentKind.AMENDMENT,
+                filename="conflicting-amendment.pdf",
+                amendment_order=1,
+            )
+        other = service.ingest(
+            io.BytesIO(original),
+            tender_id=other_tender_id,
+            kind=DocumentKind.ORIGINAL,
+            filename="same-blob.pdf",
+        )
+        assert other.created
+        assert other.document.content_sha256 == repeated.document.content_sha256
+
+    with Session(engine) as session, session.begin():
+        service = DocumentIngestionService(session, storage)
+        with pytest.raises(TenderNotFoundError):
+            service.ingest(
+                io.BytesIO(pdf_factory()),
+                tender_id=uuid4(),
+                kind=DocumentKind.ORIGINAL,
+                filename="missing-tender.pdf",
+            )
+        rolled_back = service.ingest(
+            io.BytesIO(pdf_factory(4)),
+            tender_id=tender_id,
+            kind=DocumentKind.AMENDMENT,
+            filename="rollback.pdf",
+            amendment_order=2,
+        )
+        rolled_back_digest = rolled_back.document.content_sha256
+        session.rollback()
+    with storage.open(rolled_back_digest) as stored:
+        assert stored.read() == pdf_factory(4)
+
+
+def test_invalid_input_and_storage_failure_do_not_register_documents(
+    migrated_schema, tmp_path, pdf_factory
+) -> None:
+    engine, _ = migrated_schema
+    tender_id = uuid4()
+    with Session(engine) as session, session.begin():
+        session.add(
+            TenderRecord(
+                id=tender_id,
+                title="Failed document ingestion",
+                created_at=datetime(2026, 1, 1, tzinfo=UTC),
+            )
+        )
+
+    storage = LocalBlobStorage(tmp_path / "storage")
+    with Session(engine) as session, session.begin():
+        service = DocumentIngestionService(session, storage)
+        with pytest.raises(InvalidPDFError):
+            service.ingest(
+                io.BytesIO(b"not a PDF"),
+                tender_id=tender_id,
+                kind=DocumentKind.ORIGINAL,
+                filename="invalid.pdf",
+            )
+        assert not (tmp_path / "storage" / "blobs").exists()
+
+    blocked_root = tmp_path / "not-a-directory"
+    blocked_root.write_text("root path occupied")
+    with Session(engine) as session, session.begin():
+        service = DocumentIngestionService(session, LocalBlobStorage(blocked_root))
+        with pytest.raises(DocumentIngestionStorageError):
+            service.ingest(
+                io.BytesIO(pdf_factory()),
+                tender_id=tender_id,
+                kind=DocumentKind.ORIGINAL,
+                filename="storage-failure.pdf",
+            )
+
+    with Session(engine) as session:
+        assert SourceDocumentRepository(session).list_for_tender(tender_id) == ()
+
+
+def test_concurrent_identical_document_ingestion_is_idempotent(
+    migrated_schema, tmp_path, pdf_factory
+):
+    engine, _ = migrated_schema
+    tender_id = uuid4()
+    with Session(engine) as session, session.begin():
+        session.add(
+            TenderRecord(
+                id=tender_id,
+                title="Concurrent document ingestion",
+                created_at=datetime(2026, 1, 1, tzinfo=UTC),
+            )
+        )
+    content = pdf_factory()
+    storage = LocalBlobStorage(tmp_path)
+    barrier = Barrier(2)
+
+    def ingest() -> tuple[UUID, bool]:
+        with Session(engine) as session, session.begin():
+            barrier.wait()
+            result = DocumentIngestionService(session, storage).ingest(
+                io.BytesIO(content),
+                tender_id=tender_id,
+                kind=DocumentKind.ORIGINAL,
+                filename="concurrent.pdf",
+            )
+            return result.document.id, result.created
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        outcomes = list(executor.map(lambda _: ingest(), range(2)))
+    assert outcomes[0][0] == outcomes[1][0]
+    assert sorted(created for _, created in outcomes) == [False, True]
+
+
+def test_concurrent_conflicting_amendment_orders_return_one_conflict(
+    migrated_schema, tmp_path, pdf_factory
+) -> None:
+    engine, _ = migrated_schema
+    tender_id = uuid4()
+    with Session(engine) as session, session.begin():
+        session.add(
+            TenderRecord(
+                id=tender_id,
+                title="Concurrent conflicting amendments",
+                created_at=datetime(2026, 1, 1, tzinfo=UTC),
+            )
+        )
+    storage = LocalBlobStorage(tmp_path)
+    barrier = Barrier(2)
+
+    def ingest(page_count: int) -> bool:
+        with Session(engine) as session, session.begin():
+            barrier.wait()
+            try:
+                DocumentIngestionService(session, storage).ingest(
+                    io.BytesIO(pdf_factory(page_count)),
+                    tender_id=tender_id,
+                    kind=DocumentKind.AMENDMENT,
+                    filename=f"amendment-{page_count}.pdf",
+                    amendment_order=1,
+                )
+                return True
+            except LogicalDocumentConflictError:
+                return False
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        outcomes = list(executor.map(ingest, (1, 2)))
+    assert sorted(outcomes) == [False, True]
+
+
+def test_content_identity_migration_refuses_ambiguous_existing_rows(migrated_schema) -> None:
+    engine, _ = migrated_schema
+    alembic = Config("alembic.ini")
+    tender_id = uuid4()
+    digest = "b" * 64
+    command.downgrade(alembic, "c91a5c8e32df")
+    with engine.begin() as connection:
+        connection.execute(
+            text("INSERT INTO tenders (id, title, created_at) VALUES (:id, :title, :created_at)"),
+            {
+                "id": tender_id,
+                "title": "Pre-existing duplicate documents",
+                "created_at": datetime(2026, 1, 1, tzinfo=UTC),
+            },
+        )
+        connection.execute(
+            text(
+                """
+                INSERT INTO source_documents
+                    (id, tender_id, kind, filename, content_sha256, published_at, amendment_order)
+                VALUES
+                    (:original_id, :tender_id, 'original', 'old.pdf', :digest, NULL, NULL),
+                    (:amendment_id, :tender_id, 'amendment', 'old-amendment.pdf', :digest,
+                     NULL, 1)
+                """
+            ),
+            {
+                "original_id": uuid4(),
+                "amendment_id": uuid4(),
+                "tender_id": tender_id,
+                "digest": digest,
+            },
+        )
+
+    with pytest.raises(RuntimeError, match="existing duplicates"):
+        command.upgrade(alembic, "head")
+    with engine.connect() as connection:
+        assert (
+            connection.scalar(
+                text("SELECT count(*) FROM source_documents WHERE tender_id = :id"),
+                {"id": tender_id},
+            )
+            == 2
+        )
+        assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "c91a5c8e32df"
+
+    with engine.begin() as connection:
+        connection.execute(
+            text("DELETE FROM source_documents WHERE tender_id = :id"), {"id": tender_id}
+        )
+        connection.execute(text("DELETE FROM tenders WHERE id = :id"), {"id": tender_id})
+    command.upgrade(alembic, "head")
