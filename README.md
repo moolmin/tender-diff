@@ -55,7 +55,7 @@ The current health-only API does not require a database or model API key. To ove
 
 Copy `.env.example` to `.env`; its database credentials are for local development only. Start PostgreSQL with `make db-up`, check readiness with `make db-status`, and stop it with `make db-down`. PostgreSQL 18.7 uses the persistent `postgres_data` named volume. Stopping the service preserves data. `docker compose down -v` deletes the local volume and all database data.
 
-The API uses synchronous SQLAlchemy with Psycopg 3. Database settings use `DB_*` variables from `.env` or the process environment. Apply reviewed migrations with `make db-migrate` when migrations exist. For PostgreSQL integration tests, first create the isolated test database with `make db-test-prepare`, then run `make db-test`; tests require `TEST_DATABASE_URL` and refuse databases other than `tenderdiff_test`. See [database infrastructure and migration guidance](docs/database.md).
+The API uses synchronous SQLAlchemy with Psycopg 3. Database settings use `DB_*` variables from `.env` or the process environment. Apply the reviewed procurement schema with `make db-migrate`. For PostgreSQL integration tests, first create the isolated test database with `make db-test-prepare`, then run `make db-test`; tests require `TEST_DATABASE_URL` and refuse databases other than `tenderdiff_test`. See [database infrastructure and migration guidance](docs/database.md) and the [procurement persistence model](docs/persistence.md).
 
 ## Development
 

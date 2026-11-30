@@ -1,4 +1,5 @@
 import os
+from uuid import uuid4
 
 import pytest
 from alembic import command
@@ -69,11 +70,19 @@ def test_alembic_can_connect_to_the_isolated_database(
         "DB_USER": url.username,
         "DB_PASSWORD": url.password,
     }
-    with monkeypatch.context() as scoped:
-        for name, value in settings.items():
-            scoped.setenv(name, value or "")
-        get_database_settings.cache_clear()
-        try:
-            command.current(Config("alembic.ini"))
-        finally:
+    schema = f"alembic_test_{uuid4().hex}"
+    with integration_engine.begin() as connection:
+        connection.execute(text(f'CREATE SCHEMA "{schema}"'))
+    try:
+        with monkeypatch.context() as scoped:
+            for name, value in settings.items():
+                scoped.setenv(name, value or "")
+            scoped.setenv("PGOPTIONS", f"-c search_path={schema}")
             get_database_settings.cache_clear()
+            try:
+                command.current(Config("alembic.ini"))
+            finally:
+                get_database_settings.cache_clear()
+    finally:
+        with integration_engine.begin() as connection:
+            connection.execute(text(f'DROP SCHEMA "{schema}" CASCADE'))
