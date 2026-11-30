@@ -88,6 +88,10 @@ Each app owns its manifest and lockfile. The root Makefile provides shared comma
 
 The foundation uses React, TypeScript, Vite, TanStack Router, Tailwind CSS v4, shadcn/ui, FastAPI, Pydantic, and pytest. Document intelligence, persistence, and evaluation workflows will be introduced incrementally.
 
+### Document storage
+
+The API's local blob storage uses an explicit root directory and defaults to `~/.local/share/tenderdiff`. Set `DOCUMENT_STORAGE_ROOT` to choose another application-controlled directory outside the repository. Storage is not initialized during API startup; callers construct it with `DocumentStorageSettings().root` when document ingestion is wired in. The root must not be writable by untrusted users. Local publication requires hard-link support on the filesystem containing that root.
+
 ## License
 
 [MIT](LICENSE)
