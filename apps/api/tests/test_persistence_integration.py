@@ -1,5 +1,6 @@
 import hashlib
 import io
+import json
 import os
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, date, datetime
@@ -13,7 +14,7 @@ from alembic.config import Config
 from sqlalchemy import create_engine, inspect, select, text
 from sqlalchemy.engine import make_url
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, sessionmaker
 
 from app.db.config import get_database_settings
 from app.db.models import (
@@ -40,6 +41,7 @@ from app.db.models import (
 )
 from app.db.repositories import (
     AmendmentRepository,
+    DocumentParseRunRepository,
     EvidenceRepository,
     FactRepository,
     RepositoryIntegrityError,
@@ -48,13 +50,14 @@ from app.db.repositories import (
     TenderRepository,
     TenderStateRepository,
 )
+from app.documents.config import DocumentStorageSettings
 from app.documents.ingestion import (
     DocumentIngestionService,
     DocumentIngestionStorageError,
     LogicalDocumentConflictError,
     TenderNotFoundError,
 )
-from app.documents.storage import LocalBlobStorage
+from app.documents.storage import BlobStorageError, LocalBlobStorage
 from app.documents.validation import InvalidPDFError
 from app.domain.models import (
     AcceptedFact,
@@ -65,6 +68,7 @@ from app.domain.models import (
     EvidenceSpan,
     ExtractedFact,
     OperationKind,
+    ParseRun,
     Requirement,
     ReviewIssue,
     SourceDocument,
@@ -73,6 +77,15 @@ from app.domain.models import (
     UpdateRequirement,
     VerificationResult,
 )
+from app.parsing.config import ParsingConfig
+from app.parsing.models import (
+    ParsedDocument,
+    ParsedPage,
+    ParsingStatus,
+    ParsingWarning,
+)
+from app.parsing.pdfplumber_adapter import parse_pdf, parser_metadata
+from app.parsing.service import DocumentParsingService, ParseArtifactIntegrityError
 
 pytestmark = pytest.mark.integration
 
@@ -132,12 +145,499 @@ def _insert_invalid(engine, statement: str, parameters: dict[str, object]) -> No
             connection.execute(text(statement), parameters)
 
 
+def test_parse_run_migration_upgrade_downgrade(migrated_schema) -> None:
+    engine, _ = migrated_schema
+    config = Config("alembic.ini")
+    assert inspect(engine).has_table("document_parse_runs")
+    command.downgrade(config, "4a9301c8b4a2")
+    assert not inspect(engine).has_table("document_parse_runs")
+    command.upgrade(config, "head")
+    assert inspect(engine).has_table("document_parse_runs")
+
+
+def test_parse_orchestration_persists_repeated_runs_and_reloads_artifact(
+    migrated_schema, tmp_path, pdf_factory
+) -> None:
+    engine, _ = migrated_schema
+    source_bytes = pdf_factory(text="Café — procurement deadline")
+    digest = hashlib.sha256(source_bytes).hexdigest()
+    tender_id = uuid4()
+    storage = LocalBlobStorage(tmp_path)
+    with Session(engine) as session, session.begin():
+        TenderRepository(session).add(
+            Tender(id=tender_id, title="Parse run tender", created_at=datetime.now(UTC))
+        )
+    with Session(engine) as session:
+        ingested = DocumentIngestionService(session, storage).ingest(
+            io.BytesIO(source_bytes),
+            tender_id=tender_id,
+            kind=DocumentKind.ORIGINAL,
+            filename="source.pdf",
+        )
+        document_id = ingested.document.id
+        session.commit()
+
+    factory = sessionmaker(engine, class_=Session, expire_on_commit=False)
+    service = DocumentParsingService(
+        factory,
+        storage,
+        DocumentStorageSettings(
+            root=tmp_path,
+            max_file_size_bytes=1_000_000,
+            max_artifact_size_bytes=2_000_000,
+        ),
+    )
+    first = service.parse(document_id)
+    second = service.parse(document_id)
+    alternate = DocumentParsingService(
+        factory,
+        storage,
+        DocumentStorageSettings(
+            root=tmp_path,
+            max_file_size_bytes=1_000_000,
+            max_artifact_size_bytes=2_000_000,
+        ),
+        config=ParsingConfig(x_tolerance=4),
+    ).parse(document_id)
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        concurrent = list(executor.map(lambda _: service.parse(document_id), range(2)))
+    assert first.run.outcome == ParsingStatus.SUCCESS
+    assert first.run.artifact_sha256 == second.run.artifact_sha256
+    assert alternate.run.artifact_sha256 != first.run.artifact_sha256
+    assert len({run.run.id for run in concurrent}) == 2
+    assert {run.run.artifact_sha256 for run in concurrent} == {first.run.artifact_sha256}
+    assert first.run.id != second.run.id
+    assert first.document is not None and first.document.pages[0].text
+    assert service.load_run(first.run.id).document == first.document
+    with storage.open(digest) as stored:
+        assert stored.read() == source_bytes
+    with factory() as session:
+        history = DocumentParseRunRepository(session).history(document_id)
+    assert [run.id for run in history[:3]] == [first.run.id, second.run.id, alternate.run.id]
+    assert {run.id for run in history[3:]} == {run.run.id for run in concurrent}
+    artifact_digest = first.run.artifact_sha256
+    artifact_path = (
+        tmp_path / "blobs" / artifact_digest[:2] / artifact_digest[2:4] / artifact_digest
+    )
+    artifact_path.chmod(0o644)
+    artifact_path.write_bytes(b"corrupt")
+    with pytest.raises(ParseArtifactIntegrityError):
+        service.load_run(first.run.id)
+
+
+def test_missing_original_blob_is_recorded_as_failed_run(migrated_schema, tmp_path) -> None:
+    engine, _ = migrated_schema
+    tender_id, document_id, malformed_document_id = uuid4(), uuid4(), uuid4()
+    malformed_pdf = b"not a PDF"
+    malformed_digest = hashlib.sha256(malformed_pdf).hexdigest()
+    storage = LocalBlobStorage(tmp_path)
+    storage.store(io.BytesIO(malformed_pdf), max_bytes=len(malformed_pdf))
+    with Session(engine) as session, session.begin():
+        TenderRepository(session).add(
+            Tender(id=tender_id, title="Missing blob tender", created_at=datetime.now(UTC))
+        )
+        SourceDocumentRepository(session).add(
+            SourceDocument(
+                id=document_id,
+                tender_id=tender_id,
+                kind=DocumentKind.ORIGINAL,
+                filename="missing.pdf",
+                content_sha256="a" * 64,
+            )
+        )
+        SourceDocumentRepository(session).add(
+            SourceDocument(
+                id=malformed_document_id,
+                tender_id=tender_id,
+                kind=DocumentKind.AMENDMENT,
+                filename="malformed.pdf",
+                content_sha256=malformed_digest,
+                amendment_order=1,
+            )
+        )
+    factory = sessionmaker(engine, class_=Session, expire_on_commit=False)
+    service = DocumentParsingService(factory, storage, DocumentStorageSettings(root=tmp_path))
+    result = service.parse(document_id)
+    assert result.run.outcome == ParsingStatus.FAILED
+    assert result.run.failure_code == "source_blob_missing"
+    assert result.run.artifact_sha256 is None
+    malformed = service.parse(malformed_document_id)
+    assert malformed.run.failure_code == "pdf_parsing_failed"
+    assert malformed.run.artifact_sha256 is None
+
+
+def test_parse_orchestration_persists_partial_and_failed_artifacts(
+    migrated_schema, tmp_path, pdf_factory, monkeypatch
+) -> None:
+    engine, _ = migrated_schema
+    partial_bytes = pdf_factory(page_count=2, text="Successful page")
+    failed_bytes = pdf_factory(text="Parser failure")
+    partial_digest = hashlib.sha256(partial_bytes).hexdigest()
+    failed_digest = hashlib.sha256(failed_bytes).hexdigest()
+    tender_id, partial_id, failed_id = uuid4(), uuid4(), uuid4()
+    storage = LocalBlobStorage(tmp_path)
+    storage.store(io.BytesIO(partial_bytes), max_bytes=len(partial_bytes))
+    storage.store(io.BytesIO(failed_bytes), max_bytes=len(failed_bytes))
+    with Session(engine) as session, session.begin():
+        TenderRepository(session).add(
+            Tender(id=tender_id, title="Partial parsing tender", created_at=datetime.now(UTC))
+        )
+        for document_id, digest, filename, order in (
+            (partial_id, partial_digest, "partial.pdf", None),
+            (failed_id, failed_digest, "failed.pdf", 1),
+        ):
+            SourceDocumentRepository(session).add(
+                SourceDocument(
+                    id=document_id,
+                    tender_id=tender_id,
+                    kind=DocumentKind.ORIGINAL if order is None else DocumentKind.AMENDMENT,
+                    filename=filename,
+                    content_sha256=digest,
+                    amendment_order=order,
+                )
+            )
+
+    real_parse_pdf = parse_pdf
+
+    # Real PDFs are opened and parsed first; injected outcomes isolate orchestration handling.
+    def controlled_parse(stream, **kwargs):
+        parsed = real_parse_pdf(stream, **kwargs)
+        if parsed.source_sha256 == partial_digest:
+            failed_page = ParsedPage(
+                page_number=1,
+                status=ParsingStatus.FAILED,
+                error_code="page_parse_failed",
+                warnings=(ParsingWarning(code="page_parse_failed", message="simulated"),),
+            )
+            return ParsedDocument(
+                source_sha256=parsed.source_sha256,
+                metadata=parsed.metadata,
+                status=ParsingStatus.PARTIAL,
+                pages=(failed_page, parsed.pages[1]),
+                warnings=(
+                    ParsingWarning(code="page_parse_failed", message="simulated page failure"),
+                ),
+            )
+        failed_page = ParsedPage(
+            page_number=1,
+            status=ParsingStatus.FAILED,
+            error_code="page_parse_failed",
+            warnings=(ParsingWarning(code="page_parse_failed", message="simulated"),),
+        )
+        return ParsedDocument(
+            source_sha256=parsed.source_sha256,
+            metadata=parsed.metadata,
+            status=ParsingStatus.FAILED,
+            pages=(failed_page,),
+        )
+
+    monkeypatch.setattr("app.parsing.service.parse_pdf", controlled_parse)
+    factory = sessionmaker(engine, class_=Session, expire_on_commit=False)
+    service = DocumentParsingService(
+        factory,
+        storage,
+        DocumentStorageSettings(root=tmp_path, max_artifact_size_bytes=2_000_000),
+    )
+    partial = service.parse(partial_id)
+    assert partial.run.outcome == ParsingStatus.PARTIAL
+    assert partial.run.failure_code is None
+    assert partial.run.artifact_sha256 and partial.run.artifact_size_bytes
+    restored_partial = service.load_run(partial.run.id)
+    assert restored_partial.document is not None
+    assert restored_partial.document.pages[1].text == "Successful page"
+    assert restored_partial.document.warnings[0].message == "simulated page failure"
+
+    failed = service.parse(failed_id)
+    assert failed.run.outcome == ParsingStatus.FAILED
+    assert failed.run.failure_code == "document_parse_failed"
+    assert failed.run.artifact_sha256 and failed.run.artifact_size_bytes
+    restored_failed = service.load_run(failed.run.id)
+    assert restored_failed.document is not None
+    assert restored_failed.document.status == ParsingStatus.FAILED
+    assert restored_failed.run.outcome == ParsingStatus.FAILED
+
+
+def test_source_blob_integrity_mismatch_records_failure_without_replacing_blob(
+    migrated_schema, tmp_path, pdf_factory
+) -> None:
+    engine, _ = migrated_schema
+    source_bytes = pdf_factory(text="Original immutable source")
+    digest = hashlib.sha256(source_bytes).hexdigest()
+    tender_id, document_id = uuid4(), uuid4()
+    storage = LocalBlobStorage(tmp_path)
+    storage.store(io.BytesIO(source_bytes), max_bytes=len(source_bytes))
+    path = tmp_path / "blobs" / digest[:2] / digest[2:4] / digest
+    corrupted_bytes = b"corrupted source bytes"
+    path.chmod(0o644)
+    path.write_bytes(corrupted_bytes)
+    with Session(engine) as session, session.begin():
+        TenderRepository(session).add(
+            Tender(id=tender_id, title="Corrupted source tender", created_at=datetime.now(UTC))
+        )
+        SourceDocumentRepository(session).add(
+            SourceDocument(
+                id=document_id,
+                tender_id=tender_id,
+                kind=DocumentKind.ORIGINAL,
+                filename="source.pdf",
+                content_sha256=digest,
+            )
+        )
+
+    factory = sessionmaker(engine, class_=Session, expire_on_commit=False)
+    service = DocumentParsingService(factory, storage, DocumentStorageSettings(root=tmp_path))
+    result = service.parse(document_id)
+    assert result.run.outcome == ParsingStatus.FAILED
+    assert result.run.failure_code == "source_blob_integrity_failed"
+    assert result.run.artifact_sha256 is None
+    with factory() as session:
+        assert DocumentParseRunRepository(session).get(result.run.id) == result.run
+        assert DocumentParseRunRepository(session).history(document_id) == (result.run,)
+    assert path.read_bytes() == corrupted_bytes
+
+
+def test_oversized_serialized_artifact_is_rejected_before_publication(
+    migrated_schema, tmp_path, pdf_factory
+) -> None:
+    engine, _ = migrated_schema
+    source_bytes = pdf_factory(text="Artifact exceeds deliberately small limit")
+    digest = hashlib.sha256(source_bytes).hexdigest()
+    tender_id, document_id = uuid4(), uuid4()
+    storage = LocalBlobStorage(tmp_path)
+    storage.store(io.BytesIO(source_bytes), max_bytes=len(source_bytes))
+    with Session(engine) as session, session.begin():
+        TenderRepository(session).add(
+            Tender(id=tender_id, title="Artifact size limit tender", created_at=datetime.now(UTC))
+        )
+        SourceDocumentRepository(session).add(
+            SourceDocument(
+                id=document_id,
+                tender_id=tender_id,
+                kind=DocumentKind.ORIGINAL,
+                filename="source.pdf",
+                content_sha256=digest,
+            )
+        )
+    factory = sessionmaker(engine, class_=Session, expire_on_commit=False)
+    service = DocumentParsingService(
+        factory,
+        storage,
+        DocumentStorageSettings(root=tmp_path, max_artifact_size_bytes=1),
+    )
+    result = service.parse(document_id)
+    assert result.run.outcome == ParsingStatus.FAILED
+    assert result.run.failure_code == "artifact_size_limit_exceeded"
+    assert result.run.artifact_sha256 is None
+    assert result.document is None
+    assert len([path for path in (tmp_path / "blobs").rglob("*") if path.is_file()]) == 1
+
+
+def test_expected_document_parse_failure_has_no_artifact(migrated_schema, tmp_path) -> None:
+    engine, _ = migrated_schema
+    source_bytes = b"not a PDF"
+    digest = hashlib.sha256(source_bytes).hexdigest()
+    tender_id, document_id = uuid4(), uuid4()
+    storage = LocalBlobStorage(tmp_path)
+    storage.store(io.BytesIO(source_bytes), max_bytes=len(source_bytes))
+    with Session(engine) as session, session.begin():
+        TenderRepository(session).add(
+            Tender(
+                id=tender_id, title="Document parse failure tender", created_at=datetime.now(UTC)
+            )
+        )
+        SourceDocumentRepository(session).add(
+            SourceDocument(
+                id=document_id,
+                tender_id=tender_id,
+                kind=DocumentKind.ORIGINAL,
+                filename="source.pdf",
+                content_sha256=digest,
+            )
+        )
+    factory = sessionmaker(engine, class_=Session, expire_on_commit=False)
+    service = DocumentParsingService(factory, storage, DocumentStorageSettings(root=tmp_path))
+    result = service.parse(document_id)
+    assert result.run.outcome == ParsingStatus.FAILED
+    assert result.run.failure_code == "pdf_parsing_failed"
+    assert result.run.artifact_sha256 is None
+    assert result.document is None
+    assert service.load_run(result.run.id).document is None
+
+
+def test_artifact_storage_and_database_failures_preserve_expected_state(
+    migrated_schema, tmp_path, pdf_factory
+) -> None:
+    engine, _ = migrated_schema
+    source_bytes = pdf_factory(text="Storage and transaction failure handling")
+    digest = hashlib.sha256(source_bytes).hexdigest()
+    tender_id, document_id = uuid4(), uuid4()
+
+    class ArtifactWriteFailureStorage(LocalBlobStorage):
+        fail_artifact_write = False
+
+        def store(self, source, *, max_bytes):
+            if self.fail_artifact_write:
+                raise BlobStorageError("simulated artifact publication failure")
+            return super().store(source, max_bytes=max_bytes)
+
+    storage = ArtifactWriteFailureStorage(tmp_path)
+    storage.store(io.BytesIO(source_bytes), max_bytes=len(source_bytes))
+    with Session(engine) as session, session.begin():
+        TenderRepository(session).add(
+            Tender(id=tender_id, title="Failure handling tender", created_at=datetime.now(UTC))
+        )
+        SourceDocumentRepository(session).add(
+            SourceDocument(
+                id=document_id,
+                tender_id=tender_id,
+                kind=DocumentKind.ORIGINAL,
+                filename="source.pdf",
+                content_sha256=digest,
+            )
+        )
+
+    factory = sessionmaker(engine, class_=Session, expire_on_commit=False)
+    settings = DocumentStorageSettings(root=tmp_path, max_artifact_size_bytes=2_000_000)
+    storage.fail_artifact_write = True
+    failed_storage = DocumentParsingService(factory, storage, settings).parse(document_id)
+    assert failed_storage.run.failure_code == "artifact_storage_failed"
+    assert failed_storage.run.artifact_sha256 is None
+
+    class FailedRegistrationFactory:
+        def __call__(self):
+            return factory()
+
+        def begin(self):
+            raise RuntimeError("simulated database registration failure")
+
+    with pytest.raises(RuntimeError, match="registration failure"):
+        DocumentParsingService(
+            FailedRegistrationFactory(), LocalBlobStorage(tmp_path), settings
+        ).parse(document_id)
+    blobs = [path for path in (tmp_path / "blobs").rglob("*") if path.is_file()]
+    assert len(blobs) == 2
+    with factory() as session:
+        history = DocumentParseRunRepository(session).history(document_id)
+    assert [run.failure_code for run in history] == ["artifact_storage_failed"]
+
+
+def test_parse_run_repository_preserves_caller_transaction(migrated_schema) -> None:
+    engine, _ = migrated_schema
+    tender_id, document_id = uuid4(), uuid4()
+    with Session(engine) as session, session.begin():
+        TenderRepository(session).add(
+            Tender(id=tender_id, title="Transaction tender", created_at=datetime.now(UTC))
+        )
+        SourceDocumentRepository(session).add(
+            SourceDocument(
+                id=document_id,
+                tender_id=tender_id,
+                kind=DocumentKind.ORIGINAL,
+                filename="transaction.pdf",
+                content_sha256="b" * 64,
+            )
+        )
+    with Session(engine) as session:
+        repository = DocumentParseRunRepository(session)
+        run = ParseRun(
+            source_document_id=document_id,
+            source_sha256="b" * 64,
+            metadata=parser_metadata(ParsingConfig()),
+            outcome=ParsingStatus.FAILED,
+            failure_code="test_failure",
+            started_at=datetime.now(UTC),
+            finished_at=datetime.now(UTC),
+        )
+        repository.add(run)
+        with Session(engine) as other:
+            assert DocumentParseRunRepository(other).get(run.id) is None
+        session.rollback()
+    with Session(engine) as session:
+        assert DocumentParseRunRepository(session).get(run.id) is None
+
+
+def test_parse_run_constraints_reject_invalid_outcome_and_source_hash(migrated_schema) -> None:
+    engine, _ = migrated_schema
+    tender_id, document_id = uuid4(), uuid4()
+    with Session(engine) as session, session.begin():
+        TenderRepository(session).add(
+            Tender(id=tender_id, title="Constraint tender", created_at=datetime.now(UTC))
+        )
+        SourceDocumentRepository(session).add(
+            SourceDocument(
+                id=document_id,
+                tender_id=tender_id,
+                kind=DocumentKind.ORIGINAL,
+                filename="constraint.pdf",
+                content_sha256="c" * 64,
+            )
+        )
+    now = datetime.now(UTC)
+    metadata = json.dumps(
+        {
+            "parser": "p",
+            "parser_version": "1",
+            "pdfminer_version": "1",
+            "adapter_revision": "1",
+            "configuration": [],
+            "configuration_fingerprint": ParsingConfig().fingerprint(),
+            "artifact_schema_version": "2",
+        }
+    )
+    statement = (
+        "INSERT INTO document_parse_runs "
+        "(id, source_document_id, source_sha256, parser_metadata, outcome, artifact_sha256, "
+        "artifact_size_bytes, started_at, finished_at, failure_code) "
+        "VALUES (:id, :source, :sha, CAST(:metadata AS jsonb), :outcome, NULL, NULL, "
+        ":started, :finished, NULL)"
+    )
+    _insert_invalid(
+        engine,
+        statement,
+        {
+            "id": str(uuid4()),
+            "source": str(document_id),
+            "sha": "d" * 64,
+            "metadata": metadata,
+            "outcome": "success",
+            "started": now,
+            "finished": now,
+        },
+    )
+    _insert_invalid(
+        engine,
+        statement,
+        {
+            "id": str(uuid4()),
+            "source": str(document_id),
+            "sha": "c" * 64,
+            "metadata": metadata,
+            "outcome": "success",
+            "started": now,
+            "finished": now,
+        },
+    )
+    _insert_invalid(
+        engine,
+        statement,
+        {
+            "id": str(uuid4()),
+            "source": str(document_id),
+            "sha": "c" * 64,
+            "metadata": metadata,
+            "outcome": "running",
+            "started": now,
+            "finished": now,
+        },
+    )
+
+
 def test_procurement_schema_migration_constraints_and_history(migrated_schema) -> None:
     engine, schema = migrated_schema
     alembic = Config("alembic.ini")
 
     with engine.connect() as connection:
-        assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "4a9301c8b4a2"
+        assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "9d7e4c2a1b60"
     command.check(alembic)
 
     with engine.connect() as connection:
@@ -769,7 +1269,7 @@ def test_procurement_schema_migration_constraints_and_history(migrated_schema) -
         assert connection.scalar(text("SELECT count(*) FROM tenders")) == tender_count
     command.upgrade(alembic, "head")
     with engine.connect() as connection:
-        assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "4a9301c8b4a2"
+        assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "9d7e4c2a1b60"
         assert connection.scalar(text("SELECT count(*) FROM tenders")) == tender_count
     command.check(alembic)
 
@@ -778,7 +1278,7 @@ def test_procurement_schema_migration_constraints_and_history(migrated_schema) -
         assert connection.scalar(text("SELECT version_num FROM alembic_version")) is None
     command.upgrade(alembic, "head")
     with engine.connect() as connection:
-        assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "4a9301c8b4a2"
+        assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "9d7e4c2a1b60"
     command.check(alembic)
 
 

@@ -21,6 +21,7 @@ from app.db.models import (
     AmendmentOperationRecord,
     ChangeEvidence,
     ChangeRecordORM,
+    DocumentParseRunRecord,
     EvidenceSpanRecord,
     ExtractedFactEvidence,
     ExtractedFactRecord,
@@ -46,6 +47,7 @@ from app.domain.models import (
     EvidenceSpan,
     ExtractedFact,
     OperationKind,
+    ParseRun,
     ProcurementValue,
     Requirement,
     ReviewIssue,
@@ -54,6 +56,7 @@ from app.domain.models import (
     TenderState,
     UpdateRequirement,
 )
+from app.parsing.models import ParserMetadata, ParsingStatus
 
 _VALUE = TypeAdapter(ProcurementValue)
 _OPERATION = TypeAdapter(AmendmentOperation)
@@ -233,6 +236,10 @@ class SourceDocumentRepository:
         )
         return _document_domain(row) if row else None
 
+    def get_by_id(self, document_id: UUID) -> SourceDocument | None:
+        row = self.session.get(SourceDocumentRecord, document_id)
+        return _document_domain(row) if row else None
+
     def list_for_tender(self, tender_id: UUID) -> tuple[SourceDocument, ...]:
         rows = self.session.scalars(
             select(SourceDocumentRecord)
@@ -244,6 +251,68 @@ class SourceDocumentRepository:
             )
         )
         return tuple(_document_domain(row) for row in rows)
+
+
+class DocumentParseRunRepository:
+    """Append-only terminal parse history; transaction ownership stays with caller."""
+
+    def __init__(self, session: Session) -> None:
+        self.session = session
+
+    def add(self, run: ParseRun) -> None:
+        source = self.session.get(SourceDocumentRecord, run.source_document_id)
+        if source is None or source.content_sha256 != run.source_sha256:
+            raise RepositoryIntegrityError("Parse run source identity does not match its document")
+        self.session.add(
+            DocumentParseRunRecord(
+                id=run.id,
+                source_document_id=run.source_document_id,
+                source_sha256=run.source_sha256,
+                parser_metadata=run.metadata.model_dump(mode="json"),
+                outcome=run.outcome.value,
+                artifact_sha256=run.artifact_sha256,
+                artifact_size_bytes=run.artifact_size_bytes,
+                started_at=run.started_at,
+                finished_at=run.finished_at,
+                failure_code=run.failure_code,
+            )
+        )
+        self.session.flush()
+
+    def get(self, run_id: UUID) -> ParseRun | None:
+        row = self.session.get(DocumentParseRunRecord, run_id)
+        return self._domain(row) if row else None
+
+    def history(self, source_document_id: UUID) -> tuple[ParseRun, ...]:
+        rows = self.session.scalars(
+            select(DocumentParseRunRecord)
+            .where(DocumentParseRunRecord.source_document_id == source_document_id)
+            .order_by(DocumentParseRunRecord.started_at, DocumentParseRunRecord.id)
+        )
+        return tuple(self._domain(row) for row in rows)
+
+    @staticmethod
+    def _domain(row: DocumentParseRunRecord) -> ParseRun:
+        try:
+            values = dict(row.parser_metadata)
+            values["configuration"] = tuple(tuple(item) for item in values["configuration"])
+            metadata = ParserMetadata.model_validate(values)
+            return ParseRun(
+                id=row.id,
+                source_document_id=row.source_document_id,
+                source_sha256=row.source_sha256,
+                metadata=metadata,
+                outcome=ParsingStatus(row.outcome),
+                artifact_sha256=row.artifact_sha256,
+                artifact_size_bytes=row.artifact_size_bytes,
+                started_at=row.started_at,
+                finished_at=row.finished_at,
+                failure_code=row.failure_code,
+            )
+        except (ValidationError, ValueError) as exc:
+            raise RepositoryIntegrityError(
+                "Persisted parse run violates domain invariants"
+            ) from exc
 
 
 class EvidenceRepository:

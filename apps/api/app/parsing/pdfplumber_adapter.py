@@ -31,6 +31,7 @@ from app.parsing.models import (
 
 _CHUNK_SIZE = 64 * 1024
 _ARTIFACT_SCHEMA = "2"
+_ADAPTER_REVISION = "1"
 
 
 class PDFParsingError(ValueError):
@@ -412,35 +413,7 @@ def parse_pdf(
                 page.close()
             # document.close() accesses .pages and would enumerate the whole file.
             document.flush_cache()
-        versions = {
-            "x_tolerance": settings.x_tolerance,
-            "y_tolerance": settings.y_tolerance,
-            "use_text_flow": settings.use_text_flow,
-            "expand_ligatures": settings.expand_ligatures,
-            "line_dir": settings.line_dir,
-            "char_dir": settings.char_dir,
-            "line_dir_render": settings.line_dir_render,
-            "char_dir_render": settings.char_dir_render,
-            "table_strategy": settings.table_strategy,
-            "table_extraction_enabled": settings.table_extraction_enabled,
-            "table_snap_tolerance": settings.table_snap_tolerance,
-            "table_join_tolerance": settings.table_join_tolerance,
-            "table_intersection_tolerance": settings.table_intersection_tolerance,
-            "table_edge_min_length": settings.table_edge_min_length,
-            "table_min_words_vertical": settings.table_min_words_vertical,
-            "table_min_words_horizontal": settings.table_min_words_horizontal,
-            "ocr_sparse_text_chars": settings.ocr_sparse_text_chars,
-            "ocr_large_image_coverage": settings.ocr_large_image_coverage,
-            "ocr_mixed_image_coverage": settings.ocr_mixed_image_coverage,
-        }
-        metadata = ParserMetadata(
-            parser="pdfplumber",
-            parser_version=pdfplumber.__version__,
-            pdfminer_version=pdfminer.__version__,
-            configuration=tuple((k, v) for k, v in versions.items()),
-            configuration_fingerprint=settings.fingerprint(),
-            artifact_schema_version=_ARTIFACT_SCHEMA,
-        )
+        metadata = parser_metadata(settings)
         failed = any(page.status == ParsingStatus.FAILED for page in pages)
         status = (
             ParsingStatus.PARTIAL
@@ -454,3 +427,36 @@ def parse_pdf(
         return ParsedDocument(
             source_sha256=source_sha256, metadata=metadata, status=status, pages=tuple(pages)
         )
+
+
+def parser_metadata(settings: ParsingConfig) -> ParserMetadata:
+    versions = {
+        "x_tolerance": settings.x_tolerance,
+        "y_tolerance": settings.y_tolerance,
+        "use_text_flow": settings.use_text_flow,
+        "expand_ligatures": settings.expand_ligatures,
+        "line_dir": settings.line_dir,
+        "char_dir": settings.char_dir,
+        "line_dir_render": settings.line_dir_render,
+        "char_dir_render": settings.char_dir_render,
+        "table_strategy": settings.table_strategy,
+        "table_extraction_enabled": settings.table_extraction_enabled,
+        "table_snap_tolerance": settings.table_snap_tolerance,
+        "table_join_tolerance": settings.table_join_tolerance,
+        "table_intersection_tolerance": settings.table_intersection_tolerance,
+        "table_edge_min_length": settings.table_edge_min_length,
+        "table_min_words_vertical": settings.table_min_words_vertical,
+        "table_min_words_horizontal": settings.table_min_words_horizontal,
+        "ocr_sparse_text_chars": settings.ocr_sparse_text_chars,
+        "ocr_large_image_coverage": settings.ocr_large_image_coverage,
+        "ocr_mixed_image_coverage": settings.ocr_mixed_image_coverage,
+    }
+    return ParserMetadata(
+        parser="pdfplumber",
+        parser_version=pdfplumber.__version__,
+        pdfminer_version=pdfminer.__version__,
+        adapter_revision=_ADAPTER_REVISION,
+        configuration=tuple(versions.items()),
+        configuration_fingerprint=settings.fingerprint(),
+        artifact_schema_version=_ARTIFACT_SCHEMA,
+    )

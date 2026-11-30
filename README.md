@@ -96,6 +96,8 @@ Original bytes are stored unchanged under their SHA-256 digest in the local cont
 
 The independent `app.parsing.parse_pdf` layer consumes a bounded stream, computes its own SHA-256, and parses those exact staged bytes. Its canonical page text, offset, geometry, and uncertainty contracts are documented in [Page-level PDF parsing](docs/pdf-parsing.md). It does not persist artifacts or modify the source PDF.
 
+The synchronous parsing service stores deterministic schema-versioned JSON artifacts in the same content-addressed local store and records append-only terminal execution metadata in PostgreSQL. The default serialized-artifact limit is 512 MiB, separate from the 25 MiB original-PDF limit. Back up the configured blob root together with PostgreSQL: parse-run rows reference artifacts by digest, while PostgreSQL does not contain the page text, character geometry, or table payloads. Restoring only one side can leave parse runs whose artifacts are missing or unreferenced blobs without run records.
+
 PDF structural validation does not establish malware safety, complete parseability, or semantic correctness. Complex or malicious PDFs may still consume substantial parser CPU or memory despite the file-size and page-count limits. The filesystem and PostgreSQL do not share a transaction: a database failure or rollback can leave a valid, unreferenced blob, which is retained for safety. Abrupt termination can also leave staging files. The storage root is not initialized during unrelated API startup, and no upload endpoint is exposed yet.
 
 ## License

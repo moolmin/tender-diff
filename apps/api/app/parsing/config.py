@@ -47,5 +47,14 @@ class ParsingConfig:
             raise ValueError("Invalid table extraction settings")
 
     def fingerprint(self) -> str:
-        serialized = json.dumps(asdict(self), sort_keys=True, separators=(",", ":"))
-        return hashlib.sha256(serialized.encode()).hexdigest()
+        return configuration_fingerprint(tuple(asdict(self).items()))
+
+
+def configuration_fingerprint(
+    configuration: tuple[tuple[str, str | int | float | bool], ...],
+) -> str:
+    values = dict(configuration)
+    if len(values) != len(configuration):
+        raise ValueError("Parser configuration keys must be unique")
+    serialized = json.dumps(values, allow_nan=False, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(serialized.encode("utf-8")).hexdigest()

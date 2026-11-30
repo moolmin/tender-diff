@@ -52,6 +52,7 @@ class SourceDocumentRecord(Base):
     __tablename__ = "source_documents"
     __table_args__ = (
         UniqueConstraint("id", "tender_id", name="uq_source_documents_id_tender"),
+        UniqueConstraint("id", "content_sha256", name="uq_source_documents_id_sha256"),
         UniqueConstraint(
             "tender_id", "content_sha256", name="uq_source_documents_tender_content_sha256"
         ),
@@ -91,9 +92,66 @@ class SourceDocumentRecord(Base):
     evidence_spans: Mapped[list["EvidenceSpanRecord"]] = relationship(
         back_populates="source_document"
     )
+    parse_runs: Mapped[list["DocumentParseRunRecord"]] = relationship(
+        back_populates="source_document"
+    )
     extracted_facts: Mapped[list["ExtractedFactRecord"]] = relationship(
         back_populates="source_document"
     )
+
+
+class DocumentParseRunRecord(Base):
+    __tablename__ = "document_parse_runs"
+    __table_args__ = (
+        CheckConstraint("source_sha256 ~ '^[0-9a-f]{64}$'", name="source_sha256_format"),
+        CheckConstraint(
+            "artifact_sha256 IS NULL OR artifact_sha256 ~ '^[0-9a-f]{64}$'",
+            name="artifact_sha256_format",
+        ),
+        CheckConstraint(
+            "outcome IN ('success', 'no_text', 'partial', 'failed')", name="outcome_valid"
+        ),
+        CheckConstraint(
+            "artifact_size_bytes IS NULL OR artifact_size_bytes > 0", name="artifact_size_positive"
+        ),
+        CheckConstraint("finished_at >= started_at", name="timestamps_ordered"),
+        CheckConstraint(
+            "(artifact_sha256 IS NULL) = (artifact_size_bytes IS NULL)",
+            name="artifact_metadata_paired",
+        ),
+        CheckConstraint(
+            "(outcome = 'failed' AND failure_code IS NOT NULL) OR "
+            "(outcome <> 'failed' AND failure_code IS NULL)",
+            name="failure_matches_outcome",
+        ),
+        CheckConstraint(
+            "outcome = 'failed' OR artifact_sha256 IS NOT NULL", name="usable_outcome_has_artifact"
+        ),
+        ForeignKeyConstraint(
+            ["source_document_id", "source_sha256"],
+            ["source_documents.id", "source_documents.content_sha256"],
+            name="fk_document_parse_runs_source_identity",
+        ),
+        Index(
+            "ix_document_parse_runs_source_started_id",
+            "source_document_id",
+            "started_at",
+            "id",
+        ),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid, primary_key=True)
+    source_document_id: Mapped[UUID] = mapped_column(Uuid, nullable=False)
+    source_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    parser_metadata: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
+    outcome: Mapped[str] = mapped_column(String(16), nullable=False)
+    artifact_sha256: Mapped[str | None] = mapped_column(String(64))
+    artifact_size_bytes: Mapped[int | None] = mapped_column(Integer)
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    finished_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    failure_code: Mapped[str | None] = mapped_column(String(64))
+
+    source_document: Mapped[SourceDocumentRecord] = relationship(back_populates="parse_runs")
 
 
 class EvidenceSpanRecord(Base):

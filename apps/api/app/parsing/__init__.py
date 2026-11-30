@@ -1,5 +1,12 @@
 """Deterministic, provenance-preserving PDF text parsing."""
 
+from app.parsing.artifacts import (
+    ArtifactError,
+    SerializedArtifact,
+    UnsupportedArtifactSchemaError,
+    deserialize_parsed_document,
+    serialize_parsed_document,
+)
 from app.parsing.config import ParsingConfig
 from app.parsing.models import (
     BoundingBox,
@@ -29,6 +36,7 @@ from app.parsing.pdfplumber_adapter import (
 
 __all__ = [
     "BoundingBox",
+    "ArtifactError",
     "Coverage",
     "GeometryMapping",
     "PDFParsingError",
@@ -44,10 +52,14 @@ __all__ = [
     "OCRAssessmentStatus",
     "ParserMetadata",
     "ParsingConfig",
+    "SerializedArtifact",
     "ParsingStatus",
     "ParsingWarning",
     "RangeGeometry",
     "TextSpan",
+    "UnsupportedArtifactSchemaError",
+    "deserialize_parsed_document",
     "parse_pdf",
+    "serialize_parsed_document",
     "resolve_text_range",
 ]

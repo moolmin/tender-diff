@@ -20,3 +20,4 @@ class DocumentStorageSettings(BaseSettings):
     )
     max_file_size_bytes: int = Field(default=25 * 1024 * 1024, gt=0)
     max_pdf_pages: int = Field(default=300, gt=0)
+    max_artifact_size_bytes: int = Field(default=512 * 1024 * 1024, gt=0)

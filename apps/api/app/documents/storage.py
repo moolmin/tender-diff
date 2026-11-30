@@ -133,16 +133,26 @@ class LocalBlobStorage:
             raise BlobIntegrityError("Existing content-addressed blob cannot be read") from exc
 
     @staticmethod
-    def _verify_content(content: BinaryIO, expected_digest: str) -> None:
+    def _verify_content(
+        content: BinaryIO, expected_digest: str, *, max_bytes: int | None = None
+    ) -> None:
         digest = hashlib.sha256()
+        size = 0
         while chunk := content.read(_CHUNK_SIZE):
+            size += len(chunk)
+            if max_bytes is not None and size > max_bytes:
+                raise BlobSizeLimitError(f"Blob exceeds the {max_bytes}-byte limit")
             digest.update(chunk)
         if digest.hexdigest() != expected_digest:
             raise BlobIntegrityError("Existing content-addressed blob failed SHA-256 verification")
 
-    def open(self, digest: str) -> BinaryIO:
+    def open(self, digest: str, *, max_bytes: int | None = None) -> BinaryIO:
         """Open a stored blob by digest; the caller owns the returned file handle."""
         digest = self._validate_digest(digest)
+        if max_bytes is not None and (
+            isinstance(max_bytes, bool) or not isinstance(max_bytes, int) or max_bytes <= 0
+        ):
+            raise ValueError("max_bytes must be a positive integer")
         try:
             content = self._path_for(digest).open("rb")
         except FileNotFoundError as exc:
@@ -150,11 +160,14 @@ class LocalBlobStorage:
         except OSError as exc:
             raise BlobStorageError("Blob storage filesystem operation failed") from exc
         try:
+            if max_bytes is not None and content.seek(0, os.SEEK_END) > max_bytes:
+                raise BlobSizeLimitError(f"Blob exceeds the {max_bytes}-byte limit")
+            content.seek(0)
             # Verify before returning the handle so callers never receive unverified bytes.
-            self._verify_content(content, digest)
+            self._verify_content(content, digest, max_bytes=max_bytes)
             content.seek(0)
             return content
-        except BlobIntegrityError:
+        except (BlobIntegrityError, BlobSizeLimitError):
             content.close()
             raise
         except OSError as exc:

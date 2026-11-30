@@ -6,6 +6,8 @@ from enum import StrEnum
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from app.parsing.config import configuration_fingerprint
+
 _SHA256 = re.compile(r"^[0-9a-f]{64}$")
 
 
@@ -220,9 +222,16 @@ class ParserMetadata(ParsingModel):
     parser: str
     parser_version: str
     pdfminer_version: str
+    adapter_revision: str = "unknown"
     configuration: tuple[tuple[str, str | int | float | bool], ...]
     configuration_fingerprint: str = Field(pattern=r"^[0-9a-f]{64}$")
     artifact_schema_version: str
+
+    @model_validator(mode="after")
+    def valid_configuration_fingerprint(self) -> "ParserMetadata":
+        if self.configuration_fingerprint != configuration_fingerprint(self.configuration):
+            raise ValueError("Parser configuration fingerprint does not match its values")
+        return self
 
 
 class ParsedDocument(ParsingModel):
