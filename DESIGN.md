@@ -46,10 +46,12 @@ Change type and evidence verification are separate dimensions. Give each a seman
 | Modified | `change-modified` | Amber |
 | Removed | `change-removed` | Red |
 | Unchanged | `change-unchanged` | Neutral |
-| Source verified | `verification-verified` | Blue/teal |
+| Source verified | `verification-verified` | Muted green |
 | Unverified | `verification-unverified` | Neutral |
 | Conflicting evidence | `verification-conflict` | Red/orange |
 | Needs human review | `verification-review` | Amber |
+
+API connectivity states use separate `status-*` semantic tokens: connected uses muted green, pending uses amber, unavailable uses red, and unknown uses neutral. Brand tokens remain reserved for product identity and primary interaction emphasis.
 
 Verification means that a source reference or excerpt was checked according to the defined verification process. It does not establish that an interpretation is semantically correct. Keep semantic correctness, evidence verification, and human review status as distinct fields and visual signals. Missing or conflicting facts remain visibly unknown or unresolved.
 
