@@ -9,5 +9,6 @@
     "cn",
     "cva"
   ],
-  "python.terminal.useEnvFile": true
+  "python.terminal.useEnvFile": true,
+  "python.defaultInterpreterPath": "${workspaceFolder}/apps/api/.venv"
 }
