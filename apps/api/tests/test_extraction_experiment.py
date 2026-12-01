@@ -19,6 +19,7 @@ from app.parsing.config import ParsingConfig
 from app.parsing.pdfplumber_adapter import parse_pdf
 
 DATASET = Path(__file__).parents[1] / "evaluation/synthetic-v1/dataset.json"
+PDF_DATASET = Path(__file__).parents[1] / "evaluation/synthetic-v1/dataset-pdf-v1.json"
 
 
 def test_input_strategies_keep_source_identity_and_parsed_serialization_is_stable(
@@ -48,6 +49,33 @@ def test_input_strategies_keep_source_identity_and_parsed_serialization_is_stabl
     assert cells[(2, 2)]["text"] == ""
     with pytest.raises(ExperimentError, match="source_integrity_failure"):
         prepare_input("native_pdf", content, "0" * 64, "source.pdf")
+
+
+def test_pdf_dataset_is_prepared_identically_for_both_strategies() -> None:
+    from app.extraction.experiment import _read_source
+
+    dataset = load_dataset(PDF_DATASET)
+    case = dataset.cases[0]
+    content = _read_source(PDF_DATASET, case.source_document)
+    native, native_parse = prepare_input(
+        "native_pdf", content, case.source_sha256, case.source_document
+    )
+    parsed, parsed_metadata = prepare_input(
+        "parsed_document", content, case.source_sha256, case.source_document
+    )
+    assert native.content is content
+    assert native_parse is None
+    assert parsed.text
+    assert json.loads(parsed.text)["source_sha256"] == case.source_sha256
+    assert case.source_sha256 == hashlib.sha256(native.content).hexdigest()
+    assert case.source_sha256 == json.loads(parsed.text)["source_sha256"]
+
+
+def test_missing_local_real_world_pdf_is_rejected(tmp_path) -> None:
+    from app.extraction.experiment import _read_source
+
+    with pytest.raises(ExperimentError, match="source_unavailable"):
+        _read_source(tmp_path / "dataset.json", "original.pdf")
 
 
 def test_image_only_page_is_explicit_and_does_not_gain_ocr_text(pdf_factory) -> None:
@@ -127,6 +155,24 @@ def test_live_mode_requires_request_ceiling_and_rejects_over_limit(tmp_path) -> 
     with pytest.raises(ExperimentError, match="request_limit_exceeded"):
         run_experiment(
             dataset, DATASET, provider, strategies=("native_pdf",), max_requests=1, live=True
+        )
+
+
+def test_unreviewed_real_world_annotations_cannot_run_live() -> None:
+    dataset = load_dataset(DATASET)
+    case = dataset.cases[0].model_copy(
+        update={"cohort": "real_world", "annotation_reviewed": False}
+    )
+    real_world = EvaluationDataset.model_validate({**dataset.model_dump(), "cases": (case,)})
+    with pytest.raises(ExperimentError, match="real_world_annotations_not_reviewed_or_partial"):
+        run_experiment(
+            real_world,
+            DATASET,
+            FakeExtractionProvider(OriginalDocumentExtraction()),
+            strategies=("native_pdf", "parsed_document"),
+            case_ids=(case.case_id,),
+            max_requests=2,
+            live=True,
         )
 
 

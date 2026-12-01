@@ -1,5 +1,6 @@
 import hashlib
 import json
+import re
 from pathlib import Path
 
 import pytest
@@ -11,8 +12,10 @@ from app.extraction.evaluation import (
     load_dataset,
     serialize_result,
 )
+from app.extraction.experiment import dataset_fingerprint
 
 DATASET = Path(__file__).parents[1] / "evaluation/synthetic-v1/dataset.json"
+PDF_DATASET = Path(__file__).parents[1] / "evaluation/synthetic-v1/dataset-pdf-v1.json"
 
 
 def test_synthetic_dataset_validates_and_is_deterministic() -> None:
@@ -20,6 +23,82 @@ def test_synthetic_dataset_validates_and_is_deterministic() -> None:
     second = load_dataset(DATASET)
     assert [case.case_id for case in first.cases] == [case.case_id for case in second.cases]
     assert len(first.cases) == 8
+    assert all(not case.source_document.endswith(".pdf") for case in first.cases)
+    assert all(case.source_document.startswith("sources/") for case in first.cases)
+
+
+def test_pdf_dataset_integrity_quotes_pages_and_fingerprint(tmp_path: Path) -> None:
+    dataset = load_dataset(PDF_DATASET)
+    assert len(dataset.cases) == 8
+    assert all(case.source_document.startswith("pdfs/") for case in dataset.cases)
+    assert dataset.cases[-1].source_page_count == 2
+    assert dataset.cases[-1].evidence[0].page_number == 2
+    source = PDF_DATASET.parent / dataset.cases[0].source_document
+    changed_source = tmp_path / dataset.cases[0].source_document
+    changed_source.parent.mkdir()
+    changed_content = source.read_bytes() + b"\n"
+    changed_source.write_bytes(changed_content)
+    base = json.loads(PDF_DATASET.read_text())
+    base["cases"] = [base["cases"][0]]
+    base["cases"][0]["source_sha256"] = hashlib.sha256(changed_content).hexdigest()
+    altered = tmp_path / PDF_DATASET.name
+    altered.write_text(json.dumps(base))
+    changed_dataset = load_dataset(altered)
+    original_case = dataset.cases[0]
+    original_dataset = dataset.model_copy(update={"cases": (original_case,)})
+    assert dataset_fingerprint(original_dataset) != dataset_fingerprint(changed_dataset)
+
+
+def test_pdf_dataset_rejects_bad_page_count_and_missing_quote(tmp_path: Path) -> None:
+    base = json.loads(PDF_DATASET.read_text())
+    source = PDF_DATASET.parent / base["cases"][0]["source_document"]
+    copied_source = tmp_path / base["cases"][0]["source_document"]
+    copied_source.parent.mkdir()
+    copied_source.write_bytes(source.read_bytes())
+    base["cases"] = [base["cases"][0]]
+    base["cases"][0]["source_page_count"] = 2
+    path = tmp_path / "dataset.json"
+    path.write_text(json.dumps(base))
+    with pytest.raises(EvaluationError, match="page count mismatch"):
+        load_dataset(path)
+    base["cases"][0]["source_page_count"] = 1
+    base["cases"][0]["evidence"][0]["quote"] = "not in source"
+    path.write_text(json.dumps(base))
+    with pytest.raises(EvaluationError, match="Evidence quote absent"):
+        load_dataset(path)
+
+
+def test_pdf_expected_page_only_evidence_is_valid_and_not_quote_scored(tmp_path: Path) -> None:
+    base = json.loads(PDF_DATASET.read_text())
+    case = base["cases"][0]
+    source = PDF_DATASET.parent / case["source_document"]
+    local_source = tmp_path / case["source_document"]
+    local_source.parent.mkdir(parents=True)
+    local_source.write_bytes(source.read_bytes())
+    case["expected"]["metadata"][0]["evidence"] = [{"page_number": 1}]
+    case["expected"]["requirements"][0]["evidence"] = [{"page_number": 1}]
+    case["evidence"] = [{"page_number": 1}, {"page_number": 1}]
+    base["cases"] = [case]
+    path = tmp_path / "dataset.json"
+    path.write_text(json.dumps(base))
+    loaded = load_dataset(path)
+    result = evaluate_case(loaded.cases[0], loaded.cases[0].expected)
+    assert result["evidence"]["quote_denominator"] == 0
+    assert result["evidence"]["quote_correct"] == 0
+    assert result["evidence"]["page_correct"] == 2
+
+
+def test_pdf_fixture_font_references_resolve_to_font_objects() -> None:
+    dataset = load_dataset(PDF_DATASET)
+    for case in dataset.cases:
+        content = (PDF_DATASET.parent / case.source_document).read_bytes()
+        objects = {
+            int(number): body
+            for number, body in re.findall(rb"(\d+) 0 obj\s*(.*?)\s*endobj", content, re.S)
+        }
+        font_ids = set(re.findall(rb"/F1\s+(\d+)\s+0\s+R", content))
+        assert font_ids
+        assert all(b"/Type /Font" in objects[int(font_id)] for font_id in font_ids)
 
 
 def test_pdf_backed_real_world_case_loads_without_text_fixture_decoding(
@@ -32,6 +111,9 @@ def test_pdf_backed_real_world_case_loads_without_text_fixture_decoding(
     case.update(
         source_document="source.pdf",
         source_sha256=hashlib.sha256(content).hexdigest(),
+        source_page_count=1,
+        evidence=[],
+        expected={"document_kind": "original", "metadata": [], "requirements": []},
         cohort="real_world",
         annotation_reviewed=False,
         annotation_coverage="full",

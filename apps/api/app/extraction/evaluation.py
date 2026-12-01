@@ -7,6 +7,7 @@ from collections import Counter
 from pathlib import Path
 from typing import Literal
 
+import pdfplumber
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
 
 from app.extraction.models import ExtractionOutput
@@ -15,13 +16,22 @@ DATASET_SCHEMA_VERSION = "1"
 _OUTPUT = TypeAdapter(ExtractionOutput)
 
 
+def _evidence_annotations(value: object) -> list[dict]:
+    if isinstance(value, dict):
+        own = [value] if "page_number" in value and ("quote" in value or len(value) == 1) else []
+        return own + [item for child in value.values() for item in _evidence_annotations(child)]
+    if isinstance(value, list):
+        return [item for child in value for item in _evidence_annotations(child)]
+    return []
+
+
 class EvaluationError(ValueError):
     pass
 
 
 class EvidenceAnnotation(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
-    quote: str = Field(min_length=1)
+    quote: str | None = Field(default=None, min_length=1)
     page_number: int = Field(ge=1)
 
 
@@ -31,6 +41,7 @@ class EvaluationCase(BaseModel):
     dataset_schema_version: Literal["1"]
     source_document: str = Field(min_length=1)
     source_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    source_page_count: int | None = Field(default=None, ge=1)
     document_type: Literal["original", "amendment"]
     scenario: str = Field(min_length=1)
     expected: dict
@@ -62,12 +73,47 @@ def load_dataset(path: Path) -> EvaluationDataset:
             content = source.read_bytes()
             if hashlib.sha256(content).hexdigest() != case.source_sha256:
                 raise EvaluationError(f"Source hash mismatch: {case.case_id}")
-            if not content.startswith(b"%PDF-"):
+            if content.startswith(b"%PDF-"):
+                try:
+                    with pdfplumber.open(source) as pdf:
+                        if case.source_page_count != len(pdf.pages):
+                            raise EvaluationError(f"PDF page count mismatch: {case.case_id}")
+                        annotations = [
+                            *case.evidence,
+                            *(
+                                EvidenceAnnotation.model_validate(item)
+                                for item in _evidence_annotations(case.expected)
+                            ),
+                        ]
+                        if any(item.page_number > len(pdf.pages) for item in annotations):
+                            raise EvaluationError(f"Evidence page outside source: {case.case_id}")
+                        for item in annotations:
+                            page = pdf.pages[item.page_number - 1]
+                            tables = page.extract_tables()
+                            searchable = " ".join(
+                                [page.extract_text() or ""]
+                                + [
+                                    " ".join(cell or "" for cell in row)
+                                    for table in tables
+                                    for row in table
+                                ]
+                            )
+                            normalized_quote = " ".join((item.quote or "").split())
+                            normalized_source = " ".join(searchable.split())
+                            if item.quote and normalized_quote not in normalized_source:
+                                raise EvaluationError(
+                                    f"Evidence quote absent from source: {case.case_id}"
+                                )
+                except EvaluationError:
+                    raise
+                except Exception as exc:
+                    raise EvaluationError(f"Invalid PDF source: {case.case_id}") from exc
+            else:
                 try:
                     source_text = content.decode("utf-8")
                 except UnicodeDecodeError as exc:
                     raise EvaluationError(f"Unsupported source format: {case.case_id}") from exc
-                if any(item.quote not in source_text for item in case.evidence):
+                if any(item.quote and item.quote not in source_text for item in case.evidence):
                     raise EvaluationError(f"Evidence quote absent from source: {case.case_id}")
             output = _OUTPUT.validate_json(json.dumps(case.expected))
             if output.document_kind != case.document_type:
@@ -136,7 +182,7 @@ def evaluate_case(
     pred_ev = [e for fact in predicted for e in fact.get("evidence", [])]
     quote_total = sum(bool(e.get("quote")) for e in pred_ev)
     page_total = sum(e.get("page_number") is not None for e in pred_ev)
-    source_quotes = {e["quote"] for e in exp_ev}
+    source_quotes = {e["quote"] for e in exp_ev if e.get("quote")}
 
     def uncertain(item: dict) -> bool:
         return item.get("status") in {
