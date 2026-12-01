@@ -218,6 +218,136 @@ def test_page_only_evidence_is_scored_without_a_quote() -> None:
     assert result["evidence"]["page_correct"] == 1
 
 
+def test_representation_normalization_and_category_aliases_are_conservative() -> None:
+    case = load_dataset(DATASET).cases[0]
+    gold = case.expected["metadata"][0]
+    same = {**gold, "name": "TENDER NAME", "extracted_value": "  NORTH  CLINIC HVAC. "}
+    result = evaluate_case(case, {**case.expected, "metadata": [same]})
+    assert result["counts"]["matched"] == 2
+
+    license_case = load_dataset(DATASET).cases[1]
+    gold_license = license_case.expected["requirements"][0]
+    prediction = {
+        **gold_license,
+        "name": "Active contractor license",
+        "extracted_value": "Bidder must hold an active contractor license.",
+    }
+    assert (
+        evaluate_case(license_case, {**license_case.expected, "requirements": [prediction]})[
+            "counts"
+        ]["matched"]
+        == 1
+    )
+
+
+@pytest.mark.parametrize(
+    ("gold", "actual"),
+    [
+        ("minimum of USD 2 million", "maximum of USD 2 million"),
+        ("at least USD 2 million", "at least CAD 2 million"),
+        ("at least 2 million dollars", "at least USD 2 million"),
+        ("not required", "required"),
+    ],
+)
+def test_value_normalization_does_not_collapse_procurement_meaning(gold, actual) -> None:
+    case = load_dataset(DATASET).cases[0]
+    expected = {
+        "document_kind": "original",
+        "metadata": [],
+        "requirements": [
+            {
+                "category": "financial_requirement",
+                "name": "annual revenue",
+                "status": "extracted",
+                "extracted_value": gold,
+            }
+        ],
+    }
+    actual_output = {
+        **expected,
+        "requirements": [{**expected["requirements"][0], "extracted_value": actual}],
+    }
+    modified = case.model_copy(update={"expected": expected})
+    result = evaluate_case(modified, actual_output)
+    assert result["counts"]["matched"] == 0
+    assert result["counts"]["incorrect"] == 1
+
+
+def test_identity_alias_duplicates_and_ambiguous_candidates_are_explicit() -> None:
+    case = load_dataset(DATASET).cases[0]
+    gold = case.expected["metadata"][0]
+    duplicate = {**gold, "name": "Tender"}
+    result = evaluate_case(case, {**case.expected, "metadata": [gold, duplicate]})
+    assert result["counts"]["duplicate"] == 1
+
+    mismatch = {**gold, "name": "procurement title", "extracted_value": "Other project"}
+    review = evaluate_case(case, {**case.expected, "metadata": [mismatch]})
+    assert review["human_review_required"]
+    assert review["counts"]["incorrect"] == 1
+
+
+def test_explicit_absence_and_amendment_intent_remain_distinct() -> None:
+    absent_case = load_dataset(PDF_DATASET).cases[5]
+    absent = absent_case.expected["requirements"][0]
+    extracted = {**absent, "status": "extracted", "extracted_value": "not required"}
+    assert (
+        evaluate_case(absent_case, {**absent_case.expected, "requirements": [extracted]})["counts"][
+            "matched"
+        ]
+        == 0
+    )
+
+    amendment = load_dataset(PDF_DATASET).cases[6]
+    update = amendment.expected["proposals"][0]
+    same = {**update, "target_description": "Submission deadline"}
+    assert (
+        evaluate_case(amendment, {**amendment.expected, "proposals": [same]})["counts"]["matched"]
+        == 1
+    )
+    wrong_intent = {**same, "intent": "add"}
+    assert (
+        evaluate_case(amendment, {**amendment.expected, "proposals": [wrong_intent]})["counts"][
+            "matched"
+        ]
+        == 0
+    )
+
+
+def test_strict_and_whitespace_normalized_quote_metrics_are_separate() -> None:
+    case = load_dataset(PDF_DATASET).cases[3]
+    expected = case.expected["requirements"][0]
+    prediction = {
+        **expected,
+        "evidence": [{"page_number": 1, "quote": "Technical   approach 70 points"}],
+    }
+    result = evaluate_case(
+        case,
+        {**case.expected, "requirements": [prediction, case.expected["requirements"][1]]},
+    )
+    assert result["evidence"]["quote_correct"] == 1
+    assert result["evidence"]["quote_normalized_correct"] == 2
+    assert result["evidence"]["quote_normalized_denominator"] == 2
+
+
+def test_offline_rescoring_is_stable_and_preserves_original_failures() -> None:
+    from app.extraction.rescore import rescore
+
+    dataset = load_dataset(PDF_DATASET)
+    artifact_path = Path(__file__).parents[1] / "evaluation/results/synthetic-pdf-v1-full.json"
+    artifact = json.loads(artifact_path.read_text())
+    first = rescore(artifact, dataset, source_name=artifact_path.name)
+    second = rescore(artifact, dataset, source_name=artifact_path.name)
+    assert serialize_result(first) == serialize_result(second)
+    assert first["evaluator_revision"] == "evaluation-v2"
+    assert first["records"][0]["original_evaluation"] == artifact["records"][0]["evaluation"]
+    assert sum(r["outcome"] == "failed" for r in first["records"]) == 6
+    assert all(
+        r["failure"] == "invalid_structured_output"
+        for r in first["records"]
+        if r["outcome"] == "failed"
+    )
+
+
 def test_failure_incomplete_null_metadata_aggregation_and_stable_serialization() -> None:
     dataset = load_dataset(DATASET)
     result = evaluate_dataset(dataset, {}, outcomes={dataset.cases[0].case_id: "failed"})

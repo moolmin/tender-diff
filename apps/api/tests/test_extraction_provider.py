@@ -27,6 +27,7 @@ from app.extraction.provider import (
     TextExtractionInput,
     _ProviderCandidate,
     _ProviderOutput,
+    _ProviderProposal,
 )
 
 
@@ -270,6 +271,114 @@ def test_structurally_invalid_provider_candidate_fails_domain_validation() -> No
         provider(client).extract(
             ExtractionRequest(instructions="Extract.", input=TextExtractionInput(text="source"))
         )
+
+
+def test_provider_output_contract_accepts_absence_and_ambiguous_candidates() -> None:
+    absent = _ProviderCandidate(
+        category=ProcurementCategory.BONDING_REQUIREMENT,
+        name="bid security",
+        status=CandidateStatus.EXPLICITLY_ABSENT,
+        extracted_value=None,
+        evidence=[],
+        issue=None,
+    )
+    ambiguous = _ProviderCandidate(
+        category=ProcurementCategory.MANDATORY_REQUIREMENT,
+        name="certification",
+        status=CandidateStatus.AMBIGUOUS,
+        extracted_value=None,
+        evidence=[],
+        issue="Source is unclear",
+    )
+    output = _ProviderOutput(
+        document_kind="original",
+        metadata=[],
+        requirements=[absent, ambiguous],
+        proposals=[],
+        instructions=[],
+    ).to_contract()
+    assert [item.status for item in output.requirements] == [
+        CandidateStatus.EXPLICITLY_ABSENT,
+        CandidateStatus.AMBIGUOUS,
+    ]
+
+
+def test_provider_output_contract_enforces_uncertainty_and_amendment_invariants() -> None:
+    with pytest.raises(ValidationError):
+        _ProviderOutput(
+            document_kind="original",
+            metadata=[],
+            requirements=[
+                _ProviderCandidate(
+                    category=ProcurementCategory.MANDATORY_REQUIREMENT,
+                    name="certification",
+                    status=CandidateStatus.AMBIGUOUS,
+                    extracted_value=None,
+                    evidence=[],
+                    issue=None,
+                )
+            ],
+            proposals=[],
+            instructions=[],
+        ).to_contract()
+    with pytest.raises(ValidationError):
+        _ProviderOutput(
+            document_kind="amendment",
+            metadata=[],
+            requirements=[],
+            proposals=[
+                _ProviderProposal(
+                    intent="update",
+                    category=ProcurementCategory.DATE,
+                    target_description="submission deadline",
+                    section_hint=None,
+                    target_quote=None,
+                    previous_value=None,
+                    proposed_value=None,
+                    evidence=[],
+                    issue=None,
+                )
+            ],
+            instructions=[],
+        ).to_contract()
+
+    valid_amendment = _ProviderOutput(
+        document_kind="amendment",
+        metadata=[],
+        requirements=[],
+        proposals=[
+            _ProviderProposal(
+                intent="update",
+                category=ProcurementCategory.DATE,
+                target_description="submission deadline",
+                section_hint=None,
+                target_quote=None,
+                previous_value=None,
+                proposed_value="2027-04-19 14:00 UTC",
+                evidence=[],
+                issue=None,
+            )
+        ],
+        instructions=[],
+    )
+    assert valid_amendment.to_contract().proposals[0].intent == "update"
+    with pytest.raises(ValueError, match="Unexpected fields for amendment"):
+        _ProviderOutput(
+            document_kind="amendment",
+            metadata=[
+                _ProviderCandidate(
+                    category=ProcurementCategory.DATE,
+                    name="deadline",
+                    status=CandidateStatus.EXTRACTED,
+                    extracted_value="date",
+                    evidence=[],
+                    issue=None,
+                )
+            ],
+            requirements=[],
+            proposals=[],
+            instructions=[],
+        ).to_contract()
 
 
 def test_provider_sanitizes_sdk_errors_and_does_not_swallow_programming_errors() -> None:

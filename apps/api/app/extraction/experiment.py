@@ -436,28 +436,32 @@ def _aggregate(records: list[dict]) -> dict:
             else None
         ),
         "input_tokens": sum(r["input_tokens"] or 0 for r in records)
-        if all(r["input_tokens"] is not None for r in records)
+        if all(r.get("input_tokens") is not None for r in records)
         else None,
         "cached_input_tokens": sum(r["cached_input_tokens"] or 0 for r in records)
-        if all(r["cached_input_tokens"] is not None for r in records)
+        if all(r.get("cached_input_tokens") is not None for r in records)
         else None,
         "output_tokens": sum(r["output_tokens"] or 0 for r in records)
-        if all(r["output_tokens"] is not None for r in records)
+        if all(r.get("output_tokens") is not None for r in records)
         else None,
         "reasoning_tokens": sum(r["reasoning_tokens"] or 0 for r in records)
-        if all(r["reasoning_tokens"] is not None for r in records)
+        if all(r.get("reasoning_tokens") is not None for r in records)
         else None,
         "total_tokens": sum(r["total_tokens"] or 0 for r in records)
-        if all(r["total_tokens"] is not None for r in records)
+        if all(r.get("total_tokens") is not None for r in records)
         else None,
         "provider_duration_seconds": sum(r["provider_duration_seconds"] or 0 for r in records)
-        if all(r["provider_duration_seconds"] is not None for r in records)
+        if all(r.get("provider_duration_seconds") is not None for r in records)
         else None,
         "input_preparation_seconds": sum(r["input_preparation_seconds"] or 0 for r in records)
-        if all(r["input_preparation_seconds"] is not None for r in records)
+        if all(r.get("input_preparation_seconds") is not None for r in records)
         else None,
         "quote_correct": sum(r["evidence"]["quote_correct"] for r in scored),
         "quote_denominator": sum(r["evidence"]["quote_denominator"] for r in scored),
+        "quote_normalized_correct": sum(r["evidence"]["quote_normalized_correct"] for r in scored),
+        "quote_normalized_denominator": sum(
+            r["evidence"]["quote_normalized_denominator"] for r in scored
+        ),
         "page_correct": sum(r["evidence"]["page_correct"] for r in scored),
         "page_denominator": sum(r["evidence"]["page_denominator"] for r in scored),
         "uncertainty_expected_denominator": sum(

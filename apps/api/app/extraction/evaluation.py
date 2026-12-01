@@ -3,6 +3,7 @@
 import argparse
 import hashlib
 import json
+import unicodedata
 from collections import Counter
 from pathlib import Path
 from typing import Literal
@@ -13,7 +14,43 @@ from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
 from app.extraction.models import ExtractionOutput
 
 DATASET_SCHEMA_VERSION = "1"
+EVALUATOR_REVISION = "evaluation-v2"
 _OUTPUT = TypeAdapter(ExtractionOutput)
+
+_IDENTITY_ALIASES = {
+    ("tender_metadata", "tender"): "tender title",
+    ("tender_metadata", "tender name"): "tender title",
+    ("tender_metadata", "procurement title"): "tender title",
+    ("eligibility", "active contractor license"): "contractor license",
+}
+
+
+def _normalize_text(value: str, *, whitespace_only: bool = False) -> str:
+    value = " ".join(unicodedata.normalize("NFKC", value).casefold().split())
+    if not whitespace_only:
+        value = value.strip(" \t\n\r.,;:")
+    return value
+
+
+def _identity(value: dict) -> tuple:
+    category = value.get("category")
+    name = value.get("name", value.get("target_description", ""))
+    name = _normalize_text(name)
+    return (category, _IDENTITY_ALIASES.get((category, name), name), value.get("intent"))
+
+
+def _semantic(value: dict) -> dict:
+    result = {
+        key: _normalize_text(child) if isinstance(child, str) else child
+        for key, child in value.items()
+        if key != "evidence"
+    }
+    identity = _identity(value)
+    if "name" in result:
+        result["name"] = identity[1]
+    if "target_description" in result:
+        result["target_description"] = identity[1]
+    return result
 
 
 def _evidence_annotations(value: object) -> list[dict]:
@@ -148,32 +185,31 @@ def evaluate_case(
         predicted = _facts(actual)
         state = "succeeded"
 
-    def keys(value: dict) -> tuple:
-        return (
-            value.get("category"),
-            value.get("name", value.get("target_description", "")),
-            value.get("intent"),
-        )
-
-    def semantic(value: dict) -> dict:
-        return {key: child for key, child in value.items() if key != "evidence"}
-
     remaining = list(range(len(predicted)))
     matched = []
     incorrect = []
     missing = []
     for gold in expected:
-        candidates = [i for i in remaining if keys(predicted[i]) == keys(gold)]
+        candidates = [i for i in remaining if _identity(predicted[i]) == _identity(gold)]
         if not candidates:
             missing.append(gold)
             continue
-        exact = [i for i in candidates if semantic(predicted[i]) == semantic(gold)]
+        exact = [i for i in candidates if _semantic(predicted[i]) == _semantic(gold)]
         index = exact[0] if exact else candidates[0]
         remaining.remove(index)
-        (matched if semantic(predicted[index]) == semantic(gold) else incorrect).append(
+        (matched if _semantic(predicted[index]) == _semantic(gold) else incorrect).append(
             (gold, predicted[index])
         )
     unsupported = [predicted[i] for i in remaining]
+    review = [
+        {"reason": "identity_matched_semantics_differ", "expected": gold, "predicted": actual}
+        for gold, actual in incorrect
+    ] + [
+        {"reason": "unmatched_same_category", "expected": gold, "predicted": actual}
+        for gold in missing
+        for actual in unsupported
+        if gold.get("category") == actual.get("category")
+    ]
     tp = len(matched)
     precision = tp / len(predicted) if predicted else (1.0 if not expected else 0.0)
     recall = tp / len(expected) if expected else (1.0 if not predicted else 0.0)
@@ -183,6 +219,9 @@ def evaluate_case(
     quote_total = sum(bool(e.get("quote")) for e in pred_ev)
     page_total = sum(e.get("page_number") is not None for e in pred_ev)
     source_quotes = {e["quote"] for e in exp_ev if e.get("quote")}
+    normalized_source_quotes = {
+        _normalize_text(e["quote"], whitespace_only=True) for e in exp_ev if e.get("quote")
+    }
 
     def uncertain(item: dict) -> bool:
         return item.get("status") in {
@@ -203,7 +242,7 @@ def evaluate_case(
             "unsupported": len(unsupported),
             "duplicate": sum(
                 v - 1
-                for v in Counter(map(lambda x: json.dumps(keys(x)), predicted)).values()
+                for v in Counter(map(lambda x: json.dumps(_identity(x)), predicted)).values()
                 if v > 1
             ),
         },
@@ -213,9 +252,16 @@ def evaluate_case(
         "missing_items": missing,
         "incorrect_items": incorrect,
         "unsupported_items": unsupported,
+        "human_review_required": review,
         "evidence": {
             "quote_correct": sum(e.get("quote") in source_quotes for e in pred_ev),
             "quote_denominator": quote_total,
+            "quote_normalized_correct": sum(
+                bool(e.get("quote"))
+                and _normalize_text(e["quote"], whitespace_only=True) in normalized_source_quotes
+                for e in pred_ev
+            ),
+            "quote_normalized_denominator": quote_total,
             "page_correct": sum(
                 any(e.get("page_number") == x["page_number"] for x in exp_ev) for e in pred_ev
             ),
@@ -225,7 +271,7 @@ def evaluate_case(
             "expected_denominator": sum(uncertain(item) for item in expected),
             "predicted_denominator": sum(uncertain(item) for item in predicted),
             "correct": sum(
-                uncertain(gold) and uncertain(actual) and semantic(gold) == semantic(actual)
+                uncertain(gold) and uncertain(actual) and _semantic(gold) == _semantic(actual)
                 for gold, actual in matched
             ),
         },
@@ -259,6 +305,7 @@ def evaluate_dataset(
     recall = matched / count if count else (1.0 if predicted == 0 else 0.0)
     return {
         "schema_version": "1",
+        "evaluator_revision": EVALUATOR_REVISION,
         "dataset_id": dataset.dataset_id,
         "cases": results,
         "aggregate": {

@@ -136,3 +136,78 @@ The committed machine-readable results are [pilot](results/synthetic-pdf-v1-pilo
 ## Remaining milestone work
 
 The runner and synthetic cohort are validated and the full synthetic paired comparison is recorded. Phase 5B remains unchecked in `ROADMAP.md`: the three real-world annotations still need human review and full-coverage approval; external processing and billable requests still need separate explicit authorization; the approved real-world comparison has not run. Results are insufficient to select a production extraction strategy.
+
+## Offline rescoring and evaluator diagnostics (evaluation-v2)
+
+The original live artifacts above are preserved without edits. Their `evaluation-v1` semantic scores are unsuitable as standalone correctness measurements: matching required byte-for-byte category/name/intent identity and exact semantic-field equality. Thus `tender title` versus `Tender name`, and case/punctuation differences, became one missing expected fact plus one unsupported prediction even when their values agreed. Exact equality also treated harmless value punctuation and case as different. The extraction predictions did not change; the revised numbers below are measurement corrections from deterministic offline rescoring, not improved model performance.
+
+The evaluator now uses Unicode NFKC, case-folding, whitespace collapsing, and conservative sentence-edge punctuation trimming for text comparisons. Explicit identity aliases are category-scoped: tender/title/name labels under `tender_metadata`, and active contractor license under `eligibility`. It does not erase qualifiers such as minimum/maximum, negation, currency, units, date/time-zone text, intent, or candidate status. Identity aliases are applied one-to-one; normalized duplicates remain duplicates. Values not equal under this limited normalization remain incorrect and are surfaced for human review where they share an identity or category. A same-category unmatched pair is a review lead, not an asserted equivalence. No fuzzy matching or semantic judge is used.
+
+Evidence now retains the original strict `quote_correct` metric and adds `quote_normalized_correct`, which compares Unicode-normalized, case-sensitive quotes after collapsing whitespace only. Both use the same denominator: predicted evidence references with a nonempty quote. Page correctness remains independent and matches an annotated physical page. Neither quote metric proves that a fact is semantically correct or that its cited source is authoritative.
+
+### Rescored metrics
+
+Quality is pooled over successful responses only. The full run has 9 expected and 9 predicted facts per strategy across five successful cases; the three failed cases are retained but have no predictions to score. Precision is matched facts / predicted facts, recall is matched facts / expected facts, and F1 is their harmonic mean. The revised evaluator confirms five exact-under-normalization facts for each strategy. Four remaining fact pairs per strategy (financial threshold/insurance and submission-document values) require human semantic review; they remain unmatched for the reported metrics. This small one-run cohort does not establish statistical significance.
+
+| Full synthetic metric | Native PDF | Parsed document |
+|---|---:|---:|
+| Successful requests / planned | 5/8 | 5/8 |
+| Execution coverage | 62.5% | 62.5% |
+| Successful paired cases | 5/8 | 5/8 |
+| Original semantic precision / recall / F1 (`evaluation-v1`) | 0/9 / 0/9 / 0% | 0/9 / 0/9 / 0% |
+| Rescored precision / recall / F1 (`evaluation-v2`) | 5/9 / 5/9 / 55.6% | 5/9 / 5/9 / 55.6% |
+| Strict quote correctness | 7/9 | 9/9 |
+| Whitespace-normalized quote correctness | 9/9 | 9/9 |
+| Page correctness | 9/9 | 9/9 |
+| Expected uncertain facts scored | 0/0 | 0/0 |
+| Duplicate predictions | 0 | 0 |
+
+The pilot rescored from 0/2 to 2/2 facts for both strategies (precision, recall, and F1 all 100%); its strict and normalized quote scores are both 2/2 and page correctness is 2/2. It is one paired case and should not be generalized.
+
+### Case findings and review queue
+
+- `metadata-deadline`: both strategies match the title and deadline after label and representation normalization.
+- `eligibility-license`: both match the extracted license condition after category-scoped identity normalization and text normalization.
+- `evaluation-table`: both match both criteria and pages. Native PDF strict quotes are 0/2, but whitespace-normalized quotes are 2/2; parsed quotes are 2/2 under both metrics. This is formatting-only evidence quotation variation in this fixture, not a semantic correctness result.
+- `financial-insurance`: both strategies have two same-category value pairs needing human semantic review. Revenue is expressed as a full minimum-threshold sentence versus a compact threshold; insurance is a full coverage sentence versus a compact amount. The evaluator deliberately does not parse away those procurement predicates.
+- `submission-documents`: both strategies have two same-category value pairs needing human review. The predictions describe submission instructions while annotations use `required` and `three`; the observed source supports a possible equivalence, but the evaluator does not infer it from a broad substring rule.
+- `explicit-absence`, `amendment-deadline`, and `ambiguous-scan`: both strategies failed with `invalid_structured_output` (6 of 16 requests). Execution outcomes are preserved, and these cases are excluded from successful-response quality denominators. Consequently the cohort has five completed pairs and three incomplete pairs.
+
+The v2 output lists the raw expected/predicted values in `human_review_required`; it does not rewrite annotations or predictions. The uncertainty metric remains 0/0 on successful cases because the only expected ambiguous case failed before producing an output.
+
+### Structured-output failure diagnosis
+
+The original artifacts contain only the sanitized failure code; they do not retain provider response bodies, parsed JSON, or validation errors. The exact historical failure stage and field therefore cannot be identified. Inspection shows a common provider path for both strategies: a strict `_ProviderOutput` schema with required nullable fields, `document_kind`-dependent list selection, followed by domain contract validation. The domain contract intentionally requires a value for extracted candidates, an issue for ambiguous/conflicting/insufficient-context candidates, and a proposed value for update/add proposals. Tests now cover valid explicitly absent and ambiguous candidate outputs, valid amendment updates, invalid missing uncertainty/update fields, and invalid original/amendment field mixtures. These offline outputs pass/fail as expected, and the generated strict schema remains supported by the existing SDK schema-subset test. No concrete incompatibility was reproduced, so no prompt, provider schema, or domain invariant was changed. Shared failure across strategies is consistent with a common output-validation path but does not prove which path failed.
+
+### Historical execution metadata limits
+
+Artifacts were produced at revision `178d2b89034dc1498e6e43eec876a145db3018b3`, before the later additive cached-input/reasoning-token serialization correction. Those two historical token categories remain unknown and are not reconstructed. Full-run known input/output token subtotals are 4,781/1,032 (native) and 4,931/892 (parsed), each available for 5/8 requests; complete totals are null because metadata is missing for three failures. Successful-response provider duration sums are 24.462 s native and 21.576 s parsed (5/8 available). All-attempt duration, including preparation and failed attempts, is 39.342 s native and 35.095 s parsed (8/8 available). Parsed input preparation sums are 0.0054 s native and 0.0919 s parsed; parsing duration is part of parsed total duration. Failed-response usage and provider duration are unavailable. Cached/reasoning counts and total request cost remain unavailable. The prior dated estimated API cost in the original report remains only a successful-usage estimate, not a bill amount; it excludes unavailable failed-response usage and missing cache details.
+
+### Rescore artifacts and reproduction
+
+The separately versioned files preserve each original prediction, outcome, metadata, original per-case evaluation, and experiment identifier while adding v2 per-case evaluations and aggregate summaries:
+
+- [Pilot evaluation-v2](results/synthetic-pdf-v1-pilot-evaluation-v2.json), derived from experiment `90b6a425-9b6c-4564-b3a7-e720e8a14837`.
+- [Full evaluation-v2](results/synthetic-pdf-v1-full-evaluation-v2.json), derived from experiment `793c6089-db5d-4e19-8cb7-e7348ea9cafd`.
+
+Rescoring is deterministic and makes no provider calls. Reproduce it from `apps/api`:
+
+```sh
+uv run --locked python -m app.extraction.rescore evaluation/synthetic-v1/dataset-pdf-v1.json evaluation/results/synthetic-pdf-v1-pilot.json evaluation/results/synthetic-pdf-v1-pilot-evaluation-v2.json
+uv run --locked python -m app.extraction.rescore evaluation/synthetic-v1/dataset-pdf-v1.json evaluation/results/synthetic-pdf-v1-full.json evaluation/results/synthetic-pdf-v1-full-evaluation-v2.json
+```
+
+No targeted live validation was run. A future diagnostic run, after separate request authorization, should first dry-run the three failing synthetic cases under both strategies (6 planned requests):
+
+```sh
+cd apps/api
+uv run --locked python -m app.extraction.experiment evaluation/synthetic-v1/dataset-pdf-v1.json --dry-run --case explicit-absence --case amendment-deadline --case ambiguous-scan --strategy native_pdf --strategy parsed_document --max-requests 6
+```
+
+Only after reviewing that dry run and obtaining fresh authorization, the bounded live command would be:
+
+```sh
+uv run --locked python -m app.extraction.experiment evaluation/synthetic-v1/dataset-pdf-v1.json --allow-live --dataset-sha256 a7fa2caaaa9ad058e667c7ebdc5a4c9bc0c61b47079dd43c63d5de37fe7b5dc5 --case explicit-absence --case amendment-deadline --case ambiguous-scan --strategy native_pdf --strategy parsed_document --max-requests 6 --output ../../.local/evaluation/synthetic-failure-diagnostics-v1.json
+```
+
+Its settings must pass the runner's zero-retry preflight. The six requests would distinguish whether failures persist but cannot recover historical response bodies. No CanadaBuys content was processed. Real-world annotation review and explicit external-processing/billing approval remain outstanding; the Phase 5B comparison milestone stays unchecked and strategy selection remains premature.
