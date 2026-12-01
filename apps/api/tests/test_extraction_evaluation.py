@@ -22,6 +22,28 @@ def test_synthetic_dataset_validates_and_is_deterministic() -> None:
     assert len(first.cases) == 8
 
 
+def test_pdf_backed_real_world_case_loads_without_text_fixture_decoding(
+    tmp_path: Path, pdf_factory
+) -> None:
+    content = pdf_factory(text="Source PDF text")
+    (tmp_path / "source.pdf").write_bytes(content)
+    base = json.loads(DATASET.read_text())
+    case = base["cases"][0]
+    case.update(
+        source_document="source.pdf",
+        source_sha256=hashlib.sha256(content).hexdigest(),
+        cohort="real_world",
+        annotation_reviewed=False,
+        annotation_coverage="full",
+    )
+    base["cases"] = [case]
+    dataset = tmp_path / "dataset.json"
+    dataset.write_text(json.dumps(base))
+    loaded = load_dataset(dataset)
+    assert loaded.cases[0].cohort == "real_world"
+    assert loaded.cases[0].annotation_reviewed is False
+
+
 def test_invalid_duplicate_reference_hash_and_payload_are_rejected(tmp_path: Path) -> None:
     base = json.loads(DATASET.read_text())
     base["cases"].append(base["cases"][0])

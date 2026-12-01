@@ -36,6 +36,9 @@ class EvaluationCase(BaseModel):
     expected: dict
     evidence: tuple[EvidenceAnnotation, ...] = ()
     annotation_notes: str | None = None
+    cohort: Literal["synthetic", "real_world"] = "synthetic"
+    annotation_reviewed: bool = False
+    annotation_coverage: Literal["full", "partial"] = "full"
 
 
 class EvaluationDataset(BaseModel):
@@ -59,8 +62,13 @@ def load_dataset(path: Path) -> EvaluationDataset:
             content = source.read_bytes()
             if hashlib.sha256(content).hexdigest() != case.source_sha256:
                 raise EvaluationError(f"Source hash mismatch: {case.case_id}")
-            if any(item.quote not in content.decode("utf-8") for item in case.evidence):
-                raise EvaluationError(f"Evidence quote absent from source: {case.case_id}")
+            if not content.startswith(b"%PDF-"):
+                try:
+                    source_text = content.decode("utf-8")
+                except UnicodeDecodeError as exc:
+                    raise EvaluationError(f"Unsupported source format: {case.case_id}") from exc
+                if any(item.quote not in source_text for item in case.evidence):
+                    raise EvaluationError(f"Evidence quote absent from source: {case.case_id}")
             output = _OUTPUT.validate_json(json.dumps(case.expected))
             if output.document_kind != case.document_type:
                 raise EvaluationError(f"Expected output kind mismatch: {case.case_id}")
@@ -129,6 +137,14 @@ def evaluate_case(
     quote_total = sum(bool(e.get("quote")) for e in pred_ev)
     page_total = sum(e.get("page_number") is not None for e in pred_ev)
     source_quotes = {e["quote"] for e in exp_ev}
+
+    def uncertain(item: dict) -> bool:
+        return item.get("status") in {
+            "ambiguous",
+            "conflicting",
+            "insufficient_context",
+        } or item.get("intent") in {"clarify", "unresolved"}
+
     return {
         "case_id": case.case_id,
         "outcome": state,
@@ -158,6 +174,14 @@ def evaluate_case(
                 any(e.get("page_number") == x["page_number"] for x in exp_ev) for e in pred_ev
             ),
             "page_denominator": page_total,
+        },
+        "uncertainty": {
+            "expected_denominator": sum(uncertain(item) for item in expected),
+            "predicted_denominator": sum(uncertain(item) for item in predicted),
+            "correct": sum(
+                uncertain(gold) and uncertain(actual) and semantic(gold) == semantic(actual)
+                for gold, actual in matched
+            ),
         },
         "metadata": metadata,
     }
