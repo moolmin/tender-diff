@@ -90,7 +90,7 @@ Reconstruct tender state from accepted baseline requirements and explicitly orde
 - [x] Resolve candidate evidence references against immutable source documents and specific parsing artifacts
 - [x] Implement deterministic source matching and evidence localization while preserving ambiguous and unmatched outcomes
 - [x] Implement bounded semantic verification rules and distinguish supported, contradicted, unsupported, and insufficient-context claims
-- [ ] Establish explicit candidate acceptance policies and human review decisions
+- [x] Establish explicit candidate acceptance policies and human review decisions
 - [ ] Persist versioned verification results, source evidence, execution provenance, and review decisions
 
 #### Phase 6B — Amendment Reconciliation
