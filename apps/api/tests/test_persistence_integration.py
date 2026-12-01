@@ -30,6 +30,7 @@ from app.db.models import (
     EvidenceSpanRecord,
     ExtractedFactEvidence,
     ExtractedFactRecord,
+    ExtractionRunRecord,
     RequirementIdentity,
     RequirementRevision,
     RequirementRevisionEvidence,
@@ -82,12 +83,13 @@ from app.domain.models import (
     VerificationResult,
 )
 from app.extraction.models import (
+    AmendmentDocumentExtraction,
     CandidateStatus,
     InformationCandidate,
     OriginalDocumentExtraction,
     ProcurementCategory,
 )
-from app.extraction.provider import FakeExtractionProvider
+from app.extraction.provider import ExtractionConfigurationError, FakeExtractionProvider
 from app.extraction.service import ProcurementExtractionService
 from app.main import create_app
 from app.parsing.config import ParsingConfig
@@ -283,18 +285,117 @@ def test_extraction_endpoints_execute_and_return_persisted_artifact(
     )
     headers = {"host": "localhost:8000"}
     with TestClient(app, client=("127.0.0.1", 50000)) as client:
+        empty_history = client.get(f"/api/documents/{document_id}/extraction-runs", headers=headers)
+        assert empty_history.status_code == 200
+        assert empty_history.json() == []
         started = client.post(f"/api/documents/{document_id}/extraction-runs", headers=headers)
         assert started.status_code == 201
         run = started.json()
         assert run["outcome"] == "success"
+        assert run["document_kind"] == "original"
+        assert run["strategy"] == "native_pdf"
+        assert run["normalization_version"] == "procurement-values-v1"
+        assert run["artifact_available"] is True
+        second = client.post(f"/api/documents/{document_id}/extraction-runs", headers=headers)
+        assert second.status_code == 201
         detail = client.get(f"/api/extraction-runs/{run['id']}", headers=headers)
         assert detail.status_code == 200
         history = client.get(f"/api/documents/{document_id}/extraction-runs", headers=headers)
-        assert [item["id"] for item in history.json()] == [run["id"]]
+        assert [item["id"] for item in history.json()] == [second.json()["id"], run["id"]]
         artifact = client.get(f"/api/extraction-runs/{run['id']}/artifact", headers=headers)
-        assert artifact.status_code == 200
+        assert artifact.status_code == 200, artifact.json()
+        assert artifact.headers["content-type"].startswith(
+            "application/vnd.tenderdiff.extraction+json"
+        )
         assert artifact.json()["schema_version"] == "1"
         assert artifact.json()["output"]["document_kind"] == "original"
+        assert hashlib.sha256(artifact.content).hexdigest() == run["artifact_sha256"]
+        assert len(artifact.content) == run["artifact_size_bytes"]
+        limited_app = create_app(DocumentAPISettings(enabled=True, artifact_limit_bytes=1))
+        with TestClient(limited_app, client=("127.0.0.1", 50000)) as limited_client:
+            limited = limited_client.get(
+                f"/api/extraction-runs/{run['id']}/artifact", headers=headers
+            )
+        assert limited.status_code == 409
+        assert limited.json()["error"]["code"] == "artifact_unavailable"
+    with factory() as session:
+        assert (
+            session.scalar(
+                select(TenderStateRecord.id).where(TenderStateRecord.tender_id == tender_id)
+            )
+            is None
+        )
+
+
+def test_extraction_api_persists_failed_runs_and_rejects_corrupt_artifacts(
+    migrated_schema, tmp_path, pdf_factory, monkeypatch
+) -> None:
+    engine, _ = migrated_schema
+    factory = sessionmaker(engine, class_=Session, expire_on_commit=False)
+    monkeypatch.setattr("app.api.router.get_session_factory", lambda: factory)
+    monkeypatch.setattr(
+        "app.api.router.OpenAIExtractionProvider",
+        lambda _: (_ for _ in ()).throw(ExtractionConfigurationError("api_key_required")),
+    )
+    monkeypatch.setenv("DOCUMENT_STORAGE_ROOT", str(tmp_path))
+    source_bytes = pdf_factory(text="Provider configuration is intentionally absent")
+    storage = LocalBlobStorage(tmp_path)
+    blob = storage.store(io.BytesIO(source_bytes), max_bytes=len(source_bytes))
+    tender_id, document_id = uuid4(), uuid4()
+    with factory.begin() as session:
+        TenderRepository(session).add(
+            Tender(id=tender_id, title="Failed extraction", created_at=datetime.now(UTC))
+        )
+        SourceDocumentRepository(session).add(
+            SourceDocument(
+                id=document_id,
+                tender_id=tender_id,
+                kind=DocumentKind.AMENDMENT,
+                filename="api-amendment.pdf",
+                content_sha256=blob.sha256,
+                amendment_order=1,
+            )
+        )
+    app = create_app(DocumentAPISettings(enabled=True, extraction_enabled=True))
+    headers = {"host": "localhost:8000"}
+    with TestClient(app, client=("127.0.0.1", 50000)) as client:
+        failed = client.post(f"/api/documents/{document_id}/extraction-runs", headers=headers)
+        assert failed.status_code == 201
+        run = failed.json()
+        assert run["outcome"] == "failed"
+        assert run["document_kind"] == "amendment"
+        assert run["failure_code"] == "provider_not_configured"
+        assert run["artifact_available"] is False
+        history = client.get(
+            f"/api/documents/{document_id}/extraction-runs", headers=headers
+        ).json()
+        assert [item["id"] for item in history] == [run["id"]]
+        unavailable = client.get(f"/api/extraction-runs/{run['id']}/artifact", headers=headers)
+        assert unavailable.status_code == 409
+        assert unavailable.json()["error"]["code"] == "artifact_unavailable"
+
+        # A valid success fixture is inserted through the service, then corrupted in PostgreSQL.
+        monkeypatch.setattr(
+            "app.api.router.OpenAIExtractionProvider",
+            lambda _: FakeExtractionProvider(AmendmentDocumentExtraction()),
+        )
+        succeeded = client.post(f"/api/documents/{document_id}/extraction-runs", headers=headers)
+        assert succeeded.status_code == 201
+        assert succeeded.json()["outcome"] == "success"
+        run_id = UUID(succeeded.json()["id"])
+        with factory.begin() as session:
+            record = session.get(ExtractionRunRecord, run_id)
+            record.result_artifact = record.result_artifact | {"schema_version": "999"}
+        corrupt = client.get(f"/api/extraction-runs/{run_id}/artifact", headers=headers)
+        assert corrupt.status_code == 409
+        assert corrupt.json()["error"]["code"] == "artifact_unavailable"
+        for malformed_artifact in ([], "corrupt"):
+            with factory.begin() as session:
+                record = session.get(ExtractionRunRecord, run_id)
+                record.result_artifact = malformed_artifact
+            malformed = client.get(f"/api/extraction-runs/{run_id}/artifact", headers=headers)
+            assert malformed.status_code == 409
+            assert malformed.json()["error"]["code"] == "artifact_unavailable"
 
 
 def test_extraction_run_constraints_enforce_source_hash_and_terminal_shape(migrated_schema) -> None:

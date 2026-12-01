@@ -208,7 +208,7 @@ def test_processing_capacity_rejects_without_queueing_and_releases_after_work() 
         scope = {
             "type": "http",
             "method": "POST",
-            "path": "/api/documents/id/parse-runs",
+            "path": "/api/documents/id/extraction-runs",
             "headers": [(b"host", b"localhost:8000")],
             "client": ("127.0.0.1", 50000),
         }

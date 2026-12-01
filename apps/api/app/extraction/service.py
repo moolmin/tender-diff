@@ -1,5 +1,6 @@
 """Application service for unverified procurement extraction candidates."""
 
+import hashlib
 import json
 import time
 from dataclasses import asdict, dataclass, replace
@@ -33,7 +34,11 @@ from app.extraction.models import (
     ExtractionOutput,
     OriginalDocumentExtraction,
 )
-from app.extraction.normalization import NormalizedExtraction, normalize_extraction
+from app.extraction.normalization import (
+    NORMALIZATION_VERSION,
+    NormalizedExtraction,
+    normalize_extraction,
+)
 from app.extraction.provider import (
     ExtractionConfigurationError,
     ExtractionMetadata,
@@ -71,6 +76,7 @@ def _configuration(metadata: "ExtractionExecutionMetadata") -> dict:
         "strategy": metadata.strategy,
         "prompt_version": metadata.prompt_version,
         "prompt_fingerprint": metadata.prompt_fingerprint,
+        "normalization_version": NORMALIZATION_VERSION,
         "contract_fingerprint": metadata.contract_fingerprint,
         "provider_schema_fingerprint": metadata.provider_schema_fingerprint,
         "input_fingerprint": metadata.input_fingerprint,
@@ -82,6 +88,16 @@ def _configuration(metadata: "ExtractionExecutionMetadata") -> dict:
         if metadata.provider_metadata
         else None,
     }
+
+
+def _artifact_bytes(artifact: dict) -> bytes:
+    return json.dumps(
+        artifact,
+        ensure_ascii=False,
+        allow_nan=False,
+        sort_keys=True,
+        separators=(",", ":"),
+    ).encode("utf-8")
 
 
 def _json_value(value):
@@ -126,6 +142,7 @@ class ProcurementExtractionResult:
     output: ExtractionOutput
     metadata: ExtractionExecutionMetadata
     normalization: NormalizedExtraction
+    run: ExtractionRun | None = None
 
 
 class ExtractionServiceError(Exception):
@@ -144,6 +161,10 @@ class ExtractionServiceError(Exception):
         self.metadata = metadata
         self.validation_errors = validation_errors or []
         super().__init__(code)
+
+
+class ExtractionArtifactIntegrityError(ValueError):
+    """A persisted result artifact does not match its run metadata."""
 
 
 class ProcurementExtractionService:
@@ -173,44 +194,87 @@ class ProcurementExtractionService:
             result = self._extract(source_document_id)
         except ExtractionServiceError as exc:
             if exc.metadata is not None:
+                run = ExtractionRun(
+                    id=uuid4(),
+                    source_document_id=exc.metadata.source_document_id,
+                    source_sha256=exc.metadata.source_sha256,
+                    configuration=_configuration(exc.metadata),
+                    outcome="failed",
+                    result_artifact=None,
+                    failure={
+                        "code": exc.code,
+                        "stage": exc.stage,
+                        "validation_errors": exc.validation_errors,
+                    },
+                    started_at=exc.metadata.started_at,
+                    finished_at=exc.metadata.finished_at,
+                )
                 with self.session_factory.begin() as session:
-                    ExtractionRunRepository(session).add(
-                        ExtractionRun(
-                            id=uuid4(),
-                            source_document_id=exc.metadata.source_document_id,
-                            source_sha256=exc.metadata.source_sha256,
-                            configuration=_configuration(exc.metadata),
-                            outcome="failed",
-                            result_artifact=None,
-                            failure={
-                                "code": exc.code,
-                                "stage": exc.stage,
-                                "validation_errors": exc.validation_errors,
-                            },
-                            started_at=exc.metadata.started_at,
-                            finished_at=exc.metadata.finished_at,
-                        )
-                    )
+                    ExtractionRunRepository(session).add(run)
+                exc.run = run
             raise
         metadata = result.metadata
+        artifact = {
+            "schema_version": "1",
+            "output": result.output.model_dump(mode="json"),
+            "normalization": json.loads(json.dumps(result.normalization, default=_json_value)),
+        }
+        artifact_content = _artifact_bytes(artifact)
         run = ExtractionRun(
             id=uuid4(),
             source_document_id=result.source_document.id,
             source_sha256=result.source_document.content_sha256,
-            configuration=_configuration(metadata),
-            outcome="success",
-            result_artifact={
-                "schema_version": "1",
-                "output": result.output.model_dump(mode="json"),
-                "normalization": json.loads(json.dumps(result.normalization, default=_json_value)),
+            configuration={
+                **_configuration(metadata),
+                "artifact_sha256": hashlib.sha256(artifact_content).hexdigest(),
+                "artifact_size_bytes": len(artifact_content),
             },
+            outcome="success",
+            result_artifact=artifact,
             failure=None,
             started_at=metadata.started_at,
             finished_at=metadata.finished_at,
         )
         with self.session_factory.begin() as session:
             ExtractionRunRepository(session).add(run)
-        return result
+        return replace(result, run=run)
+
+    def load_artifact_bytes(self, run: ExtractionRun) -> bytes:
+        """Return canonical persisted JSON after validating schema and run provenance."""
+        if run.outcome != "success" or run.result_artifact is None:
+            raise ExtractionArtifactIntegrityError("Extraction run has no artifact")
+        artifact = run.result_artifact
+        try:
+            if not isinstance(artifact, dict):
+                raise ValueError("artifact must be an object")
+            if artifact.get("schema_version") != "1":
+                raise ValueError
+            output = artifact["output"]
+            normalization = artifact["normalization"]
+            kind = run.configuration["document_kind"]
+            contract = _ORIGINAL_OUTPUT if kind == "original" else _AMENDMENT_OUTPUT
+            contract.validate_json(_artifact_bytes(output))
+            if (
+                output["document_kind"] != kind
+                or normalization["document_kind"] != kind
+                or normalization["source_document_id"] != str(run.source_document_id)
+                or normalization["source_sha256"] != run.source_sha256
+                or normalization["version"] != "procurement-values-v1"
+            ):
+                raise ValueError("provenance")
+            content = _artifact_bytes(artifact)
+            if (
+                len(content) != run.configuration["artifact_size_bytes"]
+                or hashlib.sha256(content).hexdigest() != run.configuration["artifact_sha256"]
+            ):
+                raise ValueError("digest")
+        except (KeyError, TypeError, ValueError) as exc:
+            raise ExtractionArtifactIntegrityError(
+                str(exc) or "Extraction artifact is inconsistent"
+            ) from exc
+        if len(content) > self.settings.max_artifact_size_bytes:
+            raise ExtractionArtifactIntegrityError("Extraction artifact exceeds configured limit")
+        return content
 
     def _extract(self, source_document_id: UUID) -> ProcurementExtractionResult:
         started = datetime.now(UTC)
