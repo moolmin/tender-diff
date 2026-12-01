@@ -1,5 +1,6 @@
 """Contracts for verification of immutable extraction candidates."""
 
+from app.verification.matching import match_evidence
 from app.verification.models import (
     CandidateReference,
     EvidenceResolution,
@@ -29,4 +30,5 @@ __all__ = [
     "VerifiedLocation",
     "ResolvedEvidence",
     "resolve_evidence",
+    "match_evidence",
 ]
