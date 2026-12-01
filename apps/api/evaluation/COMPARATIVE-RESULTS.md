@@ -79,38 +79,38 @@ The ignored local package exists at `.local/evaluation/canadabuys/1000420930/`. 
 
 The files identify Canada Revenue Agency solicitation `1000420930`, “User Experience (UX), Recruitment, Testing and Training Services.” The source manifest says retrieval time is unknown and amendment-history completeness is unknown; only original, 001, 003, and 004 were supplied. Amendment 002 and any other documents are not accounted for. No claim is made that this is the complete tender history.
 
-An unreviewed proposal dataset for the three short amendments is at `.local/evaluation/canadabuys/1000420930/amendment-proposals-dataset.json`. It covers the Q&A and selected visible cover facts, is marked `annotation_reviewed: false` and `annotation_coverage: partial`, and is ineligible for live use. Its original draft fingerprint `e7758c2fd0945c4981ba54ac1ef33f793c31038360bd10a9827f8c6d977768b9` was superseded when cover facts for Amendments 001 and 003 were added. The current fingerprint is `5fc37c3ea1baa8a4217e176805eb36f32262aab4aee6af00f78b26f5368fa7a2`; any human edits change it. The existing partial Amendment 004 draft remains at `.local/evaluation/canadabuys/1000420930/amendment-004-draft.json`.
+An unreviewed proposal dataset for the three short amendments is at `.local/evaluation/canadabuys/1000420930/amendment-proposals-dataset.json`. Its current fingerprint is `1b2bfcb045ac2bcb464abf705d7986ceb91336b4ad5024229cead889b2418cee`. It is marked `annotation_reviewed: false` and `annotation_coverage: partial`, and remains ineligible for live use. The Git-ignored `HUMAN-REVIEW.md` records the shared annotation scope, exact evidence, exclusions, coverage limits, and review checklist. Any human edits or approval flags change the dataset fingerprint. The earlier one-answer Amendment 004 draft remains at `.local/evaluation/canadabuys/1000420930/amendment-004-draft.json` and is not part of the selected dataset.
 
-The Amendment 004 proposal records its combined firm all-inclusive hourly rate answer as a clarification, without inventing a previous value or asserting an applied amendment. It also annotates solicitation identity, amendment number/date, and the cover's closing date. Human review must confirm target identity, fact scope, all quotes/pages, and whether coverage is complete. The other draft cases cover Amendment 001's four answers (including an explicitly unknown work-hour estimate) and Amendment 003's M1/M3 answers and document-access directions; their target relationships and completeness also need review. None is approved or eligible.
+Amendment 001 preserves Q1 as an in-house expertise/experience clarification, Q2 as contextual procurement information, Q3 as an unknown hour quantity with separate backlog context, and Q4 as planned activities and metrics. Amendment 003 preserves the rejected M1/M3 changes and linked Answer 5a/5b clarification once; Question 6 document-access directions are excluded from scoring because no existing category fits. Amendment 004 clarifies the combined firm all-inclusive hourly rate per project and the task-authorization relationship, with both answer sentences as evidence. All three remain proposals; none is approved or eligible.
 
 The 70-page original includes mandatory criteria (physical pages 31–35), rated criteria (36–38), and financial proposal material (38). These are useful future annotation targets, but a complete annotation across the full original would be disproportionate. The proposed manageable cohort is the three short amendments; it represents amendment Q&A/clarifications, not original-document requirements, evaluation tables, or all procurement categories. That limitation must remain in any real-world results report.
 
 ### Proposed approval sequence and commands
 
-The current real-world dry run confirms zero eligible cases and zero planned live requests. Run it from the repository root:
+The current dataset dry run validates all sources and reports three selected cases, zero eligible cases, and zero planned live requests because review is still pending. The Amendment 004 pilot dry run reports one selected case and zero eligible cases; the full-cohort dry run reports three selected cases and zero eligible cases. After human review, scope confirmation, and separate external-processing authorization, rerun the dry run and replace `RW_DATASET_SHA256` with its resulting fingerprint before any live execution. Do not set `annotation_reviewed` or `annotation_coverage` on the user's behalf.
+
+Run the full-cohort dry run from the repository root:
 
 ```sh
 cd apps/api
 uv run --locked python -m app.extraction.experiment ../../.local/evaluation/canadabuys/1000420930/amendment-proposals-dataset.json --dry-run
 ```
 
-After a human has reviewed and revised all three cases, confirmed full annotation coverage, and explicitly approved external processing plus the billable request counts, run the dry-run again and copy its new fingerprint into `RW_DATASET_SHA256` below. Do not set `annotation_reviewed` or `annotation_coverage` on the user's behalf.
-
-Proposed paired pilot on Amendment 004 (two requests):
+Proposed paired pilot on Amendment 004 (maximum two requests):
 
 ```sh
 cd apps/api
 uv run --locked python -m app.extraction.experiment ../../.local/evaluation/canadabuys/1000420930/amendment-proposals-dataset.json --allow-live --dataset-sha256 "$RW_DATASET_SHA256" --case cra-1000420930-amendment-004-proposal --strategy native_pdf --strategy parsed_document --max-requests 2 --output ../../.local/evaluation/canadabuys/1000420930/amendment-004-pilot.json
 ```
 
-If the pilot succeeds and no infrastructure defect is found, proposed full comparison across all three amendments (six requests):
+If the pilot succeeds and no infrastructure defect is found, proposed full comparison across all three amendments, including Amendment 004 again (maximum six requests):
 
 ```sh
 cd apps/api
 uv run --locked python -m app.extraction.experiment ../../.local/evaluation/canadabuys/1000420930/amendment-proposals-dataset.json --allow-live --dataset-sha256 "$RW_DATASET_SHA256" --case cra-1000420930-amendment-001-proposal --case cra-1000420930-amendment-003-proposal --case cra-1000420930-amendment-004-proposal --strategy native_pdf --strategy parsed_document --max-requests 6 --output ../../.local/evaluation/canadabuys/1000420930/amendment-comparison.json
 ```
 
-The combined plan is at most eight requests if the full three-case comparison is run after the pilot. The pilot pair would be repeated in the six-request full run to keep one complete runner artifact for the selected cohort. No real-world request has been made or authorized in this task.
+The combined maximum is eight requests if the full three-case comparison follows the pilot. The pilot pair is repeated in the six-request full run to keep one complete runner artifact for the selected cohort. No real-world request has been made or authorized in this task.
 
 ### Source use and processing
 
