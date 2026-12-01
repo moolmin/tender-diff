@@ -28,6 +28,15 @@ from app.reconciliation.models import (
     TargetExpectation,
     operation_fingerprint,
 )
+from app.reconciliation.operations import (
+    AmendmentReviewDecision,
+    AmendmentReviewKind,
+    OperationResolution,
+    OperationResolutionError,
+    OperationResolutionStatus,
+    proposal_fingerprint,
+    resolve_amendment_operation,
+)
 
 __all__ = [
     "BaselineCoverage",
@@ -54,4 +63,11 @@ __all__ = [
     "StateReference",
     "TargetExpectation",
     "operation_fingerprint",
+    "AmendmentReviewDecision",
+    "AmendmentReviewKind",
+    "OperationResolution",
+    "OperationResolutionError",
+    "OperationResolutionStatus",
+    "proposal_fingerprint",
+    "resolve_amendment_operation",
 ]

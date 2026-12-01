@@ -97,7 +97,7 @@ Reconstruct tender state from accepted baseline requirements and explicitly orde
 
 - [x] Define reconciliation contracts, amendment ordering rules, application preconditions, and conflict outcomes
 - [x] Initialize authoritative tender state from accepted original-document candidates
-- [ ] Resolve amendment operations and their targets while preserving ambiguous and unresolved targets
+- [x] Resolve amendment operations and their targets while preserving ambiguous and unresolved targets
 - [ ] Apply amendments sequentially and reproducibly while preserving unaffected requirements and preventing duplicate application
 - [ ] Detect reconciliation conflicts and support explicit human review and resolution
 - [ ] Reconstruct current tender state with traceable revision history, evidence lineage, unresolved changes, and explicit document coverage limitations
