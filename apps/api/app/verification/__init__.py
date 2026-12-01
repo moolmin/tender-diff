@@ -15,6 +15,7 @@ from app.verification.models import (
     VerifiedLocation,
 )
 from app.verification.resolution import ResolvedEvidence, resolve_evidence
+from app.verification.semantics import assess_semantics
 
 __all__ = [
     "CandidateReference",
@@ -31,4 +32,5 @@ __all__ = [
     "ResolvedEvidence",
     "resolve_evidence",
     "match_evidence",
+    "assess_semantics",
 ]

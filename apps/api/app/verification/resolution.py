@@ -28,6 +28,7 @@ class ResolvedEvidence:
     normalization: dict | None = None
     evidence: dict | None = None
     page: ParsedPage | None = None
+    normalization_version: str | None = None
 
 
 def _outcome(
@@ -130,11 +131,16 @@ def resolve_evidence(
         return _outcome(
             inputs, EvidenceResolutionStatus.IDENTITY_MISMATCH, "extraction_parse_input_mismatch"
         )
-    return _resolve_candidate_page(inputs, artifact, document)
+    return _resolve_candidate_page(
+        inputs, artifact, document, extraction.configuration.get("normalization_version")
+    )
 
 
 def _resolve_candidate_page(
-    inputs: VerificationInputs, artifact: dict, document: ParsedDocument
+    inputs: VerificationInputs,
+    artifact: dict,
+    document: ParsedDocument,
+    normalization_version: str | None,
 ) -> ResolvedEvidence:
     """Select a candidate and source representation without I/O or mutation."""
     path = inputs.candidate
@@ -188,4 +194,5 @@ def _resolve_candidate_page(
         normalized_candidate,
         evidence,
         page,
+        normalization_version,
     )

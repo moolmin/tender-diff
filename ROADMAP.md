@@ -89,7 +89,7 @@ Reconstruct tender state from accepted baseline requirements and explicitly orde
 - [x] Define versioned evidence verification contracts, outcomes, and trust boundaries
 - [x] Resolve candidate evidence references against immutable source documents and specific parsing artifacts
 - [x] Implement deterministic source matching and evidence localization while preserving ambiguous and unmatched outcomes
-- [ ] Implement bounded semantic verification rules and distinguish supported, contradicted, unsupported, and insufficient-context claims
+- [x] Implement bounded semantic verification rules and distinguish supported, contradicted, unsupported, and insufficient-context claims
 - [ ] Establish explicit candidate acceptance policies and human review decisions
 - [ ] Persist versioned verification results, source evidence, execution provenance, and review decisions
 
