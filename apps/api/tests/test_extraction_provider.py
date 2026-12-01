@@ -1,4 +1,5 @@
 import base64
+import hashlib
 import json
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
@@ -7,7 +8,12 @@ import pytest
 from openai.lib._pydantic import to_strict_json_schema
 from pydantic import ValidationError
 
+from app.domain.models import OperationKind
+from app.extraction.evaluation import serialize_result
+from app.extraction.experiment import PROVIDER_SCHEMA_FINGERPRINT
 from app.extraction.models import (
+    AmendmentDocumentExtraction,
+    AmendmentProposal,
     CandidateStatus,
     OriginalDocumentExtraction,
     ProcurementCategory,
@@ -127,6 +133,9 @@ def test_provider_schema_uses_supported_strict_json_schema_subset() -> None:
     assert "oneOf" not in serialized
     assert "discriminator" not in serialized
     assert "required" in schema
+    assert (
+        PROVIDER_SCHEMA_FINGERPRINT == hashlib.sha256(serialize_result(schema).encode()).hexdigest()
+    )
 
     allowed = {
         "$defs",
@@ -236,11 +245,8 @@ def test_non_success_responses_are_not_empty_extractions(response_value, error) 
 
 
 def test_model_refusal_is_explicit() -> None:
-    refusal = SimpleNamespace(
-        status="completed",
-        output_parsed=None,
-        output=[SimpleNamespace(type="message", content=[SimpleNamespace(type="refusal")])],
-    )
+    refusal = response()
+    refusal.output = [SimpleNamespace(type="message", content=[SimpleNamespace(type="refusal")])]
     client = Mock()
     client.responses.parse.return_value = refusal
     with pytest.raises(ExtractionRefusalError):
@@ -326,6 +332,277 @@ def test_provider_output_contract_accepts_absence_and_ambiguous_candidates() -> 
     ]
 
 
+@pytest.mark.parametrize(
+    ("status", "value", "issue"),
+    [
+        (CandidateStatus.EXTRACTED, "Required", None),
+        (CandidateStatus.NOT_FOUND, None, None),
+        (CandidateStatus.EXPLICITLY_ABSENT, None, None),
+        (CandidateStatus.AMBIGUOUS, None, "The source is unclear."),
+        (CandidateStatus.CONFLICTING, None, "Two sections disagree."),
+        (CandidateStatus.INSUFFICIENT_CONTEXT, None, "The clause is cut off."),
+    ],
+)
+def test_provider_dto_states_survive_full_conversion(status, value, issue) -> None:
+    dto = _ProviderOutput(
+        document_kind="original",
+        metadata=[],
+        requirements=[
+            _ProviderCandidate(
+                category=ProcurementCategory.MANDATORY_REQUIREMENT,
+                name="certificate",
+                status=status,
+                extracted_value=value,
+                evidence=[
+                    {
+                        "page_number": 1,
+                        "quote": "Source text",
+                        "section_hint": None,
+                        "table_context": None,
+                    }
+                ],
+                issue=issue,
+            )
+        ],
+        proposals=[],
+        instructions=[],
+    )
+    client = Mock()
+    client.responses.parse.return_value = response(parsed=dto)
+
+    converted = (
+        provider(client)
+        .extract(
+            ExtractionRequest(instructions="Extract.", input=TextExtractionInput(text="source"))
+        )
+        .output.requirements[0]
+    )
+
+    assert converted.status == status
+    assert converted.extracted_value == value
+    assert converted.issue == issue
+    assert converted.evidence[0].quote == "Source text"
+
+
+@pytest.mark.parametrize(
+    ("status", "value", "issue", "code"),
+    [
+        (CandidateStatus.EXTRACTED, None, None, "candidate_status_value_invariant"),
+        (CandidateStatus.EXPLICITLY_ABSENT, "Required", None, "candidate_status_value_invariant"),
+        (CandidateStatus.AMBIGUOUS, None, None, "candidate_uncertainty_requires_issue"),
+    ],
+)
+def test_invalid_candidate_states_fail_with_safe_codes(status, value, issue, code) -> None:
+    dto = _ProviderOutput(
+        document_kind="original",
+        metadata=[],
+        requirements=[
+            _ProviderCandidate(
+                category=ProcurementCategory.MANDATORY_REQUIREMENT,
+                name="certificate",
+                status=status,
+                extracted_value=value,
+                evidence=[],
+                issue=issue,
+            )
+        ],
+        proposals=[],
+        instructions=[],
+    )
+    client = Mock()
+    client.responses.parse.return_value = response(parsed=dto)
+
+    with pytest.raises(ExtractionOutputError) as error:
+        provider(client).extract(
+            ExtractionRequest(instructions="Extract.", input=TextExtractionInput(text="source"))
+        )
+    assert error.value.errors[0]["code"] == code
+
+
+def test_provider_dto_rejects_evidence_without_any_source_clue() -> None:
+    dto = _ProviderOutput(
+        document_kind="original",
+        metadata=[],
+        requirements=[
+            _ProviderCandidate(
+                category=ProcurementCategory.MANDATORY_REQUIREMENT,
+                name="insurance",
+                status=CandidateStatus.EXPLICITLY_ABSENT,
+                extracted_value=None,
+                evidence=[
+                    {
+                        "page_number": None,
+                        "quote": None,
+                        "section_hint": None,
+                        "table_context": None,
+                    }
+                ],
+                issue=None,
+            )
+        ],
+        proposals=[],
+        instructions=[],
+    )
+    client = Mock()
+    client.responses.parse.return_value = response(parsed=dto)
+
+    with pytest.raises(ExtractionOutputError) as error:
+        provider(client).extract(
+            ExtractionRequest(instructions="Extract.", input=TextExtractionInput(text="source"))
+        )
+    assert error.value.errors == [
+        {
+            "code": "evidence_reference_requires_clue",
+            "path": ["original", "requirements", 0, "evidence", 0],
+        }
+    ]
+
+
+@pytest.mark.parametrize(
+    ("intent", "target", "previous", "proposed", "issue"),
+    [
+        ("add", "insurance requirement", None, "Add insurance", None),
+        ("update", "submission deadline", None, "2027-04-19", None),
+        ("update", "submission deadline", "2027-04-12", "2027-04-19", None),
+        ("remove", "Existing requirement", "Existing requirement", None, None),
+        ("clarify", "submission deadline", None, None, "The target needs clarification."),
+        ("unresolved", None, None, None, "The referenced clause is unclear."),
+    ],
+)
+def test_amendment_provider_dto_preserves_valid_intents(
+    intent, target, previous, proposed, issue
+) -> None:
+    dto = _ProviderOutput(
+        document_kind="amendment",
+        metadata=[],
+        requirements=[],
+        proposals=[
+            _ProviderProposal(
+                intent=intent,
+                category=ProcurementCategory.DATE,
+                target_description=target,
+                section_hint=None,
+                target_quote=None,
+                previous_value=previous,
+                proposed_value=proposed,
+                evidence=[],
+                issue=issue,
+            )
+        ],
+        instructions=[],
+    )
+    client = Mock()
+    client.responses.parse.return_value = response(parsed=dto)
+
+    converted = (
+        provider(client)
+        .extract(
+            ExtractionRequest(instructions="Extract.", input=TextExtractionInput(text="source"))
+        )
+        .output
+    )
+
+    assert isinstance(converted, AmendmentDocumentExtraction)
+    expected_intent = OperationKind(intent) if intent in {"add", "update", "remove"} else intent
+    assert converted.proposals[0] == AmendmentProposal(
+        intent=expected_intent,
+        category=ProcurementCategory.DATE,
+        target_description=target,
+        previous_value=previous,
+        proposed_value=proposed,
+        issue=issue,
+    )
+
+
+def test_invalid_amendment_provider_dto_gets_safe_invariant_code() -> None:
+    dto = _ProviderOutput(
+        document_kind="amendment",
+        metadata=[],
+        requirements=[],
+        proposals=[
+            _ProviderProposal(
+                intent="update",
+                category=ProcurementCategory.DATE,
+                target_description=None,
+                section_hint=None,
+                target_quote=None,
+                previous_value=None,
+                proposed_value=None,
+                evidence=[],
+                issue=None,
+            )
+        ],
+        instructions=[],
+    )
+    client = Mock()
+    client.responses.parse.return_value = response(parsed=dto)
+
+    with pytest.raises(ExtractionOutputError) as error:
+        provider(client).extract(
+            ExtractionRequest(instructions="Extract.", input=TextExtractionInput(text="source"))
+        )
+    assert error.value.errors == [
+        {"code": "amendment_update_requires_value", "path": ["amendment", "proposals", 0]}
+    ]
+    assert error.value.metadata.outcome == "completed"
+    assert error.value.metadata.requested_model == "gpt-6.1-terra"
+    assert error.value.metadata.actual_model == "gpt-6.1-terra"
+    assert error.value.metadata.request_id == "req_test"
+    assert error.value.metadata.response_id == "resp_test"
+    assert error.value.metadata.duration_seconds >= 0
+    assert error.value.metadata.input_tokens == 19
+    assert error.value.metadata.output_tokens == 7
+    assert error.value.metadata.cached_input_tokens == 3
+    assert error.value.metadata.reasoning_tokens == 2
+
+
+@pytest.mark.parametrize(
+    ("intent", "previous", "proposed", "issue", "code"),
+    [
+        ("add", None, None, None, "amendment_addition_requires_value"),
+        ("remove", "Old value", "New value", None, "amendment_removal_value_forbidden"),
+        ("clarify", None, None, None, "amendment_uncertainty_requires_issue"),
+        (
+            "unresolved",
+            "Old value",
+            None,
+            "Still unclear",
+            "unresolved_amendment_values_forbidden",
+        ),
+    ],
+)
+def test_invalid_amendment_intents_fail_with_safe_codes(
+    intent, previous, proposed, issue, code
+) -> None:
+    dto = _ProviderOutput(
+        document_kind="amendment",
+        metadata=[],
+        requirements=[],
+        proposals=[
+            _ProviderProposal(
+                intent=intent,
+                category=ProcurementCategory.DATE,
+                target_description=None,
+                section_hint=None,
+                target_quote=None,
+                previous_value=previous,
+                proposed_value=proposed,
+                evidence=[],
+                issue=issue,
+            )
+        ],
+        instructions=[],
+    )
+    client = Mock()
+    client.responses.parse.return_value = response(parsed=dto)
+
+    with pytest.raises(ExtractionOutputError) as error:
+        provider(client).extract(
+            ExtractionRequest(instructions="Extract.", input=TextExtractionInput(text="source"))
+        )
+    assert error.value.errors[0]["code"] == code
+
+
 def test_provider_output_contract_enforces_uncertainty_and_amendment_invariants() -> None:
     with pytest.raises(ValidationError):
         _ProviderOutput(
@@ -403,6 +680,29 @@ def test_provider_output_contract_enforces_uncertainty_and_amendment_invariants(
             instructions=[],
         ).to_contract()
     assert error.value.errors == [{"code": "amendment_unexpected_original_fields", "path": []}]
+
+    original_with_proposal = _ProviderOutput(
+        document_kind="original",
+        metadata=[],
+        requirements=[],
+        proposals=[
+            _ProviderProposal(
+                intent="update",
+                category=ProcurementCategory.DATE,
+                target_description="deadline",
+                section_hint=None,
+                target_quote=None,
+                previous_value=None,
+                proposed_value="May 4",
+                evidence=[],
+                issue=None,
+            )
+        ],
+        instructions=[],
+    )
+    with pytest.raises(ExtractionOutputError) as error:
+        original_with_proposal.to_contract()
+    assert error.value.errors == [{"code": "original_unexpected_amendment_fields", "path": []}]
 
 
 def test_provider_sanitizes_sdk_errors_and_does_not_swallow_programming_errors() -> None:

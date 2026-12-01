@@ -7,6 +7,8 @@ import pytest
 
 from app.extraction.evaluation import EvaluationDataset, load_dataset
 from app.extraction.experiment import (
+    PROMPT_VERSION,
+    PROVIDER_SCHEMA_FINGERPRINT,
     ExperimentError,
     prepare_input,
     prompt,
@@ -15,7 +17,12 @@ from app.extraction.experiment import (
     serialize_parsed_document,
 )
 from app.extraction.models import OriginalDocumentExtraction
-from app.extraction.provider import ExtractionResult, FakeExtractionProvider
+from app.extraction.provider import (
+    ExtractionMetadata,
+    ExtractionOutputError,
+    ExtractionResult,
+    FakeExtractionProvider,
+)
 from app.parsing.config import ParsingConfig
 from app.parsing.pdfplumber_adapter import parse_pdf
 
@@ -102,6 +109,20 @@ def test_prompts_share_semantic_instructions_and_ground_truth_is_not_in_input(
     assert "human annotation secret" not in parsed.text
 
 
+def test_versioned_shared_prompt_spells_out_contract_state_rules() -> None:
+    native = prompt("native_pdf")
+    parsed = prompt("parsed_document")
+    shared = native.split("\n\n", 1)[0]
+    assert PROMPT_VERSION == "procurement-extraction-v2"
+    assert parsed.startswith(shared)
+    assert "explicitly_absent only when it states" in shared
+    assert "extracted_value" in shared and "null" in shared
+    assert "explain the uncertainty in issue" in shared
+    assert "previous_value is optional" in shared
+    assert "proposals and amendment instructions only" in shared
+    assert len(PROVIDER_SCHEMA_FINGERPRINT) == 64
+
+
 def test_offline_runner_records_paired_outputs_and_metrics_without_live_calls(
     pdf_factory, tmp_path
 ) -> None:
@@ -122,10 +143,16 @@ def test_offline_runner_records_paired_outputs_and_metrics_without_live_calls(
         strategies=("native_pdf", "parsed_document"),
     )
     assert result["attempted_requests"] == 0
+    assert result["schema_version"] == "2"
+    assert result["provider_schema_fingerprint"] == PROVIDER_SCHEMA_FINGERPRINT
     assert result["aggregate"]["native_pdf"]["succeeded"] == 1
     assert result["aggregate"]["parsed_document"]["succeeded"] == 1
     assert result["aggregate"]["native_pdf"]["f1"] == 0
     assert {record["outcome"] for record in result["records"]} == {"succeeded"}
+    assert all(
+        record["provider_schema_fingerprint"] == PROVIDER_SCHEMA_FINGERPRINT
+        for record in result["records"]
+    )
     changed_expected = case.model_copy(
         update={
             "expected": {
@@ -224,6 +251,62 @@ def test_provider_configuration_failure_is_recorded_without_inference() -> None:
     assert aggregate["precision"] is None
     assert aggregate["recall"] is None
     assert aggregate["f1"] is None
+
+
+def test_runner_preserves_provider_metadata_when_contract_conversion_fails() -> None:
+    dataset = load_dataset(PDF_DATASET)
+    metadata = ExtractionMetadata(
+        provider="openai",
+        requested_model="gpt-6.1-terra",
+        actual_model="gpt-6.1-terra",
+        response_id="resp_test",
+        request_id="req_test",
+        input_tokens=19,
+        output_tokens=7,
+        cached_input_tokens=3,
+        reasoning_tokens=2,
+        total_tokens=26,
+        duration_seconds=1.25,
+        outcome="completed",
+        request_timeout_seconds=120,
+        retry_limit=0,
+        max_output_tokens=8192,
+        input_size_bytes=100,
+        max_input_size_bytes=25 * 1024 * 1024,
+    )
+
+    class FailingProvider:
+        def extract(self, request):
+            raise ExtractionOutputError(
+                "cross_field_validation",
+                [{"code": "candidate_status_value_invariant", "path": ["original"]}],
+                metadata=metadata,
+            )
+
+    result = run_experiment(
+        dataset,
+        PDF_DATASET,
+        FailingProvider(),
+        strategies=("native_pdf",),
+        case_ids=(dataset.cases[0].case_id,),
+        max_requests=1,
+        live=True,
+    )
+    record = result["records"][0]
+    assert record["outcome"] == "failed"
+    assert record["provider_execution_outcome"] == "completed"
+    assert record["requested_model"] == record["returned_model"] == "gpt-6.1-terra"
+    assert record["response_id"] == "resp_test"
+    assert record["request_id"] == "req_test"
+    assert record["provider_duration_seconds"] == 1.25
+    assert record["input_tokens"] == 19
+    assert record["cached_input_tokens"] == 3
+    assert record["output_tokens"] == 7
+    assert record["reasoning_tokens"] == 2
+    assert record["total_tokens"] == 26
+    assert record["validation_errors"] == [
+        {"code": "candidate_status_value_invariant", "path": ["original"]}
+    ]
 
 
 def test_experiment_stops_after_authentication_failure() -> None:

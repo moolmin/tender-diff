@@ -1,5 +1,7 @@
 """Small provider boundary for unverified procurement extraction candidates."""
 
+from __future__ import annotations
+
 import base64
 import time
 from dataclasses import dataclass
@@ -40,10 +42,18 @@ from app.extraction.models import (
 class ExtractionProviderError(Exception):
     """Sanitized terminal provider failure with a stable category."""
 
-    def __init__(self, code: str, *, stage: str | None = None, errors: list | None = None):
+    def __init__(
+        self,
+        code: str,
+        *,
+        stage: str | None = None,
+        errors: list | None = None,
+        metadata: ExtractionMetadata | None = None,
+    ):
         self.code = code
         self.stage = stage or "provider_request"
         self.errors = errors or []
+        self.metadata = metadata
         super().__init__(code)
 
 
@@ -58,18 +68,23 @@ class ExtractionRequestError(ExtractionProviderError):
 
 
 class ExtractionRefusalError(ExtractionProviderError):
-    def __init__(self):
-        super().__init__("model_refusal", stage="response_parsing")
+    def __init__(self, metadata: ExtractionMetadata | None = None):
+        super().__init__("model_refusal", stage="response_parsing", metadata=metadata)
 
 
 class ExtractionIncompleteError(ExtractionProviderError):
-    def __init__(self):
-        super().__init__("incomplete_response", stage="response_parsing")
+    def __init__(self, metadata: ExtractionMetadata | None = None):
+        super().__init__("incomplete_response", stage="response_parsing", metadata=metadata)
 
 
 class ExtractionOutputError(ExtractionProviderError):
-    def __init__(self, stage: str, errors: list | None = None):
-        super().__init__("invalid_structured_output", stage=stage, errors=errors)
+    def __init__(
+        self,
+        stage: str,
+        errors: list | None = None,
+        metadata: ExtractionMetadata | None = None,
+    ):
+        super().__init__("invalid_structured_output", stage=stage, errors=errors, metadata=metadata)
 
 
 class LLMSettings(BaseSettings):
@@ -251,6 +266,7 @@ _SAFE_VALIDATION_CODES = {
     "Unresolved intent cannot assert previous or proposed values": (
         "unresolved_amendment_values_forbidden"
     ),
+    "Evidence references require at least one source clue": "evidence_reference_requires_clue",
 }
 _SAFE_PATH_FIELDS = {
     "original",
@@ -368,10 +384,30 @@ class OpenAIExtractionProvider:
             raise ExtractionOutputError("schema_validation", _safe_validation_errors(exc)) from None
 
         duration = time.monotonic() - started
+        usage = response.usage
+        metadata = ExtractionMetadata(
+            provider="openai",
+            requested_model=self._settings.model,
+            actual_model=response.model,
+            response_id=response.id,
+            request_id=getattr(response, "_request_id", None),
+            input_tokens=usage.input_tokens if usage else None,
+            output_tokens=usage.output_tokens if usage else None,
+            cached_input_tokens=(usage.input_tokens_details.cached_tokens if usage else None),
+            reasoning_tokens=(usage.output_tokens_details.reasoning_tokens if usage else None),
+            total_tokens=usage.total_tokens if usage else None,
+            duration_seconds=duration,
+            outcome="completed",
+            request_timeout_seconds=self._settings.request_timeout_seconds,
+            retry_limit=self._settings.retry_limit,
+            max_output_tokens=self._settings.max_output_tokens,
+            input_size_bytes=size,
+            max_input_size_bytes=input_limit,
+        )
         if response.status == "incomplete":
-            raise ExtractionIncompleteError()
+            raise ExtractionIncompleteError(metadata=metadata)
         if response.status != "completed":
-            raise ExtractionProviderError("provider_failure")
+            raise ExtractionProviderError("provider_failure", metadata=metadata)
         parsed = response.output_parsed
         if parsed is None:
             refusal = any(
@@ -379,41 +415,24 @@ class OpenAIExtractionProvider:
                 for item in response.output
             )
             if refusal:
-                raise ExtractionRefusalError()
-            raise ExtractionOutputError("response_parsing")
+                raise ExtractionRefusalError(metadata=metadata)
+            raise ExtractionOutputError("response_parsing", metadata=metadata)
         try:
             output = parsed.to_contract()
+        except ExtractionProviderError as exc:
+            exc.metadata = metadata
+            raise
         except ValidationError as exc:
             raise ExtractionOutputError(
-                "cross_field_validation", _safe_validation_errors(exc)
+                "cross_field_validation", _safe_validation_errors(exc), metadata=metadata
             ) from None
         except (ValueError, AttributeError):
             raise ExtractionOutputError(
-                "cross_field_validation", [{"code": "contract_mapping_failure", "path": []}]
+                "cross_field_validation",
+                [{"code": "contract_mapping_failure", "path": []}],
+                metadata=metadata,
             ) from None
-        usage = response.usage
-        return ExtractionResult(
-            output=output,
-            metadata=ExtractionMetadata(
-                provider="openai",
-                requested_model=self._settings.model,
-                actual_model=response.model,
-                response_id=response.id,
-                request_id=getattr(response, "_request_id", None),
-                input_tokens=usage.input_tokens if usage else None,
-                output_tokens=usage.output_tokens if usage else None,
-                cached_input_tokens=(usage.input_tokens_details.cached_tokens if usage else None),
-                reasoning_tokens=(usage.output_tokens_details.reasoning_tokens if usage else None),
-                total_tokens=usage.total_tokens if usage else None,
-                duration_seconds=duration,
-                outcome="completed",
-                request_timeout_seconds=self._settings.request_timeout_seconds,
-                retry_limit=self._settings.retry_limit,
-                max_output_tokens=self._settings.max_output_tokens,
-                input_size_bytes=size,
-                max_input_size_bytes=input_limit,
-            ),
-        )
+        return ExtractionResult(output=output, metadata=metadata)
 
 
 class FakeExtractionProvider:
