@@ -1,0 +1,138 @@
+# Comparative extraction evaluation
+
+**Status:** Synthetic evaluation complete; Phase 5B comparison milestone remains open pending human review and authorized real-world evaluation.
+
+## Objective and controls
+
+This experiment compares only the extraction input strategy: the original PDF (`native_pdf`) versus page-oriented parser output (`parsed_document`). It does not evaluate evidence verification, amendment reconciliation, or the full TenderDiff system.
+
+The synthetic dataset is `synthetic-procurement-pdf-v1`, schema 1, with eight PDF-backed cases in its committed order. Every case uses its hash-verified source PDF. The dataset fingerprint used for both live runs was `a7fa2caaaa9ad058e667c7ebdc5a4c9bc0c61b47079dd43c63d5de37fe7b5dc5`. The evaluated repository revision was `178d2b89034dc1498e6e43eec876a145db3018b3`; evaluator revision `evaluation-v1`; prompt version `procurement-extraction-v1`; parsed serialization `parsed-document-input-v1`; extraction contract fingerprint `13f8bc9feaf5f1e97830b6b9b1264af75db5f31ddcc41479f7bcdee11850232f`.
+
+Both strategies shared semantic instructions, contract, model (`gpt-6.1-terra`), timeout (120 seconds), output limit (8192 tokens), and zero retries. Their prompt fingerprints were `8ee78a9f399061daf823f8c419f4d5bf79de3f12ee8d581353906991c9946fe7` (`native_pdf`) and `2b1b3f98e5616148a9f73777ae3f44ad1e8ff97b3730763bab7de639aa11b497` (`parsed_document`).
+
+The runner sent the source input (including the source filename for native PDF) and prompt to the provider. Ground-truth annotations were not included in provider requests. The pilot made two requests; the full run made 16 more, for 18 total. No retries, repair prompts, extra comparisons, or semantic grading were run. The live run artifacts record the same requested and returned model identity.
+
+## Synthetic pilot
+
+The `metadata-deadline` PDF was hash-verified once and used for both strategies (`e3226d3c6a2119026422c4e685716c3da1a1ca95872a1ce0448c9af654adc9b4`). Both requests succeeded and validated against the extraction contract.
+
+| Strategy | Facts matched / expected | Precision / recall / F1 | Quote match | Page match | Input / output tokens | Input preparation | Provider time | Total measured |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| Native PDF | 0 / 2 | 0 / 0 / 0 | 2 / 2 | 2 / 2 | 874 / 192 | 0.00015 s | 5.85727 s | 5.85769 s |
+| Parsed document | 0 / 2 | 0 / 0 / 0 | 2 / 2 | 2 / 2 | 964 / 188 | 0.00380 s (parser 0.00311 s) | 3.62322 s | 3.62716 s |
+
+Both returned the expected values and exact quotations/pages, but neither matched the annotation's exact fact identity. The expected names were `tender title` and `submission deadline`; native output named these `Tender name` and `Submission deadline`, while parsed output used `Tender` and `Submission deadline`. The evaluator is case-sensitive and exact for identity fields. This is a valid result under the existing evaluator, not a provider or contract failure.
+
+## Full synthetic comparison
+
+The full run attempted all 16 planned case-strategy requests. Five cases succeeded per strategy; `explicit-absence`, `amendment-deadline`, and `ambiguous-scan` failed for both strategies with `invalid_structured_output`. No case was removed. Five paired cases completed successfully and three pairs lacked successful outputs. Requested/returned model IDs, token usage, and provider duration are recorded for successful outputs only; the provider error path did not preserve response metadata for these six failed responses. Their per-case total duration is present, but missing provider/token values are not zero.
+
+| Metric | Native PDF | Parsed document |
+|---|---:|---:|
+| Planned / succeeded / failed | 8 / 5 / 3 | 8 / 5 / 3 |
+| Execution coverage | 5/8 = 62.5% | 5/8 = 62.5% |
+| Semantic fact precision | 0/9 predicted facts | 0/9 predicted facts |
+| Semantic fact recall (coverage proxy) | 0/9 expected facts | 0/9 expected facts |
+| F1 | 0.000 | 0.000 |
+| Exact annotated-quote match | 7/9 | 9/9 |
+| Exact annotated-page match | 9/9 | 9/9 |
+| Correct uncertain facts / scored expected uncertain facts | 0/0 | 0/0 |
+| Completed successful pairs | 5/8 | 5/8 |
+| Successful-response input / output tokens | 4,781 / 1,032 | 4,931 / 892 |
+| Successful-response provider time | 24.462 s | 21.576 s |
+| Input preparation across eight records | 0.00537 s | 0.09190 s (parser execution 0.08388 s) |
+| Sum of measured per-case total durations | 39.342 s | 35.095 s |
+
+Quality aggregates pool only successful cases. The whole dataset contains 12 expected facts; the three facts from failed cases are retained in their records but excluded from quality denominators. The successful-case semantic denominators are nine expected and nine predicted facts per strategy. The scorer matched facts one-to-one using exact category, candidate name (or amendment target description), and intent, then exact semantic fields excluding evidence. Because the candidate names differed from the annotations on every successful prediction, it recorded nine missing and nine unmatched predictions per strategy, zero matches, and zero same-identity incorrect facts. This yields the actual evaluator precision, recall, and F1 above. There is no separate `requirement_coverage` field in this evaluator; recall is its available coverage measure. The zero is not a claim that all nine outputs were semantically wrong.
+
+Evidence denominators count evidence clues supplied by successful predictions. Quote correctness means exact string agreement with a dataset-annotated quote; page correctness means agreement with any annotated evidence page. Neither establishes semantic correctness. Both strategies had zero duplicate predictions among successful outputs. The evaluator's `unsupported` count is nine for each strategy, but those unmatched predictions generally describe the same apparent facts; it is not evidence by itself of hallucination. There are no scored uncertainty cases because the only annotated uncertain case (`ambiguous-scan`) failed under both strategies; it is excluded from quality scoring.
+
+### Case-level findings
+
+- `metadata-deadline`: both outputs gave the expected title and deadline with correct quotes and pages. Candidate names differed in capitalization/wording, so exact semantic matching failed.
+- `eligibility-license`: both extracted the license condition with the correct quote/page. The predicted candidate name and sentence-form value differed from the compact annotation.
+- `financial-insurance`: both identified annual revenue and liability coverage with correct quotes/pages. Names and sentence-form values did not exactly match the annotation.
+- `evaluation-table`: both identified the two scores and correct pages. Parsed output matched both annotated quotes (2/2); native output matched neither exact annotated quote (0/2).
+- `submission-documents`: both described the signed offer form and three references, with correct quotes/pages. Their sentence-form values differ from the annotation's `required` and `three` values, and names differ.
+- `explicit-absence`, `amendment-deadline`, `ambiguous-scan`: both strategies failed structured-output validation. Outputs and evidence could not be scored. The artifact does not include provider response bodies for these errors, so the exact malformed or incompatible field is unknown.
+
+These manual observations are descriptive comparisons against the fixtures, not a second semantic evaluation. The benchmark is synthetic, exact-match scoring is sensitive to annotation wording, and the sample is one run. It does not support statistical significance or selecting a production strategy.
+
+## Tokens, timing, and estimated cost
+
+The runner's full-cohort token aggregates are null because usage is missing on six failed outputs. Successful records contain the token totals shown above. Per-case total durations include input preparation and provider execution; parsed-document totals therefore include parser work. Parser execution time is also recorded separately. Provider-time sums exclude failed outputs whose duration is unavailable.
+
+Post-run inspection found that provider metadata also exposes cached input and reasoning-token counts, but runner revision `178d2b8` did not serialize them. The runner now records and aggregates both fields, with an offline regression test. This is an additive metadata-only correction; it does not change prompts, inputs, scoring, or the recorded outcomes. The completed artifacts remain from revision `178d2b8`. The counts cannot be recovered from the artifacts; the provider calls used `store=False`, and no inference was repeated. Cached-input and reasoning-token totals for these results are therefore unavailable, not zero. The cost estimate below uses standard input/output rates and cannot account for cache discounts.
+
+The runner leaves cost unavailable. For a separate estimate, the official OpenAI API pricing page showed standard `gpt-6.1-terra` rates of $1 per million input tokens and $5 per million output tokens when checked on 2026-12-01 ([OpenAI API pricing](https://developers.openai.com/api/docs/pricing)). Applying those rates to successful-response usage gives approximately **$0.00994 native** and **$0.00939 parsed** for the full run. The pilot adds approximately **$0.00183 native** and **$0.00190 parsed**. The combined known-usage estimate is about **$0.02307**. These are estimates, not billed amounts; failed-response usage is unavailable, and cached-token detail is not recorded, so total actual cost cannot be determined.
+
+## CanadaBuys real-world documents
+
+The ignored local package exists at `.local/evaluation/canadabuys/1000420930/`. The four local PDFs' SHA-256 hashes, byte sizes, official CanadaBuys source URLs, solicitation identity checks, and physical page counts match `source-manifest.json`:
+
+| Document | Pages | SHA-256 |
+|---|---:|---|
+| Original RFP | 70 | `1fb52e1cdaa91587bf73cbf2a9ab8126597acc5288a60d52e399611cf044d5c7` |
+| Amendment 001 | 2 | `e44ab512fcd0a64bb689d670badb3dc0764fc7c8c998387890ef474696c524eb` |
+| Amendment 003 | 3 | `467ce38871ecdc682cf15b04cf3dd39e3cb722a08333f9fb4c39d845cd38a46c` |
+| Amendment 004 | 2 | `e299b43b05ca4b209542b2ee130bba9b66df8a8f87c52c2363dddf386123b918` |
+
+The files identify Canada Revenue Agency solicitation `1000420930`, “User Experience (UX), Recruitment, Testing and Training Services.” The source manifest says retrieval time is unknown and amendment-history completeness is unknown; only original, 001, 003, and 004 were supplied. Amendment 002 and any other documents are not accounted for. No claim is made that this is the complete tender history.
+
+An unreviewed proposal dataset for the three short amendments is at `.local/evaluation/canadabuys/1000420930/amendment-proposals-dataset.json`. It covers the Q&A and visible cover facts in each PDF, is marked `annotation_reviewed: false` and `annotation_coverage: partial`, and is ineligible for live use. Its current fingerprint is `e7758c2fd0945c4981ba54ac1ef33f793c31038360bd10a9827f8c6d977768b9`; any human edits change that value. The existing partial Amendment 004 draft remains at `.local/evaluation/canadabuys/1000420930/amendment-004-draft.json`.
+
+The Amendment 004 proposal records its combined firm all-inclusive hourly rate answer as a clarification, without inventing a previous value or asserting an applied amendment. It also annotates solicitation identity, amendment number/date, and the cover's closing date. Human review must confirm target identity, fact scope, all quotes/pages, and whether coverage is complete. The other draft cases cover Amendment 001's four answers (including an explicitly unknown work-hour estimate) and Amendment 003's M1/M3 answers and document-access directions; their target relationships and completeness also need review. None is approved or eligible.
+
+The 70-page original includes mandatory criteria (physical pages 31–35), rated criteria (36–38), and financial proposal material (38). These are useful future annotation targets, but a complete annotation across the full original would be disproportionate. The proposed manageable cohort is the three short amendments; it represents amendment Q&A/clarifications, not original-document requirements, evaluation tables, or all procurement categories. That limitation must remain in any real-world results report.
+
+### Proposed approval sequence and commands
+
+The current real-world dry run confirms zero eligible cases and zero planned live requests. Run it from the repository root:
+
+```sh
+cd apps/api
+uv run --locked python -m app.extraction.experiment ../../.local/evaluation/canadabuys/1000420930/amendment-proposals-dataset.json --dry-run
+```
+
+After a human has reviewed and revised all three cases, confirmed full annotation coverage, and explicitly approved external processing plus the billable request counts, run the dry-run again and copy its new fingerprint into `RW_DATASET_SHA256` below. Do not set `annotation_reviewed` or `annotation_coverage` on the user's behalf.
+
+Proposed paired pilot on Amendment 004 (two requests):
+
+```sh
+cd apps/api
+uv run --locked python -m app.extraction.experiment ../../.local/evaluation/canadabuys/1000420930/amendment-proposals-dataset.json --allow-live --dataset-sha256 "$RW_DATASET_SHA256" --case cra-1000420930-amendment-004-proposal --strategy native_pdf --strategy parsed_document --max-requests 2 --output ../../.local/evaluation/canadabuys/1000420930/amendment-004-pilot.json
+```
+
+If the pilot succeeds and no infrastructure defect is found, proposed full comparison across all three amendments (six requests):
+
+```sh
+cd apps/api
+uv run --locked python -m app.extraction.experiment ../../.local/evaluation/canadabuys/1000420930/amendment-proposals-dataset.json --allow-live --dataset-sha256 "$RW_DATASET_SHA256" --case cra-1000420930-amendment-001-proposal --case cra-1000420930-amendment-003-proposal --case cra-1000420930-amendment-004-proposal --strategy native_pdf --strategy parsed_document --max-requests 6 --output ../../.local/evaluation/canadabuys/1000420930/amendment-comparison.json
+```
+
+The combined plan is at most eight requests if the full three-case comparison is run after the pilot. The pilot pair would be repeated in the six-request full run to keep one complete runner artifact for the selected cohort. No real-world request has been made or authorized in this task.
+
+### Source use and processing
+
+The local manifest references official CanadaBuys-hosted PDFs, and CanadaBuys describes its portal as a way to view tender notices and related documents ([viewing tender opportunities](https://canadabuys.canada.ca/en/support/viewing-tender-opportunities)). Public availability does not by itself establish redistribution, excerpt-retention, or external AI processing permission. Government of Canada guidance says non-commercial reproduction may be allowed unless the material says otherwise, while adaptations and commercial reproduction require permission; this does not itself resolve provider processing or retention terms for this evaluation ([Crown Copyright guidance](https://www.canada.ca/en/canadian-heritage/services/crown-copyright-request.html)). The PDFs, draft annotations, and any future source-derived predictions remain ignored local data. No CanadaBuys material was sent to an LLM provider.
+
+## Reproduction
+
+From `apps/api`, rerun the dry-run with the recorded dataset fingerprint check:
+
+```sh
+uv run --locked python -m app.extraction.experiment evaluation/synthetic-v1/dataset-pdf-v1.json --dry-run
+```
+
+The live pilot and full run were executed with these commands (output paths resolve to Git-ignored `.local/` artifacts):
+
+```sh
+uv run --locked python -m app.extraction.experiment evaluation/synthetic-v1/dataset-pdf-v1.json --allow-live --dataset-sha256 a7fa2caaaa9ad058e667c7ebdc5a4c9bc0c61b47079dd43c63d5de37fe7b5dc5 --case metadata-deadline --strategy native_pdf --strategy parsed_document --max-requests 2 --output ../../.local/evaluation/synthetic-pilot.json
+uv run --locked python -m app.extraction.experiment evaluation/synthetic-v1/dataset-pdf-v1.json --allow-live --dataset-sha256 a7fa2caaaa9ad058e667c7ebdc5a4c9bc0c61b47079dd43c63d5de37fe7b5dc5 --strategy native_pdf --strategy parsed_document --max-requests 16 --output ../../.local/evaluation/synthetic-full.json
+```
+
+The committed machine-readable results are [pilot](results/synthetic-pdf-v1-pilot.json) and [full comparison](results/synthetic-pdf-v1-full.json). They contain only synthetic source-derived predictions. Local originals are preserved under `.local/evaluation/`.
+
+## Remaining milestone work
+
+The runner and synthetic cohort are validated and the full synthetic paired comparison is recorded. Phase 5B remains unchecked in `ROADMAP.md`: the three real-world annotations still need human review and full-coverage approval; external processing and billable requests still need separate explicit authorization; the approved real-world comparison has not run. Results are insufficient to select a production extraction strategy.

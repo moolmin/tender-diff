@@ -265,7 +265,9 @@ def run_experiment(
                 "input_preparation_seconds": None,
                 "provider_duration_seconds": None,
                 "input_tokens": None,
+                "cached_input_tokens": None,
                 "output_tokens": None,
+                "reasoning_tokens": None,
                 "total_tokens": None,
                 "failure": None,
             }
@@ -316,7 +318,9 @@ def run_experiment(
                     prediction=result.output.model_dump(mode="json"),
                     provider_duration_seconds=result.metadata.duration_seconds,
                     input_tokens=result.metadata.input_tokens,
+                    cached_input_tokens=result.metadata.cached_input_tokens,
                     output_tokens=result.metadata.output_tokens,
+                    reasoning_tokens=result.metadata.reasoning_tokens,
                     total_tokens=result.metadata.total_tokens,
                     requested_model=result.metadata.requested_model,
                     returned_model=result.metadata.actual_model,
@@ -434,8 +438,14 @@ def _aggregate(records: list[dict]) -> dict:
         "input_tokens": sum(r["input_tokens"] or 0 for r in records)
         if all(r["input_tokens"] is not None for r in records)
         else None,
+        "cached_input_tokens": sum(r["cached_input_tokens"] or 0 for r in records)
+        if all(r["cached_input_tokens"] is not None for r in records)
+        else None,
         "output_tokens": sum(r["output_tokens"] or 0 for r in records)
         if all(r["output_tokens"] is not None for r in records)
+        else None,
+        "reasoning_tokens": sum(r["reasoning_tokens"] or 0 for r in records)
+        if all(r["reasoning_tokens"] is not None for r in records)
         else None,
         "total_tokens": sum(r["total_tokens"] or 0 for r in records)
         if all(r["total_tokens"] is not None for r in records)

@@ -1,5 +1,6 @@
 import hashlib
 import json
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -14,7 +15,7 @@ from app.extraction.experiment import (
     serialize_parsed_document,
 )
 from app.extraction.models import OriginalDocumentExtraction
-from app.extraction.provider import FakeExtractionProvider
+from app.extraction.provider import ExtractionResult, FakeExtractionProvider
 from app.parsing.config import ParsingConfig
 from app.parsing.pdfplumber_adapter import parse_pdf
 
@@ -145,6 +146,34 @@ def test_offline_runner_records_paired_outputs_and_metrics_without_live_calls(
     assert [r["input_fingerprint"] for r in changed_result["records"]] == [
         r["input_fingerprint"] for r in result["records"]
     ]
+
+
+def test_runner_records_cached_and_reasoning_token_usage() -> None:
+    dataset = load_dataset(PDF_DATASET)
+    fake = FakeExtractionProvider(OriginalDocumentExtraction())
+
+    class UsageProvider:
+        def extract(self, request):
+            result = fake.extract(request)
+            return ExtractionResult(
+                output=result.output,
+                metadata=replace(result.metadata, cached_input_tokens=7, reasoning_tokens=11),
+            )
+
+    result = run_experiment(
+        dataset,
+        PDF_DATASET,
+        UsageProvider(),
+        strategies=("native_pdf", "parsed_document"),
+        case_ids=(dataset.cases[0].case_id,),
+        max_requests=2,
+        live=True,
+    )
+
+    assert [record["cached_input_tokens"] for record in result["records"]] == [7, 7]
+    assert [record["reasoning_tokens"] for record in result["records"]] == [11, 11]
+    assert result["aggregate"]["native_pdf"]["cached_input_tokens"] == 7
+    assert result["aggregate"]["native_pdf"]["reasoning_tokens"] == 11
 
 
 def test_live_mode_requires_request_ceiling_and_rejects_over_limit(tmp_path) -> None:
