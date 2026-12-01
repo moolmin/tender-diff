@@ -113,6 +113,10 @@ Verification source locations are stored inside the immutable validated snapshot
 
 Foreign keys use the default restrictive `NO ACTION` behavior. There are no ORM delete-orphan cascades or database `ON DELETE CASCADE` rules. Documents, evidence, states, revisions, and changes remain referentially protected. The schema is designed for append-only use in the application, but PostgreSQL permissions do not make rows immutable; authorized SQL can still update or delete unreferenced rows.
 
+### Amendment application identity
+
+Migration `f4d2a6b9c310` rejects duplicate historical `(tender_id, operation_id)` change pairs before adding the unique constraint; it never removes conflicting records. `amendment_acceptances` records the complete separate amendment decision snapshot and exact verification, source, and operation fingerprints for each persisted operation. Its foreign keys bind the persisted operation and verification execution to the same tender and source. The service locks the tender row before reading the current state, verifies the expected snapshot and explicit preconditions, and writes evidence, operations, acceptances, revisions, facts, and changes in one caller-owned transaction. A retry with the identical persisted decision can report already applied. These records preserve what was explicitly reviewed; they do not assert that source-match verification proves semantic correctness.
+
 ## Index rationale
 
 - Partial unique source-document indexes enforce original-document cardinality and confirmed amendment ordering; `NULL` orders remain valid and do not collide.

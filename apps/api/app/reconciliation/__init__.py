@@ -1,5 +1,6 @@
 """Deterministic reconciliation contracts and services."""
 
+from app.reconciliation.application import ApplicationBatchResult, BatchStatus, apply_amendment
 from app.reconciliation.baseline import (
     BaselineCoverage,
     BaselineError,
@@ -39,6 +40,9 @@ from app.reconciliation.operations import (
 )
 
 __all__ = [
+    "ApplicationBatchResult",
+    "BatchStatus",
+    "apply_amendment",
     "BaselineCoverage",
     "BaselineError",
     "BaselineLineage",

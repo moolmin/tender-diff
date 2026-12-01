@@ -536,7 +536,7 @@ class AmendmentOperationRecord(Base):
     kind: Mapped[str] = mapped_column(String(16), nullable=False)
     requirement_id: Mapped[UUID | None] = mapped_column(Uuid)
     proposed_name: Mapped[str | None] = mapped_column(Text)
-    proposed_value: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
+    proposed_value: Mapped[dict[str, Any] | None] = mapped_column(JSONB(none_as_null=True))
 
     changes: Mapped[list["ChangeRecordORM"]] = relationship(back_populates="operation")
     review_issues: Mapped[list["ReviewIssueRecord"]] = relationship(back_populates="operation")
@@ -564,6 +564,7 @@ class AmendmentOperationEvidence(Base):
 class ChangeRecordORM(Base):
     __tablename__ = "change_records"
     __table_args__ = (
+        UniqueConstraint("tender_id", "operation_id", name="uq_change_records_tender_operation"),
         UniqueConstraint("id", "tender_id", name="uq_change_records_id_tender"),
         UniqueConstraint(
             "id", "tender_id", "to_state_id", name="uq_change_records_state_reference"
@@ -615,12 +616,45 @@ class ChangeRecordORM(Base):
     operation_id: Mapped[UUID] = mapped_column(Uuid, nullable=False)
     requirement_id: Mapped[UUID] = mapped_column(Uuid, nullable=False)
     kind: Mapped[str] = mapped_column(String(16), nullable=False)
-    previous_value: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
-    new_value: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
+    previous_value: Mapped[dict[str, Any] | None] = mapped_column(JSONB(none_as_null=True))
+    new_value: Mapped[dict[str, Any] | None] = mapped_column(JSONB(none_as_null=True))
     from_state_id: Mapped[UUID] = mapped_column(Uuid, nullable=False)
     to_state_id: Mapped[UUID] = mapped_column(Uuid, nullable=False)
 
     operation: Mapped[AmendmentOperationRecord] = relationship(back_populates="changes")
+
+
+class AmendmentAcceptanceRecord(Base):
+    """The exact separate human decision that authorized a durable operation."""
+
+    __tablename__ = "amendment_acceptances"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["operation_id", "tender_id"],
+            ["amendment_operations.id", "amendment_operations.tender_id"],
+        ),
+        ForeignKeyConstraint(
+            ["verification_execution_id", "tender_id", "source_document_id"],
+            [
+                "verification_executions.id",
+                "verification_executions.tender_id",
+                "verification_executions.source_document_id",
+            ],
+        ),
+        UniqueConstraint("tender_id", "decision_id", name="uq_amendment_acceptances_decision"),
+        CheckConstraint("source_sha256 ~ '^[0-9a-f]{64}$'", name="source_sha256_format"),
+        CheckConstraint("operation_sha256 ~ '^[0-9a-f]{64}$'", name="operation_sha256_format"),
+    )
+
+    operation_id: Mapped[UUID] = mapped_column(Uuid, primary_key=True)
+    tender_id: Mapped[UUID] = mapped_column(Uuid, nullable=False)
+    decision_id: Mapped[UUID] = mapped_column(Uuid, nullable=False)
+    decision_version: Mapped[str] = mapped_column(String(64), nullable=False)
+    decision_snapshot: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
+    verification_execution_id: Mapped[UUID] = mapped_column(Uuid, nullable=False)
+    source_document_id: Mapped[UUID] = mapped_column(Uuid, nullable=False)
+    source_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    operation_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
 
 
 class ChangeEvidence(Base):

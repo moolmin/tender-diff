@@ -3,6 +3,7 @@
 from app.db.models.procurement import (
     AcceptedFactEvidence,
     AcceptedFactRecord,
+    AmendmentAcceptanceRecord,
     AmendmentOperationEvidence,
     AmendmentOperationRecord,
     ChangeEvidence,
@@ -30,6 +31,7 @@ from app.db.models.procurement import (
 __all__ = [
     "AcceptedFactEvidence",
     "AcceptedFactRecord",
+    "AmendmentAcceptanceRecord",
     "AmendmentOperationEvidence",
     "AmendmentOperationRecord",
     "ChangeEvidence",

@@ -24,6 +24,7 @@ def test_persistence_models_register_all_domain_tables() -> None:
         "tender_state_requirements",
         "requirement_revision_evidence",
         "amendment_operations",
+        "amendment_acceptances",
         "amendment_operation_evidence",
         "change_records",
         "change_evidence",
@@ -91,4 +92,15 @@ def test_metadata_contains_named_integrity_and_cross_tender_constraints() -> Non
     assert any(
         isinstance(item, ForeignKeyConstraint) and len(item.elements) == 3
         for item in decisions.constraints
+    )
+
+    changes = Base.metadata.tables["change_records"]
+    assert any(
+        isinstance(item, UniqueConstraint) and item.name == "uq_change_records_tender_operation"
+        for item in changes.constraints
+    )
+    acceptances = Base.metadata.tables["amendment_acceptances"]
+    assert any(
+        isinstance(item, ForeignKeyConstraint) and len(item.elements) == 3
+        for item in acceptances.constraints
     )

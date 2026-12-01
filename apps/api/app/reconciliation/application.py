@@ -1,0 +1,360 @@
+"""Apply one explicitly ordered amendment in a service-owned transaction."""
+
+import hashlib
+import json
+from enum import StrEnum
+from uuid import NAMESPACE_URL, UUID, uuid5
+
+from pydantic import model_validator
+from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
+
+from app.db.models import TenderRecord
+from app.db.repositories import (
+    AmendmentRepository,
+    EvidenceRepository,
+    SourceDocumentRepository,
+    TenderStateRepository,
+)
+from app.domain.models import (
+    AcceptedFact,
+    AddRequirement,
+    ChangeRecord,
+    DomainModel,
+    RemoveRequirement,
+    Requirement,
+    TenderState,
+    UpdateRequirement,
+)
+from app.reconciliation.models import ApplicationPreconditions, StateReference
+from app.reconciliation.operations import (
+    AmendmentReviewDecision,
+    OperationResolutionError,
+    OperationResolutionStatus,
+    resolve_amendment_operation,
+)
+
+
+def _id(*parts: object) -> UUID:
+    return uuid5(NAMESPACE_URL, json.dumps(("tenderdiff-application-v1", *parts)))
+
+
+def _value_sha(value: object) -> str:
+    payload = json.dumps(value.model_dump(mode="json"), sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(payload.encode()).hexdigest()
+
+
+class BatchStatus(StrEnum):
+    APPLIED = "applied"
+    ALREADY_APPLIED = "already_applied"
+    STALE_STATE = "stale_state"
+    UNRESOLVED = "unresolved"
+    PRECONDITION_FAILED = "precondition_failed"
+    CONFLICT = "conflict"
+
+
+class ApplicationBatchResult(DomainModel):
+    status: BatchStatus
+    reason_code: str
+    operation_ids: tuple[UUID, ...] = ()
+    prior_state: StateReference
+    resulting_state: StateReference | None = None
+    change_ids: tuple[UUID, ...] = ()
+
+    @model_validator(mode="after")
+    def valid_result(self) -> "ApplicationBatchResult":
+        if self.status == BatchStatus.APPLIED:
+            if self.resulting_state is None or len(self.operation_ids) != len(self.change_ids):
+                raise ValueError("Applied batch needs a snapshot and every change")
+        elif self.resulting_state is not None or self.change_ids:
+            raise ValueError("Non-applied batch cannot claim a durable change")
+        return self
+
+
+def apply_amendment(
+    session: Session,
+    *,
+    tender_id: UUID,
+    expected: StateReference,
+    decisions: tuple[AmendmentReviewDecision, ...],
+    preconditions: tuple[ApplicationPreconditions, ...],
+) -> ApplicationBatchResult:
+    """Lock before reading state, re-resolve decisions, and atomically append one snapshot."""
+    if not decisions or len({decision.id for decision in decisions}) != len(decisions):
+        raise ValueError("A nonempty set of distinct review decisions is required")
+
+    def outcome(
+        status: BatchStatus, reason: str, ids: tuple[UUID, ...] = ()
+    ) -> ApplicationBatchResult:
+        return ApplicationBatchResult(
+            status=status, reason_code=reason, operation_ids=ids, prior_state=expected
+        )
+
+    try:
+        with session.begin():
+            if (
+                session.scalar(
+                    select(TenderRecord.id).where(TenderRecord.id == tender_id).with_for_update()
+                )
+                is None
+            ):
+                raise ValueError("Tender does not exist")
+            states = TenderStateRepository(session)
+            current = states.get(tender_id)
+            if current is None:
+                return outcome(BatchStatus.STALE_STATE, "baseline_missing")
+            current_ref = StateReference(
+                id=current.id, version=current.version, as_of_order=current.as_of_order
+            )
+            if current_ref != expected:
+                amendments = AmendmentRepository(session)
+                applied = tuple(
+                    amendments.applied_operation_for_decision(tender_id, decision)
+                    for decision in decisions
+                )
+                if all(operation_id is not None for operation_id in applied):
+                    return outcome(BatchStatus.ALREADY_APPLIED, "decision_in_history", applied)
+                return outcome(BatchStatus.STALE_STATE, "expected_state_mismatch")
+            sources_repo = SourceDocumentRepository(session)
+            sources = []
+            while True:
+                page = sources_repo.list_for_tender(tender_id, limit=100, offset=len(sources))
+                sources.extend(page)
+                if len(page) < 100:
+                    break
+            if len({decision.source_document_id for decision in decisions}) != 1:
+                return outcome(BatchStatus.CONFLICT, "multiple_amendment_sources")
+            source = sources_repo.get(tender_id, decisions[0].source_document_id)
+            if (
+                source is None
+                or source.amendment_order is None
+                or source.amendment_order not in {current.as_of_order, current.as_of_order + 1}
+            ):
+                return outcome(BatchStatus.UNRESOLVED, "amendment_order_not_next")
+            ordered_decisions = tuple(
+                sorted(
+                    decisions,
+                    key=lambda item: (
+                        item.verification_inputs.candidate.candidate_index,
+                        item.verification_inputs.candidate.evidence_index or 0,
+                        str(item.id),
+                    ),
+                )
+            )
+            proposal_paths = [
+                (
+                    item.verification_inputs.candidate.collection,
+                    item.verification_inputs.candidate.candidate_index,
+                )
+                for item in ordered_decisions
+            ]
+            if len(set(proposal_paths)) != len(proposal_paths):
+                return outcome(BatchStatus.CONFLICT, "duplicate_proposal_path")
+            try:
+                resolved = tuple(
+                    resolve_amendment_operation(
+                        session, decision=decision, prior_state=current, sources=tuple(sources)
+                    )
+                    for decision in ordered_decisions
+                )
+            except OperationResolutionError as exc:
+                return outcome(BatchStatus.UNRESOLVED, exc.code)
+            if any(item.status != OperationResolutionStatus.RESOLVED for item in resolved):
+                return outcome(BatchStatus.UNRESOLVED, "amendment_review_unresolved")
+            accepted = tuple(item.accepted for item in resolved)
+            operation_ids = tuple(item.operation.id for item in accepted)
+            if len(set(operation_ids)) != len(operation_ids):
+                return outcome(BatchStatus.CONFLICT, "duplicate_operation_identity", operation_ids)
+            amendments = AmendmentRepository(session)
+            if any(
+                amendments.was_applied(tender_id, operation_id) for operation_id in operation_ids
+            ):
+                return outcome(BatchStatus.ALREADY_APPLIED, "operation_in_history", operation_ids)
+            by_precondition = {item.operation_id: item for item in preconditions}
+            if len(by_precondition) != len(preconditions) or set(by_precondition) != set(
+                operation_ids
+            ):
+                return outcome(
+                    BatchStatus.PRECONDITION_FAILED, "precondition_set_mismatch", operation_ids
+                )
+            revision_ids = states.revision_map(tender_id, current.id)
+            requirements = {item.id: item for item in current.requirements}
+            if set(requirements) != set(revision_ids):
+                raise ValueError("Current snapshot revision membership is incomplete")
+            affected = [
+                item.operation.requirement.id
+                if isinstance(item.operation, AddRequirement)
+                else item.operation.target_requirement_id
+                for item in accepted
+            ]
+            if len(set(affected)) != len(affected):
+                return outcome(BatchStatus.CONFLICT, "same_target_operations", operation_ids)
+            for item in accepted:
+                op = item.operation
+                condition = by_precondition[op.id]
+                if (
+                    condition.prior_state != expected
+                    or condition.source_document_id != op.source_document_id
+                    or condition.source_sha256 != item.source_sha256
+                    or condition.operation_version != item.operation_version
+                    or condition.operation_sha256 != item.operation_sha256
+                ):
+                    return outcome(
+                        BatchStatus.PRECONDITION_FAILED,
+                        "operation_identity_mismatch",
+                        operation_ids,
+                    )
+                if isinstance(op, AddRequirement):
+                    if condition.target is not None or op.requirement.id in requirements:
+                        return outcome(
+                            BatchStatus.PRECONDITION_FAILED,
+                            "addition_identity_present",
+                            operation_ids,
+                        )
+                else:
+                    target = requirements.get(op.target_requirement_id)
+                    if (
+                        target is None
+                        or condition.target is None
+                        or condition.target.requirement_id != op.target_requirement_id
+                    ):
+                        return outcome(
+                            BatchStatus.PRECONDITION_FAILED, "target_missing", operation_ids
+                        )
+                    if (
+                        condition.target.revision_id is not None
+                        and condition.target.revision_id != revision_ids[target.id]
+                    ):
+                        return outcome(
+                            BatchStatus.PRECONDITION_FAILED,
+                            "target_revision_mismatch",
+                            operation_ids,
+                        )
+                    if (
+                        condition.target.current_value_sha256 is not None
+                        and condition.target.current_value_sha256 != _value_sha(target.value)
+                    ):
+                        return outcome(
+                            BatchStatus.PRECONDITION_FAILED, "target_value_mismatch", operation_ids
+                        )
+            evidence_repository = EvidenceRepository(session)
+            for item, decision, resolution in zip(
+                accepted, ordered_decisions, resolved, strict=True
+            ):
+                if (
+                    item.authorization.authorization_id != decision.id
+                    or item.authorization.verification_id != decision.verification_execution_id
+                ):
+                    return outcome(BatchStatus.CONFLICT, "authorization_mismatch", operation_ids)
+                if item.operation.evidence_ids != (resolution.evidence.id,):
+                    return outcome(
+                        BatchStatus.CONFLICT, "operation_evidence_mismatch", operation_ids
+                    )
+                existing = evidence_repository.list_by_ids(tender_id, (resolution.evidence.id,))
+                if existing and existing != (resolution.evidence,):
+                    return outcome(
+                        BatchStatus.CONFLICT, "evidence_identity_conflict", operation_ids
+                    )
+            new_state_id = _id("state", str(current.id), *(str(item) for item in operation_ids))
+            new_version = current.version + 1
+            changes = []
+            revision_sources = {}
+            for item, decision, resolution in zip(
+                accepted, ordered_decisions, resolved, strict=True
+            ):
+                op = item.operation
+                old = requirements.get(
+                    op.requirement.id
+                    if isinstance(op, AddRequirement)
+                    else op.target_requirement_id
+                )
+                requirement_id = (
+                    op.requirement.id
+                    if isinstance(op, AddRequirement)
+                    else op.target_requirement_id
+                )
+                new_value = None
+                if isinstance(op, AddRequirement):
+                    requirements[requirement_id] = op.requirement
+                    new_value = op.requirement.value
+                elif isinstance(op, UpdateRequirement):
+                    requirements[requirement_id] = Requirement(
+                        id=old.id,
+                        tender_id=tender_id,
+                        name=old.name,
+                        value=op.new_value,
+                        evidence_ids=op.evidence_ids,
+                    )
+                    new_value = op.new_value
+                elif isinstance(op, RemoveRequirement):
+                    del requirements[requirement_id]
+                    revision_ids.pop(requirement_id)
+                if not isinstance(op, RemoveRequirement):
+                    revision_ids[requirement_id] = _id("revision", str(new_state_id), str(op.id))
+                    revision_sources[requirement_id] = source.id
+                changes.append(
+                    ChangeRecord(
+                        id=_id("change", str(new_state_id), str(op.id)),
+                        tender_id=tender_id,
+                        source_document_id=source.id,
+                        operation_id=op.id,
+                        requirement_id=requirement_id,
+                        kind=op.kind,
+                        previous_value=old.value if old is not None else None,
+                        new_value=new_value,
+                        evidence_ids=op.evidence_ids,
+                        from_state_id=current.id,
+                        to_state_id=new_state_id,
+                    )
+                )
+                existing_evidence = evidence_repository.list_by_ids(
+                    tender_id, (resolution.evidence.id,)
+                )
+                if not existing_evidence:
+                    evidence_repository.add(resolution.evidence)
+                amendments.add_operation(op)
+                amendments.add_acceptance(op.id, tender_id, decision, item.operation_sha256)
+            facts = tuple(
+                AcceptedFact(
+                    id=_id("fact", str(new_state_id), str(fact.id)),
+                    tender_id=tender_id,
+                    field_name=fact.field_name,
+                    value=fact.value,
+                    evidence_ids=fact.evidence_ids,
+                )
+                for fact in current.accepted_facts
+            )
+            next_state = TenderState(
+                id=new_state_id,
+                tender_id=tender_id,
+                version=new_version,
+                as_of_order=source.amendment_order,
+                requirements=tuple(sorted(requirements.values(), key=lambda item: item.id)),
+                accepted_facts=facts,
+                applied_change_ids=tuple(change.id for change in changes),
+            )
+            states.append(next_state, revision_ids, revision_sources, changes=tuple(changes))
+            return ApplicationBatchResult(
+                status=BatchStatus.APPLIED,
+                reason_code="amendment_applied",
+                operation_ids=operation_ids,
+                prior_state=expected,
+                resulting_state=StateReference(
+                    id=next_state.id,
+                    version=next_state.version,
+                    as_of_order=next_state.as_of_order,
+                ),
+                change_ids=tuple(change.id for change in changes),
+            )
+    except IntegrityError as exc:
+        # The unique operation constraint is the final duplicate guard for concurrent writers.
+        if (
+            getattr(getattr(exc.orig, "diag", None), "constraint_name", None)
+            == "uq_change_records_tender_operation"
+        ):
+            return outcome(BatchStatus.ALREADY_APPLIED, "operation_unique_race")
+        raise
+
+
+__all__ = ["ApplicationBatchResult", "BatchStatus", "apply_amendment"]

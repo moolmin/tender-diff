@@ -21,6 +21,7 @@ from sqlalchemy.orm import Session
 from app.db.models import (
     AcceptedFactEvidence,
     AcceptedFactRecord,
+    AmendmentAcceptanceRecord,
     AmendmentOperationEvidence,
     AmendmentOperationRecord,
     ChangeEvidence,
@@ -618,6 +619,52 @@ class AmendmentRepository:
         )
         self.session.flush()
 
+    def was_applied(self, tender_id: UUID, operation_id: UUID) -> bool:
+        return (
+            self.session.scalar(
+                select(ChangeRecordORM.id).where(
+                    ChangeRecordORM.tender_id == tender_id,
+                    ChangeRecordORM.operation_id == operation_id,
+                )
+            )
+            is not None
+        )
+
+    def applied_operation_for_decision(self, tender_id: UUID, decision: Any) -> UUID | None:
+        record = self.session.scalar(
+            select(AmendmentAcceptanceRecord)
+            .join(
+                ChangeRecordORM,
+                ChangeRecordORM.operation_id == AmendmentAcceptanceRecord.operation_id,
+            )
+            .where(
+                AmendmentAcceptanceRecord.tender_id == tender_id,
+                AmendmentAcceptanceRecord.decision_id == decision.id,
+                ChangeRecordORM.tender_id == tender_id,
+            )
+        )
+        if record is None or record.decision_snapshot != decision.model_dump(mode="json"):
+            return None
+        return record.operation_id
+
+    def add_acceptance(
+        self, operation_id: UUID, tender_id: UUID, decision: Any, operation_sha256: str
+    ) -> None:
+        self.session.add(
+            AmendmentAcceptanceRecord(
+                operation_id=operation_id,
+                tender_id=tender_id,
+                decision_id=decision.id,
+                decision_version=decision.version,
+                decision_snapshot=decision.model_dump(mode="json"),
+                verification_execution_id=decision.verification_execution_id,
+                source_document_id=decision.source_document_id,
+                source_sha256=decision.source_sha256,
+                operation_sha256=operation_sha256,
+            )
+        )
+        self.session.flush()
+
     def get_change(self, tender_id: UUID, change_id: UUID) -> ChangeRecord | None:
         row = self.session.scalar(
             select(ChangeRecordORM).where(
@@ -1057,6 +1104,19 @@ class TenderStateRepository:
             raise RepositoryIntegrityError(
                 "Persisted tender state violates domain invariants"
             ) from exc
+
+    def revision_map(self, tender_id: UUID, state_id: UUID) -> dict[UUID, UUID]:
+        """Read the exact immutable revision membership for a loaded snapshot."""
+        return dict(
+            self.session.execute(
+                select(
+                    TenderStateRequirement.requirement_id, TenderStateRequirement.revision_id
+                ).where(
+                    TenderStateRequirement.tender_id == tender_id,
+                    TenderStateRequirement.state_id == state_id,
+                )
+            ).all()
+        )
 
 
 @dataclass(frozen=True, slots=True)
