@@ -311,6 +311,27 @@ def test_explicit_absence_and_amendment_intent_remain_distinct() -> None:
         ]
         == 0
     )
+    unresolved = {
+        "intent": "unresolved",
+        "category": "eligibility",
+        "target_description": None,
+        "issue": "The amendment does not identify the affected requirement.",
+    }
+    unresolved_case = amendment.model_copy(
+        update={
+            "expected": {
+                "document_kind": "amendment",
+                "proposals": [unresolved],
+                "instructions": [],
+            }
+        }
+    )
+    result = evaluate_case(
+        unresolved_case,
+        {"document_kind": "amendment", "proposals": [unresolved], "instructions": []},
+    )
+    assert result["counts"]["matched"] == 1
+    assert result["counts"]["duplicate"] == 0
 
 
 def test_strict_and_whitespace_normalized_quote_metrics_are_separate() -> None:
@@ -338,7 +359,7 @@ def test_offline_rescoring_is_stable_and_preserves_original_failures() -> None:
     first = rescore(artifact, dataset, source_name=artifact_path.name)
     second = rescore(artifact, dataset, source_name=artifact_path.name)
     assert serialize_result(first) == serialize_result(second)
-    assert first["evaluator_revision"] == "evaluation-v2"
+    assert first["evaluator_revision"] == "evaluation-v3"
     assert first["records"][0]["original_evaluation"] == artifact["records"][0]["evaluation"]
     assert sum(r["outcome"] == "failed" for r in first["records"]) == 6
     assert all(

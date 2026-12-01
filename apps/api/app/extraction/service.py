@@ -419,6 +419,14 @@ class ProcurementExtractionService:
                 metadata=metadata,
                 validation_errors=[{"code": "extraction_output_validation", "path": []}],
             ) from None
+        except Exception:
+            raise self._failure(
+                source,
+                started,
+                "provider_failure",
+                "provider_execution",
+                metadata=metadata,
+            ) from None
 
         metadata = self._with_provider_metadata(metadata, result.metadata)
         if getattr(result.output, "document_kind", None) != source.kind.value:

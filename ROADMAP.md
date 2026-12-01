@@ -74,12 +74,6 @@ OCR requirement detection is an assessment only; OCR execution is not implemente
 
 The synthetic comparison milestone is complete. The implementation milestone establishes native PDF as a provisional default based on architectural simplicity and limited synthetic evidence; it does not claim real-world superiority. Authoritative evidence verification, amendment reconciliation, the complete evaluation API, and the Experiments UI are deferred to later phases.
 
-### Deferred Validation — Real-World Comparative Extraction
-
-- [ ] Compare native PDF extraction with parsed-document input on human-reviewed representative real-world procurement documents using comparable contracts, models, instructions, and metrics; record per-case results and execution metadata
-
-This milestone remains open until the three real-world annotations are human-reviewed, extraction instructions align with approved annotation scope, external processing is authorized, and comparable configurations are evaluated. It does not block subsequent implementation phases.
-
 ### Phase 6 — Evidence & Reconciliation
 
 - [ ] Resolve candidate evidence references against immutable source documents
@@ -118,6 +112,12 @@ Phase 9 extends the Phase 5B harness into a future Experiments workspace with tw
 - [ ] Expose both evaluation modes through a complete evaluation API and Experiments UI with side-by-side metrics and test case results
 - [ ] Show expected outputs, evidence references, reconciliation history, and failure analysis alongside results
 - [ ] Export reproducible evaluation results with dataset, method, version, and limitation details
+
+#### Deferred Validation — Real-World Comparative Extraction
+
+- [ ] Compare native PDF extraction with parsed-document input on human-reviewed representative real-world procurement documents using comparable contracts, models, instructions, and metrics; record per-case results and execution metadata
+
+Review this extraction-level milestone during Phase 9 as part of Extraction Strategy, separately from the end-to-end LLM-only versus TenderDiff comparison. It remains open until representative real-world procurement documents have human-reviewed annotations, extraction instructions align with approved annotation scope, external processing is authorized for those documents, and comparable configurations are evaluated. It does not block subsequent implementation phases.
 
 ### Phase 10 — Release
 

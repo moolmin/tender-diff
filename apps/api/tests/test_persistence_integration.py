@@ -210,6 +210,12 @@ def test_extraction_service_persists_artifacts_history_and_terminal_failure(
                 status=CandidateStatus.EXTRACTED,
                 extracted_value="2026-09-30",
             ),
+            InformationCandidate(
+                category=ProcurementCategory.FINANCIAL_REQUIREMENT,
+                name="minimum revenue",
+                status=CandidateStatus.EXTRACTED,
+                extracted_value="CAD 1,234.56",
+            ),
         )
     )
     settings = DocumentStorageSettings(_env_file=None, root=tmp_path)
@@ -234,6 +240,10 @@ def test_extraction_service_persists_artifacts_history_and_terminal_failure(
         assert normalized["candidate"]["name"] == "closing date"
         assert normalized["candidate"]["evidence"] == []
         assert normalized["value"]["value"]["value"] == "2026-09-30"
+        money = history[0].result_artifact["output"]["metadata"][1]
+        normalized_money = history[0].result_artifact["normalization"]["metadata"][1]
+        assert money["extracted_value"] == "CAD 1,234.56"
+        assert normalized_money["value"]["value"]["value"] == "1234.56"
         assert len({run.id for run in history}) == 2
 
     failing = ProcurementExtractionService(factory, storage, None, settings)
@@ -396,6 +406,13 @@ def test_extraction_api_persists_failed_runs_and_rejects_corrupt_artifacts(
             malformed = client.get(f"/api/extraction-runs/{run_id}/artifact", headers=headers)
             assert malformed.status_code == 409
             assert malformed.json()["error"]["code"] == "artifact_unavailable"
+    with factory() as session:
+        assert (
+            session.scalar(
+                select(TenderStateRecord.id).where(TenderStateRecord.tender_id == tender_id)
+            )
+            is None
+        )
 
 
 def test_extraction_run_constraints_enforce_source_hash_and_terminal_shape(migrated_schema) -> None:

@@ -300,6 +300,14 @@ def test_provider_configuration_and_execution_failures_keep_safe_metadata(
     assert provider.finished_at <= provider_error.value.metadata.finished_at
     assert provider_error.value.metadata.duration_seconds > 0
 
+    provider = RecordingProvider(OriginalDocumentExtraction(), RuntimeError("private detail"))
+    with pytest.raises(ExtractionServiceError, match="provider_failure") as unexpected_error:
+        make_service(monkeypatch, storage, provider).extract(source.id)
+    assert unexpected_error.value.stage == "provider_execution"
+    assert unexpected_error.value.metadata.input_fingerprint == source.content_sha256
+    assert unexpected_error.value.metadata.provider_metadata is None
+    assert "private detail" not in str(unexpected_error.value)
+
 
 def test_invalid_structured_output_keeps_provider_metadata_and_safe_diagnostics(
     monkeypatch, tmp_path, pdf_factory

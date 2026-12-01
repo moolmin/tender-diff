@@ -4,7 +4,7 @@
 
 TenderDiff transforms an original procurement package and its sequential amendments into a traceable current tender state. It extracts structured procurement information, identifies changes, connects claims to source evidence, and derives items for human review and action. It is a continuing tender record, not a two-document diff, PDF chatbot, or document summarizer.
 
-The repository currently includes a web workspace shell and trusted-local document ingestion and parsing APIs. This document defines the intended product behavior beyond those foundations; it does not describe the full implemented product.
+The repository currently includes a web workspace shell and trusted-local document ingestion, parsing, and procurement extraction APIs, with deterministic value normalization. Extraction results remain unverified candidates; authoritative evidence verification and amendment reconciliation are not implemented. This document defines the intended product behavior beyond those capabilities and does not describe the full implemented product.
 
 ## 2. Problem statement
 
@@ -76,7 +76,7 @@ Source evidence opens in a contextual inspector from a requirement, change, or a
 
 The MVP supports a human-reviewed, document-based tender record: create a tender, import original documents and sequential amendments, extract and reconcile structured requirements, inspect current state and changes, access evidence, review uncertainty, and see evidence-linked action items. Processing must support later amendments without rebuilding the tender manually. Evaluation against an LLM-only baseline is part of product validation, not a user-facing production claim.
 
-Document formats, file size limits, extraction provider, and evaluation dataset size remain implementation decisions. The extraction provider and whether requests use native PDFs or parsed-document content will be selected through reproducible extraction evaluation; model-generated claims and evidence references remain candidates until verified. The MVP does not assume unattended approval or automatic resolution of uncertain facts.
+Document formats, file size limits, extraction provider, and evaluation dataset size remain subject to implementation and validation. The current service uses native PDF as a provisional default based on architectural simplicity and limited synthetic comparison; real-world comparative validation remains incomplete. Model-generated claims and evidence references remain candidates until verified. The MVP does not assume unattended approval or automatic resolution of uncertain facts.
 
 ## 10. Functional requirements
 

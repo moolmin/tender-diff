@@ -186,7 +186,7 @@ def test_runner_artifact_uses_current_evaluator_revision() -> None:
         case_ids=(dataset.cases[0].case_id,),
     )
 
-    assert result["evaluator_revision"] == EVALUATOR_REVISION == "evaluation-v2"
+    assert result["evaluator_revision"] == EVALUATOR_REVISION == "evaluation-v3"
 
 
 def test_runner_records_cached_and_reasoning_token_usage() -> None:

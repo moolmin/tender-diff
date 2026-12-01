@@ -14,7 +14,7 @@ from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
 from app.extraction.models import ExtractionOutput
 
 DATASET_SCHEMA_VERSION = "1"
-EVALUATOR_REVISION = "evaluation-v2"
+EVALUATOR_REVISION = "evaluation-v3"
 _OUTPUT = TypeAdapter(ExtractionOutput)
 
 _IDENTITY_ALIASES = {
@@ -34,7 +34,7 @@ def _normalize_text(value: str, *, whitespace_only: bool = False) -> str:
 
 def _identity(value: dict) -> tuple:
     category = value.get("category")
-    name = value.get("name", value.get("target_description", ""))
+    name = value.get("name", value.get("target_description")) or ""
     name = _normalize_text(name)
     return (category, _IDENTITY_ALIASES.get((category, name), name), value.get("intent"))
 
