@@ -1,9 +1,14 @@
 from pathlib import Path
 
+import pytest
+
 from app.documents.config import DocumentStorageSettings
 
 
-def test_document_storage_root_defaults_outside_repository() -> None:
+def test_document_storage_root_defaults_outside_repository(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("DOCUMENT_STORAGE_ROOT", raising=False)
     settings = DocumentStorageSettings(_env_file=None)
 
     assert settings.root == Path.home() / ".local" / "share" / "tenderdiff"

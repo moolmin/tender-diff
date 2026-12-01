@@ -154,6 +154,37 @@ class DocumentParseRunRecord(Base):
     source_document: Mapped[SourceDocumentRecord] = relationship(back_populates="parse_runs")
 
 
+class ExtractionRunRecord(Base):
+    __tablename__ = "extraction_runs"
+    __table_args__ = (
+        CheckConstraint("source_sha256 ~ '^[0-9a-f]{64}$'", name="source_sha256_format"),
+        CheckConstraint("finished_at >= started_at", name="timestamps_ordered"),
+        CheckConstraint("outcome IN ('success', 'failed')", name="outcome_valid"),
+        CheckConstraint(
+            "(outcome = 'success') = (result_artifact IS NOT NULL)", name="artifact_matches_outcome"
+        ),
+        CheckConstraint(
+            "(outcome = 'failed') = (failure IS NOT NULL)", name="failure_matches_outcome"
+        ),
+        ForeignKeyConstraint(
+            ["source_document_id", "source_sha256"],
+            ["source_documents.id", "source_documents.content_sha256"],
+            name="fk_extraction_runs_source_identity",
+        ),
+        Index("ix_extraction_runs_source_started_id", "source_document_id", "started_at", "id"),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid, primary_key=True)
+    source_document_id: Mapped[UUID] = mapped_column(Uuid, nullable=False)
+    source_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    configuration: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
+    outcome: Mapped[str] = mapped_column(String(16), nullable=False)
+    result_artifact: Mapped[dict[str, Any] | None] = mapped_column(JSONB(none_as_null=True))
+    failure: Mapped[dict[str, Any] | None] = mapped_column(JSONB(none_as_null=True))
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    finished_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
 class EvidenceSpanRecord(Base):
     __tablename__ = "evidence_spans"
     __table_args__ = (

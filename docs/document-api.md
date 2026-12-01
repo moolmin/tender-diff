@@ -79,6 +79,25 @@ History is ordered by start time then run UUID. Lists default to 20 records, acc
 
 Artifacts use `application/vnd.tenderdiff.parsed-document+json`. Retrieval verifies the run association, recorded size, API size bound, SHA-256, supported schema, validated processing models, and source/parser/configuration/outcome consistency before returning the same verified stored bytes. A missing artifact returns `409 artifact_unavailable`; artifacts are never regenerated during retrieval.
 
+## Procurement extraction
+
+Extraction is explicit and separate from upload, parsing, run-history reads, and artifact retrieval. `POST /api/documents/{document_id}/extraction-runs` executes the server-configured native-PDF strategy by default and returns `201` with its persisted terminal run. There is no request body or production strategy selector; parsed-document input remains available to the comparative evaluation service. Each run retains the source hash, document kind, prompt and normalization versions, strategy, model and token metadata when available, timestamps, artifact availability, and sanitized failure details. Missing provider metadata is `null`.
+
+Enable live HTTP execution only with both `DOCUMENT_API_ENABLED=true` and explicit `DOCUMENT_API_EXTRACTION_ENABLED=true`. Configure `OPENAI_API_KEY` and `LLM_MODEL` as described in the root README. The server's bounded `LLM_REQUEST_TIMEOUT_SECONDS`, `LLM_MAX_OUTPUT_TOKENS`, PDF size and retry settings apply. Missing provider credentials/configuration after a registered source is resolved produce a persisted `failed` run and an HTTP `201`; unsupported/oversized PDFs, provider errors, and contract validation failures also produce persisted terminal failure runs. Unknown documents return `404`; disabled execution returns `503` before a run begins. Database failures return `503`. Source resolution failures before a source is established cannot be recorded. These APIs do not automatically verify candidates or change authoritative tender state.
+
+```sh
+export DOCUMENT_API_ENABLED=true
+export DOCUMENT_API_EXTRACTION_ENABLED=true
+curl -X POST http://127.0.0.1:8000/api/documents/{document_id}/extraction-runs
+curl 'http://127.0.0.1:8000/api/documents/{document_id}/extraction-runs?limit=20&offset=0'
+curl http://127.0.0.1:8000/api/extraction-runs/{run_id}
+curl http://127.0.0.1:8000/api/extraction-runs/{run_id}/artifact -o extraction.json
+```
+
+History is newest first by start time then run UUID. Lists default to 20 and allow up to 100 runs. Run responses are bounded metadata and do not embed candidate output. Artifacts use `application/vnd.tenderdiff.extraction+json`; retrieval validates the supported schema, source/document identity, run metadata, configured size bound, and canonical-content digest before returning the persisted result as canonical JSON bytes. A failed run or invalid, oversized, or inconsistent artifact returns `409 artifact_unavailable`. Older extraction records without the artifact digest metadata are not retrievable through this verified endpoint. Extraction JSON is persisted in PostgreSQL JSONB, so the endpoint returns a verified canonical JSON representation; unlike parsing artifacts, JSONB does not retain the original input byte formatting.
+
+Local extraction can incur provider charges and sends the procurement PDF to OpenAI for processing. Enabling the local endpoint does not establish permission to send third-party procurement documents to an external provider. The configured process-local operation limit (default one) covers extraction execution and artifact reads; excess requests are rejected with `503` without queueing. The source PDF limit is 25 MiB and artifact responses default to at most 64 MiB. The limit is process-local, not deployment-wide. No automatic retries or strategy fallback is added by this API.
+
 ## Limits and security boundary
 
 - PDF: 25 MiB and 300 pages, using the existing ingestion checks.

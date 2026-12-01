@@ -4,7 +4,7 @@
 
 TenderDiff transforms an original procurement package and its sequential amendments into a traceable current tender state. It extracts structured procurement information, identifies changes, connects claims to source evidence, and derives items for human review and action. It is a continuing tender record, not a two-document diff, PDF chatbot, or document summarizer.
 
-The repository currently includes a web workspace shell and trusted-local document ingestion and parsing APIs. This document defines the intended product behavior beyond those foundations; it does not describe the full implemented product.
+The repository currently includes a web workspace shell and trusted-local document ingestion, parsing, and procurement extraction APIs, with deterministic value normalization. Extraction results remain unverified candidates; authoritative evidence verification and amendment reconciliation are not implemented. This document defines the intended product behavior beyond those capabilities and does not describe the full implemented product.
 
 ## 2. Problem statement
 
@@ -38,7 +38,7 @@ TenderDiff is intended to reduce manual cross-document tracking by combining a r
 - Apply deterministic checks to extracted evidence, separately from semantic interpretation.
 - Surface missing, ambiguous, conflicting, and unverified information for human review.
 - Present evidence-backed change analysis and derived action items.
-- Evaluate extraction and reconciliation against annotated examples and an LLM-only baseline.
+- Evaluate extraction input strategies and the complete pipeline against annotated examples and a competitive LLM-only baseline.
 
 ## 7. End-to-end user flows
 
@@ -68,7 +68,7 @@ TenderDiff is intended to reduce manual cross-document tracking by combining a r
   - **Changes** — changes grouped or filtered by amendment, with prior/current values and review status.
   - **Documents** — original documents and amendments in their recorded order.
   - **Action items** — derived follow-up items linked to changes and evidence.
-- **Evaluations** — internal evaluation datasets, runs, and comparison with an LLM-only baseline; not part of routine tender review.
+- **Experiments (planned for Phase 9)** — internal evaluation workspace for Extraction Strategy and End-to-End Comparison, separate from routine tender review. The current Evaluations route is a placeholder.
 
 Source evidence opens in a contextual inspector from a requirement, change, or action item. It should retain the user's place in the primary workflow. Keep the MVP navigation limited to these areas; do not add a separate evidence destination.
 
@@ -76,7 +76,7 @@ Source evidence opens in a contextual inspector from a requirement, change, or a
 
 The MVP supports a human-reviewed, document-based tender record: create a tender, import original documents and sequential amendments, extract and reconcile structured requirements, inspect current state and changes, access evidence, review uncertainty, and see evidence-linked action items. Processing must support later amendments without rebuilding the tender manually. Evaluation against an LLM-only baseline is part of product validation, not a user-facing production claim.
 
-Document formats, file size limits, extraction provider, and evaluation dataset size remain implementation decisions. The MVP does not assume unattended approval or automatic resolution of uncertain facts.
+Document formats, file size limits, extraction provider, and evaluation dataset size remain subject to implementation and validation. The current service uses native PDF as a provisional default based on architectural simplicity and limited synthetic comparison; real-world comparative validation remains incomplete. Model-generated claims and evidence references remain candidates until verified. The MVP does not assume unattended approval or automatic resolution of uncertain facts.
 
 ## 10. Functional requirements
 
@@ -90,7 +90,7 @@ Document formats, file size limits, extraction provider, and evaluation dataset 
 8. A user can inspect source evidence contextually without losing the current requirement or change view.
 9. Action items are derived outputs, linked to the change and evidence that motivated them, and are not presented as authoritative tender facts.
 10. Adding an amendment updates the reconstructed state and derived change view while preserving prior sources and history.
-11. Evaluation can compare the system with an LLM-only baseline using reproducible, annotated examples and report limitations.
+11. Evaluation can compare native PDF with parsed-document extraction and the complete system with an LLM-only baseline using reproducible, human-annotated examples and report limitations.
 
 ## 11. Success criteria
 

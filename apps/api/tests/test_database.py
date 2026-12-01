@@ -31,7 +31,10 @@ def test_database_settings_build_an_explicit_escaped_postgresql_url() -> None:
     assert "a:/@? #" not in str(url)
 
 
-def test_database_settings_validate_port_and_required_names() -> None:
+def test_database_settings_validate_port_and_required_names(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("DB_PASSWORD", raising=False)
     with pytest.raises(ValueError):
         DatabaseSettings(_env_file=None, port=0, password="test")
 

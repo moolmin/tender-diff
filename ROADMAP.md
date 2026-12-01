@@ -46,22 +46,44 @@ TenderDiff is developed incrementally, with an emphasis on reliable procurement 
 
 ### Phase 5 — Document Intelligence
 
+TenderDiff is model-first and evaluation-driven: prefer native model capabilities when they meet product requirements, and add preprocessing or AI infrastructure only when evaluation shows a measurable benefit. Keep model-dependent components replaceable behind narrow, typed interfaces. Extraction is probabilistic; verification and reconciliation are deterministic. Model-generated claims and evidence references are unverified candidates. Preserve immutable source documents, independent evidence references, evidence lineage, and reproducible execution history so procurement state remains auditable without infrastructure tied to temporary model limitations.
+
+Parsed artifacts remain an independent input and verification resource. They support evidence localization and independent source checks, PDF highlighting, coverage assessment, reproducibility, and alternative extraction inputs; parsed content need not be supplied to every model request. Native PDF is the provisional extraction default based on architectural simplicity and a limited synthetic comparison; this does not establish real-world superiority and can be revised after reviewed real-world evaluation.
+
+#### Phase 5A — Document Ingestion & Parsing
+
 - [x] Implement immutable local blob storage
 - [x] Validate PDF documents and register logical source documents
 - [x] Extract page-level document content
 - [x] Preserve structured table content and detect probable OCR requirements
 - [x] Persist versioned document parsing results
 - [x] Expose document ingestion and parsing endpoints for trusted local development
-- [ ] Implement structured LLM extraction
-- [ ] Normalize tender requirements
+
+OCR requirement detection is an assessment only; OCR execution is not implemented.
+
+#### Phase 5B — Procurement Information Extraction
+
+- [x] Define structured extraction contracts and candidate evidence references
+- [x] Integrate a replaceable LLM provider with structured output support
+- [x] Establish synthetic annotated extraction examples and a reproducible offline evaluation harness
+- [x] Compare native PDF extraction with parsed-document input on the synthetic regression cohort using comparable contracts, instructions, and metrics; record per-case results and execution metadata
+- [x] Implement a native-PDF-default application extraction service with versioned prompts, while retaining explicit parsed-document evaluation support
+- [x] Normalize procurement requirements while preserving original values and uncertainty
+- [x] Persist versioned extraction results and execution metadata
+- [x] Expose trusted-local procurement extraction endpoints
+
+The synthetic comparison milestone is complete. The implementation milestone establishes native PDF as a provisional default based on architectural simplicity and limited synthetic evidence; it does not claim real-world superiority. Authoritative evidence verification, amendment reconciliation, the complete evaluation API, and the Experiments UI are deferred to later phases.
 
 ### Phase 6 — Evidence & Reconciliation
 
-- [ ] Persist source evidence and lineage
-- [ ] Implement deterministic evidence verification
-- [ ] Apply sequential amendments
-- [ ] Derive current tender state
-- [ ] Detect ambiguous and conflicting requirements
+- [ ] Resolve candidate evidence references against immutable source documents
+- [ ] Implement deterministic source matching and evidence localization
+- [ ] Distinguish source matching from semantic correctness and procurement-domain validity
+- [ ] Persist source evidence, provenance, and lineage
+- [ ] Identify amendment operations and their targets; preserve unresolved targets
+- [ ] Apply amendments sequentially and reproducibly while preserving unaffected requirements
+- [ ] Detect conflicts and ambiguity; support human review and resolution
+- [ ] Reconstruct current tender state with traceable revision history
 
 ### Phase 7 — Analysis Engine
 
@@ -81,14 +103,21 @@ TenderDiff is developed incrementally, with an emphasis on reliable procurement 
 
 ### Phase 9 — Evaluation & Reliability
 
-- [ ] Create annotated evaluation datasets
-- [ ] Implement LLM-only baseline
-- [ ] Evaluate extraction accuracy
-- [ ] Evaluate amendment reconciliation
-- [ ] Measure evidence grounding
-- [ ] Measure latency and cost
-- [ ] Cover critical failure cases
-- [ ] Publish evaluation results and limitations
+Phase 9 extends the Phase 5B harness into a future Experiments workspace with two distinct modes: **Extraction Strategy** compares native PDF extraction with parsed-document input; **End-to-End Comparison** compares a competitive LLM-only baseline with the complete TenderDiff pipeline. Run both modes through the shared harness and existing application services rather than duplicating extraction, verification, or reconciliation logic. Do not claim an advantage over the baseline before reproducible evaluation supports it.
+
+- [ ] Expand human-annotated expected outputs and datasets to cover sequential amendments and critical failure cases
+- [ ] Define and run the competitive LLM-only baseline against the complete pipeline on comparable cases
+- [ ] Extend the harness to evaluate full-system extraction, reconciliation/current-state accuracy, evidence grounding, verification effectiveness, conflicts, and uncertainty
+- [ ] Record versioned experiment runs and execution metadata, including latency, token usage, and estimated cost
+- [ ] Expose both evaluation modes through a complete evaluation API and Experiments UI with side-by-side metrics and test case results
+- [ ] Show expected outputs, evidence references, reconciliation history, and failure analysis alongside results
+- [ ] Export reproducible evaluation results with dataset, method, version, and limitation details
+
+#### Deferred Validation — Real-World Comparative Extraction
+
+- [ ] Compare native PDF extraction with parsed-document input on human-reviewed representative real-world procurement documents using comparable contracts, models, instructions, and metrics; record per-case results and execution metadata
+
+Review this extraction-level milestone during Phase 9 as part of Extraction Strategy, separately from the end-to-end LLM-only versus TenderDiff comparison. It remains open until representative real-world procurement documents have human-reviewed annotations, extraction instructions align with approved annotation scope, external processing is authorized for those documents, and comparable configurations are evaluated. It does not block subsequent implementation phases.
 
 ### Phase 10 — Release
 
@@ -105,6 +134,8 @@ TenderDiff is developed incrementally, with an emphasis on reliable procurement 
 - [ ] Automated amendment monitoring
 - [ ] Expanded evaluation datasets
 - [ ] Dark mode
+
+Defer OCR execution and advanced document preprocessing, additional LLM providers, production deployment hardening, authentication and resource authorization, and parser isolation and deployment-wide resource controls unless later requirements or evaluation results justify them. Do not introduce vector databases, embeddings, retrieval-augmented generation, agent frameworks, or background workers without demonstrated need.
 
 ## Development Notes
 

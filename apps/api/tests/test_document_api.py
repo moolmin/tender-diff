@@ -20,6 +20,18 @@ def test_document_routes_are_opt_in_and_health_stays_available() -> None:
         assert client.get("/api/documents/00000000-0000-0000-0000-000000000001").status_code == 404
 
 
+def test_extraction_routes_are_documented_and_require_explicit_opt_in() -> None:
+    application = create_app(DocumentAPISettings(enabled=True))
+    assert "/api/documents/{document_id}/extraction-runs" in application.openapi()["paths"]
+    with TestClient(application, client=("127.0.0.1", 50000)) as client:
+        response = client.post(
+            "/api/documents/00000000-0000-0000-0000-000000000001/extraction-runs",
+            headers={"host": "localhost:8000"},
+        )
+    assert response.status_code == 503
+    assert response.json()["error"]["code"] == "extraction_disabled"
+
+
 def test_enabled_api_openapi_describes_multipart_and_parse_artifact_contracts() -> None:
     application = create_app(DocumentAPISettings(enabled=True))
     schema = application.openapi()
@@ -196,7 +208,7 @@ def test_processing_capacity_rejects_without_queueing_and_releases_after_work() 
         scope = {
             "type": "http",
             "method": "POST",
-            "path": "/api/documents/id/parse-runs",
+            "path": "/api/documents/id/extraction-runs",
             "headers": [(b"host", b"localhost:8000")],
             "client": ("127.0.0.1", 50000),
         }
@@ -338,6 +350,7 @@ def test_parse_persistence_failure_is_sanitized(monkeypatch) -> None:
             raise SQLAlchemyError("password=secret SQL SELECT private_data")
 
     monkeypatch.setattr(api_router, "DocumentParsingService", FailingParser)
+    monkeypatch.setattr(api_router, "get_session_factory", lambda: object())
     application = create_app(DocumentAPISettings(enabled=True))
     with TestClient(application, client=("127.0.0.1", 50000)) as client:
         response = client.post(

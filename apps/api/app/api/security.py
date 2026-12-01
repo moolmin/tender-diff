@@ -16,7 +16,12 @@ class DocumentAPIBoundary:
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http" or not scope["path"].startswith(
-            ("/api/tenders/", "/api/documents/", "/api/parse-runs/")
+            (
+                "/api/tenders/",
+                "/api/documents/",
+                "/api/parse-runs/",
+                "/api/extraction-runs/",
+            )
         ):
             await self.app(scope, receive, send)
             return
@@ -43,6 +48,7 @@ class DocumentAPIBoundary:
         expensive = (
             (scope["method"] == "POST" and scope["path"].endswith("/documents"))
             or (scope["method"] == "POST" and scope["path"].endswith("/parse-runs"))
+            or (scope["method"] == "POST" and scope["path"].endswith("/extraction-runs"))
             or (scope["method"] == "GET" and scope["path"].endswith("/artifact"))
         )
         if not expensive:
