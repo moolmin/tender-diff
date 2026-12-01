@@ -407,6 +407,7 @@ def test_http_upload_rejects_encrypted_and_oversized_without_publishing(
             storage.open(digest)
     with factory() as session:
         assert len(SourceDocumentRepository(session).list_for_tender(tender_id)) == 1
+        assert SourceDocumentRepository(session).list_for_tender(oversized_tender_id) == ()
 
 
 def test_http_image_only_pdf_is_accepted(
@@ -600,6 +601,8 @@ def test_http_exact_total_request_body_boundary(
     assert rejected.json()["error"]["code"] == "request_too_large"
     with pytest.raises(BlobNotFoundError):
         LocalBlobStorage(tmp_path).open(hashlib.sha256(rejected_pdf).hexdigest())
+    with factory() as session:
+        assert SourceDocumentRepository(session).list_for_tender(second_tender) == ()
 
 
 def test_missing_original_blob_is_recorded_as_failed_run(migrated_schema, tmp_path) -> None:
