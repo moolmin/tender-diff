@@ -1,44 +1,29 @@
 ---
 name: milestone-development
-description: Execute repository milestones as scoped, reviewed, validated checkpoints.
+description: Prepare an implementation plan for a development phase or execute authorized roadmap milestones with planner, implementer, and reviewer agents.
 ---
 
 # Milestone Development
 
-Use this workflow for one roadmap milestone at a time. The milestone specification and repository instructions are authoritative; this skill defines the execution discipline, not product behavior.
+The main Codex session orchestrates. `AGENTS.md` supplies durable repository rules; `ROADMAP.md` records product milestones and verified status; `docs/plans/phase-<number>.md` records phase decisions and requirements. This skill supplies the reusable procedure. The user's run-scoped Goal or request defines the authorized scope, completion condition, Git policy, and stopping boundary. A Goal does not grant Git authorization by itself unless its text explicitly does so. Use the project agents in `.codex/agents/`; do not create another orchestrator.
 
-## Inspect
+## Prepare a phase
 
-Read `AGENTS.md`, applicable local skills, `ROADMAP.md`, the relevant implementation plan, touched code and tests, and prior milestone reports or commits. Confirm branch and working-tree state. Identify the next eligible incomplete milestone and verify its prerequisites against the repository. Do not repeat completed work.
+Before a new phase, inspect the current repository, roadmap, product requirements, relevant design guidance, existing plans, skills, prior checkpoints, and working tree. Confirm prerequisites and identify which architectural decisions or dependencies the phase needs. Define phase-specific invariants, trust boundaries, ordered milestones, required validation, completion criteria, and material risks. Write the plan at `docs/plans/phase-<number>.md`, following the existing plan's structure while using current repository facts. Map every milestone to the roadmap without marking it complete. Resolve routine design choices from established requirements; present material open decisions and obtain approval of the phase plan before autonomous implementation. Reinspect and obtain a phase-level architectural checkpoint before proceeding to a subsequent phase. Do not prepare distant phase plans speculatively.
 
-## Plan
+## Execute an authorized milestone
 
-Before editing, record the objective and rationale; current architecture and reusable components; scope; technical decisions and alternatives; domain invariants and trust boundaries; expected files and dependency changes; required tests; completion criteria; and a proposed Conventional Commit subject. Use the milestone specification as the implementation guide. Resolve routine choices from established requirements without stopping for confirmation.
+1. **Select.** Read the approved phase plan, roadmap, applicable skills, current branch and working tree, and prior validated checkpoints. Select the next incomplete milestone inside the explicitly authorized phase or subphase whose prerequisites are satisfied. Record the baseline commit and any pre-existing user changes. Do not repeat completed work or include unrelated changes.
+2. **Plan.** Delegate repository inspection and an implementation-ready specification to `milestone_planner`. Give it the exact milestone, plan, roadmap mapping, and relevant scope. Check its specification against product requirements, existing architecture, and repository conventions. Resolve routine questions within the approved plan; stop for a material decision that changes architecture or a trust boundary. Pass the approved specification intact to the implementer and later reviewer.
+3. **Implement.** Delegate the approved specification to `milestone_implementer` with explicit file ownership and baseline. Only one implementation agent may modify the shared tree at a time. Wait for it to finish. Its report must identify changed files, tests, actual results, and unresolved issues. It must not advance the roadmap or perform Git mutations.
+4. **Review.** Start `milestone_reviewer` in a separate agent context after implementation finishes. Give it the approved specification, baseline, applicable invariants, and affected files. Have it inspect the actual cumulative milestone diff, including untracked files and tests, rather than the implementer's summary alone. Classify concrete findings as blocking or non-blocking. Agent review does not replace validation.
+5. **Repair and re-review.** Evaluate findings against the approved requirements. Send actionable corrections to the implementer; request another independent review after material behavioral changes. Allow at most two repair rounds per milestone. Stop with the remaining evidence if blocking findings persist or a round makes no meaningful progress. Never weaken tests, invariants, or acceptance criteria to get approval.
+6. **Validate.** The main session runs focused tests and established repository-wide checks (`make check`) plus mandatory scope-specific checks from the plan and applicable skills. Persistence changes require isolated real-PostgreSQL integration and migration checks; user-facing changes require browser validation; evaluation changes require reproducibility checks; release work requires installation and quickstart checks. Distinguish mandatory from optional checks and report actual results, skipped checks, and unavailable checks. A mandatory check that fails or cannot run blocks completion.
+7. **Finalize.** After review and validation succeed, update only the corresponding `ROADMAP.md` item. Inspect the final cumulative diff, including documentation and roadmap changes. Report implemented behavior, decisions, review findings and repairs, actual validation, limitations, recommended Conventional Commit subject/body, and next eligible milestone.
+8. **Checkpoint and continue.** Only the main session may perform Git mutations, and only those explicitly authorized for this run. If local commits are authorized, stage only the reviewed milestone files and matching roadmap update, create one atomic Conventional Commit, then verify the commit and working-tree state. Do not add AI co-author trailers. Continue automatically to the next eligible milestone within the same authorized scope when its checkpoint requirements are met. Never infer permission to push, merge, rebase, amend, force-reset, or change branches.
 
-## Implement
-
-Change only the current milestone. Preserve existing layers and conventions. Add regression tests with behavioral changes. Avoid unrelated refactoring, premature abstractions, and dependencies without demonstrated need. Do not use live LLM requests or external procurement documents unless explicitly authorized.
-
-## Review
-
-Review the actual diff against the specification and existing behavior. When available, ask a separate read-only reviewer with independent context to report concrete findings with file references and explanations. Check correctness, regressions, edge cases, domain invariants, trust boundaries, data integrity, maintainability, and missing coverage. Passing tests alone is not proof of correctness.
-
-## Repair
-
-Fix actionable findings with focused changes, then repeat review and validation if behavior materially changed. Never suppress failures, weaken assertions, remove regression coverage, or change acceptance criteria to obtain a pass.
-
-## Validate
-
-Run focused tests and established repository checks. For persistence or schema changes, run PostgreSQL integration tests and migration checks against an isolated test database. For user-facing behavior, validate in a browser. Report results as run, and name skipped or unavailable checks.
-
-## Finalize
-
-Only after validation, update the corresponding roadmap item. Report implemented behavior, important decisions, review findings and repairs, actual validation, limitations, suggested commit message, and next eligible milestone.
-
-## Checkpoint and continue
-
-Follow only the Git actions explicitly authorized by the user. Never infer authorization to commit, push, merge, or change branches. Continue only when the milestone completion criteria and its checkpoint requirements are satisfied. Treat Phase 6A and Phase 6B as separate scopes; require an architectural checkpoint before starting 6B.
+Use relevant repository-local skills for the assigned work instead of copying their guidance here. In particular, frontend work follows `frontend-development`; API work follows `fastapi` where applicable; database work follows the database rules in `AGENTS.md`; evaluation and release work follow their existing plans and validation conventions. Agents inherit the parent session's permissions and share its filesystem; read-only role instructions are not a separate sandbox. If the named agents cannot be invoked, stop and report that limitation rather than silently substituting self-review.
 
 ## Stop conditions
 
-Stop and report if a material architectural decision cannot be resolved from product requirements; contracts or invariants conflict with the plan; mandatory validation cannot run; a significant finding remains unresolved; required permissions, data, or infrastructure are unavailable; progress requires weakening a trust boundary or expanding scope; repeated repairs make no meaningful progress; or the authorized scope is complete. Do not stop for routine implementation decisions already covered by the specification.
+Stop and report when the authorized scope is complete; the next milestone or phase is unauthorized; prerequisites, inputs, permissions, or required delegation are unavailable; unexpected user changes or conflicting Git state appear; a material architectural decision exceeds the approved plan; a trust boundary or invariant would need weakening; mandatory validation fails or cannot run; a blocking review finding remains; or bounded repair makes no meaningful progress. Routine implementation choices inside the approved specification do not require another confirmation.
