@@ -48,7 +48,7 @@ TenderDiff is developed incrementally, with an emphasis on reliable procurement 
 
 TenderDiff is model-first and evaluation-driven: prefer native model capabilities when they meet product requirements, and add preprocessing or AI infrastructure only when evaluation shows a measurable benefit. Keep model-dependent components replaceable behind narrow, typed interfaces. Extraction is probabilistic; verification and reconciliation are deterministic. Model-generated claims and evidence references are unverified candidates. Preserve immutable source documents, independent evidence references, evidence lineage, and reproducible execution history so procurement state remains auditable without infrastructure tied to temporary model limitations.
 
-Parsed artifacts remain an independent input and verification resource. They support evidence localization and independent source checks, PDF highlighting, coverage assessment, reproducibility, and alternative extraction inputs; parsed content need not be supplied to every model request. Native PDF input is the initial experimental baseline, not a predetermined final strategy.
+Parsed artifacts remain an independent input and verification resource. They support evidence localization and independent source checks, PDF highlighting, coverage assessment, reproducibility, and alternative extraction inputs; parsed content need not be supplied to every model request. Native PDF is the provisional extraction default based on architectural simplicity and a limited synthetic comparison; this does not establish real-world superiority and can be revised after reviewed real-world evaluation.
 
 #### Phase 5A — Document Ingestion & Parsing
 
@@ -66,13 +66,14 @@ OCR requirement detection is an assessment only; OCR execution is not implemente
 - [x] Define structured extraction contracts and candidate evidence references
 - [x] Integrate a replaceable LLM provider with structured output support
 - [x] Establish synthetic annotated extraction examples and a reproducible offline evaluation harness
-- [ ] Compare native PDF extraction with parsed-document input on the synthetic regression cohort and reviewed representative real-world procurement documents using comparable contracts, models, instructions, and metrics; record per-case results and execution metadata
-- [ ] Select and implement an evidence-informed extraction strategy with versioned prompts
+- [x] Compare native PDF extraction with parsed-document input on the synthetic regression cohort using comparable contracts, instructions, and metrics; record per-case results and execution metadata
+- [ ] Compare native PDF extraction with parsed-document input on human-reviewed representative real-world procurement documents using comparable contracts, models, instructions, and metrics; record per-case results and execution metadata
+- [x] Implement a native-PDF-default application extraction service with versioned prompts, while retaining explicit parsed-document evaluation support
 - [ ] Normalize procurement requirements while preserving original values and uncertainty
 - [ ] Persist versioned extraction results and execution metadata
 - [ ] Expose trusted-local procurement extraction endpoints
 
-Phase 5B uses the initial harness to select an extraction input strategy. Authoritative evidence verification, amendment reconciliation, the complete evaluation API, and the Experiments UI are deferred to later phases.
+The synthetic comparison milestone is complete. The implementation milestone establishes native PDF as a provisional default based on architectural simplicity and limited synthetic evidence; it does not claim real-world superiority. The comparative milestone remains open until the three real-world annotations are human-reviewed, extraction instructions align with approved annotation scope, external processing is authorized, and comparable configurations are evaluated. Authoritative evidence verification, amendment reconciliation, the complete evaluation API, and the Experiments UI are deferred to later phases.
 
 ### Phase 6 — Evidence & Reconciliation
 

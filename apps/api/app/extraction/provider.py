@@ -3,22 +3,14 @@
 from __future__ import annotations
 
 import base64
+import hashlib
+import json
 import time
 from dataclasses import dataclass
+from functools import cache
 from pathlib import Path
-from typing import Annotated, Literal, Protocol
+from typing import Annotated, Any, Literal, Protocol
 
-from openai import (
-    APIConnectionError,
-    APIStatusError,
-    APITimeoutError,
-    AuthenticationError,
-    BadRequestError,
-    InternalServerError,
-    OpenAI,
-    PermissionDeniedError,
-    RateLimitError,
-)
 from pydantic import (
     AliasChoices,
     BaseModel,
@@ -254,6 +246,28 @@ def _proposal_values(proposal: _ProviderProposal) -> dict:
 
 _OUTPUT_ADAPTER = TypeAdapter(ExtractionOutput)
 
+
+@cache
+def provider_schema_fingerprint() -> str:
+    from openai.lib._pydantic import to_strict_json_schema
+
+    schema = json.dumps(
+        to_strict_json_schema(_ProviderOutput),
+        ensure_ascii=False,
+        allow_nan=False,
+        sort_keys=True,
+        separators=(",", ":"),
+    )
+    return hashlib.sha256(schema.encode()).hexdigest()
+
+
+def OpenAI(*args, **kwargs):
+    """Load the SDK only when the live provider is constructed."""
+    from openai import OpenAI as OpenAIClient
+
+    return OpenAIClient(*args, **kwargs)
+
+
 _SAFE_VALIDATION_CODES = {
     "Only extracted candidates have an extracted value": "candidate_status_value_invariant",
     "Uncertain candidates require an issue description": "candidate_uncertainty_requires_issue",
@@ -310,7 +324,7 @@ def _safe_validation_errors(exc: ValidationError) -> list[dict]:
 
 
 class OpenAIExtractionProvider:
-    def __init__(self, settings: LLMSettings, client: OpenAI | None = None):
+    def __init__(self, settings: LLMSettings, client: Any | None = None):
         if not settings.model:
             raise ExtractionConfigurationError("model_required")
         if settings.api_key is None or not settings.api_key.get_secret_value():
@@ -328,6 +342,17 @@ class OpenAIExtractionProvider:
         )
 
     def extract(self, request: ExtractionRequest) -> ExtractionResult:
+        from openai import (
+            APIConnectionError,
+            APIStatusError,
+            APITimeoutError,
+            AuthenticationError,
+            BadRequestError,
+            InternalServerError,
+            PermissionDeniedError,
+            RateLimitError,
+        )
+
         size = (
             len(request.input.content)
             if isinstance(request.input, PdfExtractionInput)
@@ -485,4 +510,5 @@ __all__ = [
     "OpenAIExtractionProvider",
     "PdfExtractionInput",
     "TextExtractionInput",
+    "provider_schema_fingerprint",
 ]
