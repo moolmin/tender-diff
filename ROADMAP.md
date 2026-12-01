@@ -65,7 +65,7 @@ OCR requirement detection is an assessment only; OCR execution is not implemente
 
 - [x] Define structured extraction contracts and candidate evidence references
 - [x] Integrate a replaceable LLM provider with structured output support
-- [ ] Establish human-annotated extraction examples and a reproducible evaluation harness
+- [x] Establish synthetic annotated extraction examples and a reproducible offline evaluation harness
 - [ ] Compare native PDF extraction with parsed-document input using comparable contracts, models, instructions, datasets, and metrics; record per-case results and execution metadata
 - [ ] Select and implement an evidence-informed extraction strategy with versioned prompts
 - [ ] Normalize procurement requirements while preserving original values and uncertainty

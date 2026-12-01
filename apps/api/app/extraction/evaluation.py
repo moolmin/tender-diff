@@ -1,0 +1,232 @@
+"""Offline, deterministic scoring for annotated extraction fixtures."""
+
+import argparse
+import hashlib
+import json
+from collections import Counter
+from pathlib import Path
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
+
+from app.extraction.models import ExtractionOutput
+
+DATASET_SCHEMA_VERSION = "1"
+_OUTPUT = TypeAdapter(ExtractionOutput)
+
+
+class EvaluationError(ValueError):
+    pass
+
+
+class EvidenceAnnotation(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    quote: str = Field(min_length=1)
+    page_number: int = Field(ge=1)
+
+
+class EvaluationCase(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    case_id: str = Field(pattern=r"^[a-z0-9][a-z0-9-]+$")
+    dataset_schema_version: Literal["1"]
+    source_document: str = Field(min_length=1)
+    source_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    document_type: Literal["original", "amendment"]
+    scenario: str = Field(min_length=1)
+    expected: dict
+    evidence: tuple[EvidenceAnnotation, ...] = ()
+    annotation_notes: str | None = None
+
+
+class EvaluationDataset(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    dataset_id: str = Field(min_length=1)
+    dataset_schema_version: Literal["1"]
+    cases: tuple[EvaluationCase, ...]
+
+
+def load_dataset(path: Path) -> EvaluationDataset:
+    try:
+        raw = json.loads(path.read_text())
+        dataset = EvaluationDataset.model_validate(raw)
+        ids = [case.case_id for case in dataset.cases]
+        if len(ids) != len(set(ids)):
+            raise EvaluationError("Duplicate case identifier")
+        for case in dataset.cases:
+            source = (path.parent / case.source_document).resolve()
+            if path.parent.resolve() not in source.parents or not source.is_file():
+                raise EvaluationError(f"Invalid source reference: {case.case_id}")
+            content = source.read_bytes()
+            if hashlib.sha256(content).hexdigest() != case.source_sha256:
+                raise EvaluationError(f"Source hash mismatch: {case.case_id}")
+            if any(item.quote not in content.decode("utf-8") for item in case.evidence):
+                raise EvaluationError(f"Evidence quote absent from source: {case.case_id}")
+            output = _OUTPUT.validate_json(json.dumps(case.expected))
+            if output.document_kind != case.document_type:
+                raise EvaluationError(f"Expected output kind mismatch: {case.case_id}")
+        return dataset
+    except (OSError, json.JSONDecodeError, ValidationError) as exc:
+        raise EvaluationError("Invalid evaluation dataset") from exc
+
+
+def _facts(output: ExtractionOutput) -> list[dict]:
+    if output.document_kind == "original":
+        return [x.model_dump(mode="json") for x in (*output.metadata, *output.requirements)]
+    return [x.model_dump(mode="json") for x in (*output.proposals, *output.instructions)]
+
+
+def evaluate_case(
+    case: EvaluationCase,
+    prediction: dict | None,
+    *,
+    outcome: str = "succeeded",
+    metadata: dict | None = None,
+) -> dict:
+    """Score top-level candidate facts; evidence is scored independently from meaning."""
+    expected = _facts(_OUTPUT.validate_json(json.dumps(case.expected)))
+    if outcome != "succeeded" or prediction is None:
+        predicted = []
+        state = "failed" if outcome == "failed" else "incomplete"
+    else:
+        actual = _OUTPUT.validate_json(json.dumps(prediction))
+        if actual.document_kind != case.document_type:
+            raise EvaluationError("Prediction output kind mismatch")
+        predicted = _facts(actual)
+        state = "succeeded"
+
+    def keys(value: dict) -> tuple:
+        return (
+            value.get("category"),
+            value.get("name", value.get("target_description", "")),
+            value.get("intent"),
+        )
+
+    def semantic(value: dict) -> dict:
+        return {key: child for key, child in value.items() if key != "evidence"}
+
+    remaining = list(range(len(predicted)))
+    matched = []
+    incorrect = []
+    missing = []
+    for gold in expected:
+        candidates = [i for i in remaining if keys(predicted[i]) == keys(gold)]
+        if not candidates:
+            missing.append(gold)
+            continue
+        exact = [i for i in candidates if semantic(predicted[i]) == semantic(gold)]
+        index = exact[0] if exact else candidates[0]
+        remaining.remove(index)
+        (matched if semantic(predicted[index]) == semantic(gold) else incorrect).append(
+            (gold, predicted[index])
+        )
+    unsupported = [predicted[i] for i in remaining]
+    tp = len(matched)
+    precision = tp / len(predicted) if predicted else (1.0 if not expected else 0.0)
+    recall = tp / len(expected) if expected else (1.0 if not predicted else 0.0)
+    f1 = 2 * precision * recall / (precision + recall) if precision + recall else 0.0
+    exp_ev = [e.model_dump() for e in case.evidence]
+    pred_ev = [e for fact in predicted for e in fact.get("evidence", [])]
+    quote_total = sum(bool(e.get("quote")) for e in pred_ev)
+    page_total = sum(e.get("page_number") is not None for e in pred_ev)
+    source_quotes = {e["quote"] for e in exp_ev}
+    return {
+        "case_id": case.case_id,
+        "outcome": state,
+        "counts": {
+            "expected": len(expected),
+            "predicted": len(predicted),
+            "matched": tp,
+            "missing": len(missing),
+            "incorrect": len(incorrect),
+            "unsupported": len(unsupported),
+            "duplicate": sum(
+                v - 1
+                for v in Counter(map(lambda x: json.dumps(keys(x)), predicted)).values()
+                if v > 1
+            ),
+        },
+        "precision": precision,
+        "recall": recall,
+        "f1": f1,
+        "missing_items": missing,
+        "incorrect_items": incorrect,
+        "unsupported_items": unsupported,
+        "evidence": {
+            "quote_correct": sum(e.get("quote") in source_quotes for e in pred_ev),
+            "quote_denominator": quote_total,
+            "page_correct": sum(
+                any(e.get("page_number") == x["page_number"] for x in exp_ev) for e in pred_ev
+            ),
+            "page_denominator": page_total,
+        },
+        "metadata": metadata,
+    }
+
+
+def evaluate_dataset(
+    dataset: EvaluationDataset,
+    predictions: dict[str, dict],
+    *,
+    outcomes: dict[str, str] | None = None,
+    metadata: dict[str, dict] | None = None,
+) -> dict:
+    results = [
+        evaluate_case(
+            c,
+            predictions.get(c.case_id),
+            outcome=(outcomes or {}).get(
+                c.case_id, "succeeded" if c.case_id in predictions else "incomplete"
+            ),
+            metadata=(metadata or {}).get(c.case_id),
+        )
+        for c in dataset.cases
+    ]
+    successful = [r for r in results if r["outcome"] == "succeeded"]
+    count = sum(r["counts"]["expected"] for r in successful)
+    predicted = sum(r["counts"]["predicted"] for r in successful)
+    matched = sum(r["counts"]["matched"] for r in successful)
+    precision = matched / predicted if predicted else (1.0 if count == 0 else 0.0)
+    recall = matched / count if count else (1.0 if predicted == 0 else 0.0)
+    return {
+        "schema_version": "1",
+        "dataset_id": dataset.dataset_id,
+        "cases": results,
+        "aggregate": {
+            "case_count": len(results),
+            "scored_case_count": len(successful),
+            "failed_case_count": sum(r["outcome"] == "failed" for r in results),
+            "incomplete_case_count": sum(r["outcome"] == "incomplete" for r in results),
+            "expected": count,
+            "predicted": predicted,
+            "matched": matched,
+            "precision": precision,
+            "recall": recall,
+            "f1": 2 * precision * recall / (precision + recall) if precision + recall else 0.0,
+        },
+    }
+
+
+def serialize_result(result: dict) -> str:
+    return json.dumps(
+        result, ensure_ascii=False, allow_nan=False, sort_keys=True, separators=(",", ":")
+    )
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(
+        description="Evaluate offline procurement extraction predictions"
+    )
+    parser.add_argument("dataset", type=Path)
+    parser.add_argument(
+        "predictions", type=Path, help="JSON object mapping case ids to extraction outputs"
+    )
+    args = parser.parse_args()
+    print(
+        serialize_result(
+            evaluate_dataset(load_dataset(args.dataset), json.loads(args.predictions.read_text()))
+        )
+    )
+
+
+if __name__ == "__main__":
+    main()

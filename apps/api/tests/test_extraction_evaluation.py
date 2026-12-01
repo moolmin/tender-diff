@@ -1,0 +1,124 @@
+import hashlib
+import json
+from pathlib import Path
+
+import pytest
+
+from app.extraction.evaluation import (
+    EvaluationError,
+    evaluate_case,
+    evaluate_dataset,
+    load_dataset,
+    serialize_result,
+)
+
+DATASET = Path(__file__).parents[1] / "evaluation/synthetic-v1/dataset.json"
+
+
+def test_synthetic_dataset_validates_and_is_deterministic() -> None:
+    first = load_dataset(DATASET)
+    second = load_dataset(DATASET)
+    assert [case.case_id for case in first.cases] == [case.case_id for case in second.cases]
+    assert len(first.cases) == 8
+
+
+def test_invalid_duplicate_reference_hash_and_payload_are_rejected(tmp_path: Path) -> None:
+    base = json.loads(DATASET.read_text())
+    base["cases"].append(base["cases"][0])
+    path = tmp_path / "dataset.json"
+    path.write_text(json.dumps(base))
+    with pytest.raises(EvaluationError, match="Duplicate"):
+        load_dataset(path)
+    base["cases"].pop()
+    base["cases"][0]["source_document"] = "../outside.txt"
+    path.write_text(json.dumps(base))
+    with pytest.raises(EvaluationError, match="Invalid source reference"):
+        load_dataset(path)
+    base["cases"][0]["source_document"] = "source.txt"
+    (tmp_path / "source.txt").write_text("text")
+    base["cases"][0]["source_sha256"] = hashlib.sha256(b"other").hexdigest()
+    path.write_text(json.dumps(base))
+    with pytest.raises(EvaluationError, match="hash mismatch"):
+        load_dataset(path)
+    base["cases"][0]["source_sha256"] = hashlib.sha256(b"text").hexdigest()
+    base["cases"][0]["evidence"] = []
+    base["cases"][0]["expected"] = {
+        "document_kind": "original",
+        "requirements": [{"status": "extracted"}],
+    }
+    path.write_text(json.dumps(base))
+    with pytest.raises(EvaluationError, match="Invalid evaluation dataset"):
+        load_dataset(path)
+
+
+def test_exact_and_partial_scoring_and_empty_edges() -> None:
+    case = load_dataset(DATASET).cases[0]
+    perfect = evaluate_case(case, case.expected)
+    assert (perfect["precision"], perfect["recall"], perfect["f1"]) == (1, 1, 1)
+    expected = case.expected
+    prediction = {**expected, "requirements": []}
+    partial = evaluate_case(case, prediction)
+    assert partial["counts"]["missing"] == 1
+    assert partial["recall"] == 0.5
+    empty = (
+        load_dataset(DATASET)
+        .cases[1]
+        .model_copy(
+            update={"expected": {"document_kind": "original", "metadata": [], "requirements": []}}
+        )
+    )
+    assert evaluate_case(empty, empty.expected)["f1"] == 1
+
+
+def test_incorrect_unsupported_duplicate_evidence_and_uncertainty() -> None:
+    case = load_dataset(DATASET).cases[1]
+    gold = case.expected["requirements"][0]
+    wrong = {
+        **gold,
+        "extracted_value": "inactive license",
+        "evidence": [{"page_number": 2, "quote": "wrong"}],
+    }
+    extra = {**gold, "name": "another fact"}
+    result = evaluate_case(case, {**case.expected, "requirements": [wrong, extra, extra]})
+    assert result["counts"]["incorrect"] == 1
+    assert result["counts"]["unsupported"] == 2
+    assert result["counts"]["duplicate"] == 1
+    assert result["evidence"]["quote_correct"] == 2
+    assert result["evidence"]["quote_denominator"] == 3
+    assert result["evidence"]["page_correct"] == 2
+    assert result["evidence"]["page_denominator"] == 3
+    uncertain = load_dataset(DATASET).cases[-1]
+    assert evaluate_case(uncertain, uncertain.expected)["f1"] == 1
+
+
+def test_evidence_does_not_affect_fact_scores_and_duplicate_order_is_irrelevant() -> None:
+    case = load_dataset(DATASET).cases[1]
+    gold = case.expected["requirements"][0]
+    no_evidence = {**gold, "evidence": []}
+    assert evaluate_case(case, {**case.expected, "requirements": [no_evidence]})["f1"] == 1
+    incorrect = {**gold, "extracted_value": "different"}
+    for requirements in ([incorrect, gold], [gold, incorrect]):
+        result = evaluate_case(case, {**case.expected, "requirements": requirements})
+        assert result["counts"]["matched"] == 1
+        assert result["counts"]["incorrect"] == 0
+        assert result["counts"]["duplicate"] == 1
+
+
+def test_page_only_evidence_is_scored_without_a_quote() -> None:
+    case = load_dataset(DATASET).cases[1]
+    item = case.expected["requirements"][0]
+    prediction = {**case.expected, "requirements": [{**item, "evidence": [{"page_number": 1}]}]}
+    result = evaluate_case(case, prediction)
+    assert result["evidence"]["quote_denominator"] == 0
+    assert result["evidence"]["page_denominator"] == 1
+    assert result["evidence"]["page_correct"] == 1
+
+
+def test_failure_incomplete_null_metadata_aggregation_and_stable_serialization() -> None:
+    dataset = load_dataset(DATASET)
+    result = evaluate_dataset(dataset, {}, outcomes={dataset.cases[0].case_id: "failed"})
+    assert result["aggregate"]["failed_case_count"] == 1
+    assert result["aggregate"]["incomplete_case_count"] == 7
+    assert result["cases"][0]["metadata"] is None
+    assert result["cases"][0]["counts"]["expected"] == 2
+    assert serialize_result(result) == serialize_result(json.loads(serialize_result(result)))
