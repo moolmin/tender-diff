@@ -1,5 +1,14 @@
 """Deterministic reconciliation contracts and services."""
 
+from app.reconciliation.baseline import (
+    BaselineCoverage,
+    BaselineError,
+    BaselineLineage,
+    BaselineRequest,
+    BaselineResult,
+    BaselineRevision,
+    build_baseline,
+)
 from app.reconciliation.models import (
     AcceptedAmendmentOperation,
     AmendmentAuthorization,
@@ -21,6 +30,13 @@ from app.reconciliation.models import (
 )
 
 __all__ = [
+    "BaselineCoverage",
+    "BaselineError",
+    "BaselineLineage",
+    "BaselineRequest",
+    "BaselineResult",
+    "BaselineRevision",
+    "build_baseline",
     "AcceptedAmendmentOperation",
     "AmendmentAuthorization",
     "ApplicationPreconditions",
