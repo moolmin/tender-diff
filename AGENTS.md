@@ -89,6 +89,8 @@ Add repository-specific skills under `.agents/skills/<skill-name>/SKILL.md` only
 
 For frontend implementation, refactoring, or UI review, follow [the frontend development skill](.agents/skills/frontend-development/SKILL.md).
 
+For sequential roadmap milestone execution, follow [the milestone development skill](.agents/skills/milestone-development/SKILL.md) and its linked implementation plan where one exists.
+
 ## Roadmap Maintenance
 
 - Read `ROADMAP.md` before starting a new task.
