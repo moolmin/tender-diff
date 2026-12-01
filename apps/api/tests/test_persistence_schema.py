@@ -11,6 +11,7 @@ def test_persistence_models_register_all_domain_tables() -> None:
     assert set(Base.metadata.tables) == {
         "tenders",
         "source_documents",
+        "document_parse_runs",
         "evidence_spans",
         "extracted_facts",
         "extracted_fact_evidence",
@@ -36,6 +37,18 @@ def test_metadata_contains_named_integrity_and_cross_tender_constraints() -> Non
     documents = Base.metadata.tables["source_documents"]
     assert any(isinstance(item, CheckConstraint) for item in documents.constraints)
     assert any(isinstance(item, UniqueConstraint) for item in documents.constraints)
+    assert any(
+        isinstance(item, UniqueConstraint)
+        and {column.name for column in item.columns} == {"id", "content_sha256"}
+        for item in documents.constraints
+    )
+
+    parse_runs = Base.metadata.tables["document_parse_runs"]
+    assert any(isinstance(item, CheckConstraint) for item in parse_runs.constraints)
+    assert any(
+        isinstance(item, ForeignKeyConstraint) and len(item.elements) == 2
+        for item in parse_runs.constraints
+    )
 
     evidence = Base.metadata.tables["evidence_spans"]
     assert any(

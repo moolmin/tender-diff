@@ -11,6 +11,7 @@ from uuid import UUID
 
 from pydantic import TypeAdapter, ValidationError
 from sqlalchemy import case, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.db.models import (
@@ -20,6 +21,7 @@ from app.db.models import (
     AmendmentOperationRecord,
     ChangeEvidence,
     ChangeRecordORM,
+    DocumentParseRunRecord,
     EvidenceSpanRecord,
     ExtractedFactEvidence,
     ExtractedFactRecord,
@@ -45,6 +47,7 @@ from app.domain.models import (
     EvidenceSpan,
     ExtractedFact,
     OperationKind,
+    ParseRun,
     ProcurementValue,
     Requirement,
     ReviewIssue,
@@ -53,6 +56,7 @@ from app.domain.models import (
     TenderState,
     UpdateRequirement,
 )
+from app.parsing.models import ParserMetadata, ParsingStatus
 
 _VALUE = TypeAdapter(ProcurementValue)
 _OPERATION = TypeAdapter(AmendmentOperation)
@@ -60,6 +64,14 @@ _OPERATION = TypeAdapter(AmendmentOperation)
 
 class RepositoryIntegrityError(ValueError):
     """A persisted relationship cannot be represented by the requested domain value."""
+
+
+class DocumentRegistrationConflict(ValueError):
+    """A source document conflicts with an existing logical document or tender slot."""
+
+
+class MissingTenderError(ValueError):
+    """A source document references a tender that does not exist."""
 
 
 def _value_json(value: ProcurementValue) -> dict[str, Any]:
@@ -143,6 +155,78 @@ class SourceDocumentRepository:
         )
         self.session.flush()
 
+    def register(self, document: SourceDocument) -> tuple[SourceDocument, bool]:
+        existing = self._by_content_hash(document.tender_id, document.content_sha256)
+        if existing is not None:
+            return self._reuse_or_conflict(existing, document)
+        slot_conflict = self._by_slot(document)
+        if slot_conflict is not None:
+            raise DocumentRegistrationConflict("Tender document slot is already occupied")
+
+        # Flush caller-owned pending state before the savepoint; begin_nested flushes regardless.
+        self.session.flush()
+        try:
+            with self.session.begin_nested():
+                self.add(document)
+        except IntegrityError as exc:
+            constraint_name = getattr(getattr(exc.orig, "diag", None), "constraint_name", None)
+            if constraint_name == "fk_source_documents_tender_id_tenders":
+                raise MissingTenderError("Tender does not exist") from exc
+            if constraint_name not in {
+                "uq_source_documents_tender_content_sha256",
+                "uq_source_documents_one_original",
+                "uq_source_documents_amendment_order",
+            }:
+                raise
+
+            existing = self._by_content_hash(document.tender_id, document.content_sha256)
+            if existing is not None:
+                return self._reuse_or_conflict(existing, document)
+            if self._by_slot(document) is not None:
+                raise DocumentRegistrationConflict(
+                    "Tender document slot is already occupied"
+                ) from exc
+            # At a non-default isolation level, a concurrent winner may not be visible here.
+            raise DocumentRegistrationConflict(
+                "Concurrent source-document registration conflicts with this document"
+            ) from exc
+        return document, True
+
+    def _by_content_hash(self, tender_id: UUID, content_sha256: str) -> SourceDocument | None:
+        row = self.session.scalar(
+            select(SourceDocumentRecord).where(
+                SourceDocumentRecord.tender_id == tender_id,
+                SourceDocumentRecord.content_sha256 == content_sha256,
+            )
+        )
+        return _document_domain(row) if row else None
+
+    def _by_slot(self, document: SourceDocument) -> SourceDocument | None:
+        query = select(SourceDocumentRecord).where(
+            SourceDocumentRecord.tender_id == document.tender_id
+        )
+        if document.kind == DocumentKind.ORIGINAL:
+            query = query.where(SourceDocumentRecord.kind == DocumentKind.ORIGINAL.value)
+        elif document.amendment_order is not None:
+            query = query.where(
+                SourceDocumentRecord.kind == DocumentKind.AMENDMENT.value,
+                SourceDocumentRecord.amendment_order == document.amendment_order,
+            )
+        else:
+            return None
+        row = self.session.scalar(query)
+        return _document_domain(row) if row else None
+
+    @staticmethod
+    def _reuse_or_conflict(
+        existing: SourceDocument, candidate: SourceDocument
+    ) -> tuple[SourceDocument, bool]:
+        if existing.kind != candidate.kind or existing.amendment_order != candidate.amendment_order:
+            raise DocumentRegistrationConflict(
+                "Content is already registered with conflicting document metadata"
+            )
+        return existing, False
+
     def get(self, tender_id: UUID, document_id: UUID) -> SourceDocument | None:
         row = self.session.scalar(
             select(SourceDocumentRecord).where(
@@ -152,7 +236,13 @@ class SourceDocumentRepository:
         )
         return _document_domain(row) if row else None
 
-    def list_for_tender(self, tender_id: UUID) -> tuple[SourceDocument, ...]:
+    def get_by_id(self, document_id: UUID) -> SourceDocument | None:
+        row = self.session.get(SourceDocumentRecord, document_id)
+        return _document_domain(row) if row else None
+
+    def list_for_tender(
+        self, tender_id: UUID, *, limit: int = 20, offset: int = 0
+    ) -> tuple[SourceDocument, ...]:
         rows = self.session.scalars(
             select(SourceDocumentRecord)
             .where(SourceDocumentRecord.tender_id == tender_id)
@@ -161,8 +251,76 @@ class SourceDocumentRepository:
                 SourceDocumentRecord.amendment_order.nulls_last(),
                 SourceDocumentRecord.id,
             )
+            .limit(limit)
+            .offset(offset)
         )
         return tuple(_document_domain(row) for row in rows)
+
+
+class DocumentParseRunRepository:
+    """Append-only terminal parse history; transaction ownership stays with caller."""
+
+    def __init__(self, session: Session) -> None:
+        self.session = session
+
+    def add(self, run: ParseRun) -> None:
+        source = self.session.get(SourceDocumentRecord, run.source_document_id)
+        if source is None or source.content_sha256 != run.source_sha256:
+            raise RepositoryIntegrityError("Parse run source identity does not match its document")
+        self.session.add(
+            DocumentParseRunRecord(
+                id=run.id,
+                source_document_id=run.source_document_id,
+                source_sha256=run.source_sha256,
+                parser_metadata=run.metadata.model_dump(mode="json"),
+                outcome=run.outcome.value,
+                artifact_sha256=run.artifact_sha256,
+                artifact_size_bytes=run.artifact_size_bytes,
+                started_at=run.started_at,
+                finished_at=run.finished_at,
+                failure_code=run.failure_code,
+            )
+        )
+        self.session.flush()
+
+    def get(self, run_id: UUID) -> ParseRun | None:
+        row = self.session.get(DocumentParseRunRecord, run_id)
+        return self._domain(row) if row else None
+
+    def history(
+        self, source_document_id: UUID, *, limit: int = 20, offset: int = 0
+    ) -> tuple[ParseRun, ...]:
+        rows = self.session.scalars(
+            select(DocumentParseRunRecord)
+            .where(DocumentParseRunRecord.source_document_id == source_document_id)
+            .order_by(DocumentParseRunRecord.started_at, DocumentParseRunRecord.id)
+            .limit(limit)
+            .offset(offset)
+        )
+        return tuple(self._domain(row) for row in rows)
+
+    @staticmethod
+    def _domain(row: DocumentParseRunRecord) -> ParseRun:
+        try:
+            values = dict(row.parser_metadata)
+            values["configuration"] = tuple(tuple(item) for item in values["configuration"])
+            metadata = ParserMetadata.model_validate(values)
+            return ParseRun(
+                id=row.id,
+                source_document_id=row.source_document_id,
+                source_sha256=row.source_sha256,
+                metadata=metadata,
+                outcome=ParsingStatus(row.outcome),
+                artifact_sha256=row.artifact_sha256,
+                artifact_size_bytes=row.artifact_size_bytes,
+                started_at=row.started_at,
+                finished_at=row.finished_at,
+                failure_code=row.failure_code,
+            )
+        except (ValidationError, ValueError) as exc:
+            raise RepositoryIntegrityError(
+                "Persisted parse run violates domain invariants"
+            ) from exc
 
 
 class EvidenceRepository:

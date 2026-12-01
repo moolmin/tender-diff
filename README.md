@@ -6,7 +6,7 @@ TenderDiff aims to maintain an auditable view of a tender as original procuremen
 
 ## Status
 
-Early development. The web app now has a routed workspace shell for Tenders and Evaluations. Tender management, document ingestion, AI extraction, evidence verification, sequential reconciliation, persistence, and evaluation workflows are not implemented yet. The API currently provides only a health endpoint.
+Early development. The web app now has a routed workspace shell for Tenders and Evaluations. The backend provides immutable PDF storage, validated document ingestion, page-level text and source geometry, structured table extraction, OCR requirement assessment, and versioned parsing artifacts with persisted parse-run history. Trusted-local APIs support ingestion, parsing, and verified artifact retrieval. OCR is assessed but not executed; structured LLM extraction, requirement normalization, evidence verification, sequential reconciliation, and evaluation workflows remain in progress. See [Local document API](docs/document-api.md) for its security boundary and production-hardening requirements.
 
 ## Getting started
 
@@ -49,7 +49,7 @@ Open [http://localhost:5173](http://localhost:5173). The root route redirects to
 - Health: [http://127.0.0.1:8000/api/health](http://127.0.0.1:8000/api/health)
 - API docs: [http://127.0.0.1:8000/docs](http://127.0.0.1:8000/docs)
 
-The current health-only API does not require a database or model API key. To override the browser-facing API base URL or configure local PostgreSQL, copy `.env.example` to `.env` at the repository root. Variables prefixed with `VITE_` are public browser configuration; never place secrets in them. The local Vite proxy is not a production deployment configuration.
+The API exposes health checks by default; trusted-local document endpoints are disabled unless `DOCUMENT_API_ENABLED=true`. The default health endpoint does not require a database or model API key. To override the browser-facing API base URL or configure local PostgreSQL, copy `.env.example` to `.env` at the repository root. Variables prefixed with `VITE_` are public browser configuration; never place secrets in them. The local Vite proxy is not a production deployment configuration.
 
 ### PostgreSQL (local development)
 
@@ -86,7 +86,19 @@ Each app owns its manifest and lockfile. The root Makefile provides shared comma
 
 ## Technology direction
 
-The foundation uses React, TypeScript, Vite, TanStack Router, Tailwind CSS v4, shadcn/ui, FastAPI, Pydantic, and pytest. Document intelligence, persistence, and evaluation workflows will be introduced incrementally.
+The foundation uses React, TypeScript, Vite, TanStack Router, Tailwind CSS v4, shadcn/ui, FastAPI, Pydantic, and pytest. Document intelligence, evidence workflows, and evaluation continue to be introduced incrementally.
+
+### Document storage
+
+The ingestion service accepts PDF files only. It checks a case-insensitive `.pdf` filename, the `%PDF-` signature, and basic structural readability with pdfplumber. The default limits are 25 MiB (`MAX_FILE_SIZE_BYTES`) and 300 pages (`MAX_PDF_PAGES`). Empty, malformed, encrypted, or over-limit PDFs are rejected. Valid scanned or image-only PDFs are accepted. MIME type is advisory and does not prove the file format.
+
+Original bytes are stored unchanged under their SHA-256 digest in the local content-addressed store. `DOCUMENT_STORAGE_ROOT` selects its application-controlled root, which defaults to `~/.local/share/tenderdiff`; it must be outside the repository and not writable by untrusted users. Publication requires hard-link support on the root filesystem. Ingestion reuses a source document for the same tender and content hash when kind and amendment order agree; a different filename does not create a second logical document. Reusing the same bytes with conflicting metadata, or occupying an existing original/amendment-order slot with different bytes, is a conflict. Different tenders can refer to the same physical blob.
+
+The `app.parsing.parse_pdf` layer consumes a bounded stream, computes its own SHA-256, and parses those exact staged bytes without modifying the source PDF. Its canonical page text, source geometry, structured tables, and OCR requirement assessment are documented in [Page-level PDF parsing](docs/pdf-parsing.md). OCR requirement assessment does not run OCR. The parsing service stores deterministic, versioned artifacts and append-only terminal parse-run metadata in PostgreSQL. Trusted-local APIs expose ingestion, parsing, history, and verified artifact retrieval; see [Local document API](docs/document-api.md).
+
+The synchronous parsing service stores deterministic schema-versioned JSON artifacts in the same content-addressed local store and records append-only terminal execution metadata in PostgreSQL. The default serialized-artifact limit is 512 MiB, separate from the 25 MiB original-PDF limit. Back up the configured blob root together with PostgreSQL: parse-run rows reference artifacts by digest, while PostgreSQL does not contain the page text, character geometry, or table payloads. Restoring only one side can leave parse runs whose artifacts are missing or unreferenced blobs without run records.
+
+PDF structural validation does not establish malware safety, complete parseability, or semantic correctness. Complex or malicious PDFs may still consume substantial parser CPU or memory despite the file-size and page-count limits. The document API is trusted-local development functionality and is not authenticated or authorized by tender; before public exposure, add authentication, resource-level authorization, parser isolation, hard execution deadlines, deployment-level resource limits, and abuse controls. The filesystem and PostgreSQL do not share a transaction: a database failure or rollback can leave a valid, unreferenced blob, which is retained for safety. Abrupt termination can also leave staging files.
 
 ## License
 

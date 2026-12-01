@@ -8,6 +8,9 @@ from uuid import UUID, uuid4
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from app.parsing.config import configuration_fingerprint
+from app.parsing.models import ParserMetadata, ParsingStatus
+
 
 class DomainModel(BaseModel):
     """Immutable, strict base for domain values and snapshots."""
@@ -35,6 +38,44 @@ class SourceDocument(DomainModel):
     def validate_order(self) -> "SourceDocument":
         if self.kind == DocumentKind.ORIGINAL and self.amendment_order is not None:
             raise ValueError("Original documents cannot have amendment order")
+        return self
+
+
+class ParseRun(DomainModel):
+    """Immutable terminal execution record; its artifact has content identity."""
+
+    id: UUID = Field(default_factory=uuid4)
+    source_document_id: UUID
+    source_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    metadata: ParserMetadata
+    outcome: ParsingStatus
+    artifact_sha256: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
+    artifact_size_bytes: int | None = Field(default=None, gt=0)
+    started_at: datetime
+    finished_at: datetime
+    failure_code: str | None = None
+
+    @model_validator(mode="after")
+    def validate_outcome(self) -> "ParseRun":
+        if (
+            self.started_at.tzinfo is None
+            or self.started_at.utcoffset() is None
+            or self.finished_at.tzinfo is None
+            or self.finished_at.utcoffset() is None
+        ):
+            raise ValueError("Parse run timestamps must be timezone-aware")
+        if self.finished_at < self.started_at:
+            raise ValueError("Parse run finish must not precede start")
+        if (self.artifact_sha256 is None) != (self.artifact_size_bytes is None):
+            raise ValueError("Artifact identity and size must be present together")
+        if (self.outcome == ParsingStatus.FAILED) != (self.failure_code is not None):
+            raise ValueError("Failed outcomes require a failure code")
+        if self.outcome != ParsingStatus.FAILED and self.artifact_sha256 is None:
+            raise ValueError("Non-failed outcomes require an artifact")
+        if self.metadata.configuration_fingerprint != configuration_fingerprint(
+            self.metadata.configuration
+        ):
+            raise ValueError("Parser configuration fingerprint does not match its values")
         return self
 
 
@@ -261,6 +302,7 @@ __all__ = [
     "EvidenceSpan",
     "ExtractedFact",
     "OperationKind",
+    "ParseRun",
     "ProcurementValue",
     "RemoveRequirement",
     "Requirement",
