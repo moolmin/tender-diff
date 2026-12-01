@@ -38,6 +38,21 @@ from app.extraction.provider import (
 )
 
 
+@pytest.fixture(autouse=True)
+def isolate_llm_environment(monkeypatch: pytest.MonkeyPatch) -> None:
+    for name in (
+        "OPENAI_API_KEY",
+        "API_KEY",
+        "LLM_MODEL",
+        "LLM_REQUEST_TIMEOUT_SECONDS",
+        "LLM_RETRY_LIMIT",
+        "LLM_MAX_OUTPUT_TOKENS",
+        "LLM_MAX_PDF_SIZE_BYTES",
+        "LLM_MAX_TEXT_SIZE_BYTES",
+    ):
+        monkeypatch.delenv(name, raising=False)
+
+
 def settings(**values) -> LLMSettings:
     return LLMSettings(_env_file=None, model="gpt-6.1-terra", api_key="test-key", **values)
 
