@@ -74,22 +74,44 @@ OCR requirement detection is an assessment only; OCR execution is not implemente
 
 The synthetic comparison milestone is complete. The implementation milestone establishes native PDF as a provisional default based on architectural simplicity and limited synthetic evidence; it does not claim real-world superiority. Authoritative evidence verification, amendment reconciliation, the complete evaluation API, and the Experiments UI are deferred to later phases.
 
-### Phase 6 — Evidence & Reconciliation
+### Phase 6 — Evidence Verification & Amendment Reconciliation
 
-- [ ] Resolve candidate evidence references against immutable source documents
-- [ ] Implement deterministic source matching and evidence localization
-- [ ] Distinguish source matching from semantic correctness and procurement-domain validity
-- [ ] Persist source evidence, provenance, and lineage
-- [ ] Identify amendment operations and their targets; preserve unresolved targets
-- [ ] Apply amendments sequentially and reproducibly while preserving unaffected requirements
-- [ ] Detect conflicts and ambiguity; support human review and resolution
-- [ ] Reconstruct current tender state with traceable revision history
+Treat extraction outputs as unverified candidates. Independently resolve and match source evidence, assess semantic support within explicitly supported verification rules, and require an explicit acceptance decision before candidates can enter authoritative domain workflows.
+
+Source matching establishes that evidence exists at a traceable location; it does not establish semantic correctness, procurement-domain validity, or eligibility for amendment application. Preserve uncertainty and unsupported verification cases for human review rather than silently accepting or rejecting them.
+
+Reconstruct tender state from accepted baseline requirements and explicitly ordered amendment operations. Preserve unaffected requirements, historical revisions, evidence lineage, unresolved conflicts, and known limitations in document coverage.
+
+#### Phase 6A — Evidence Verification
+
+- [ ] Define versioned evidence verification contracts, outcomes, and trust boundaries
+- [ ] Resolve candidate evidence references against immutable source documents and specific parsing artifacts
+- [ ] Implement deterministic source matching and evidence localization while preserving ambiguous and unmatched outcomes
+- [ ] Implement bounded semantic verification rules and distinguish supported, contradicted, unsupported, and insufficient-context claims
+- [ ] Establish explicit candidate acceptance policies and human review decisions
+- [ ] Persist versioned verification results, source evidence, execution provenance, and review decisions
+
+#### Phase 6B — Amendment Reconciliation
+
+- [ ] Define reconciliation contracts, amendment ordering rules, application preconditions, and conflict outcomes
+- [ ] Initialize authoritative tender state from accepted original-document candidates
+- [ ] Resolve amendment operations and their targets while preserving ambiguous and unresolved targets
+- [ ] Apply amendments sequentially and reproducibly while preserving unaffected requirements and preventing duplicate application
+- [ ] Detect reconciliation conflicts and support explicit human review and resolution
+- [ ] Reconstruct current tender state with traceable revision history, evidence lineage, unresolved changes, and explicit document coverage limitations
+- [ ] Integrate reconciliation persistence and trusted-local verification and reconciliation APIs
+- [ ] Validate the integrated workflow using reproducible sequential amendment fixtures and critical failure cases
+
+Keep verification and reconciliation deterministic within supported rules and explicit review decisions. Do not introduce additional LLM-based verification, fuzzy matching, or infrastructure without a demonstrated requirement.
 
 ### Phase 7 — Analysis Engine
 
-- [ ] Identify material changes
+Derive change intelligence from authoritative tender state, accepted amendment operations, and traceable evidence lineage. Distinguish confirmed changes from unresolved proposals and conflicts. Treat summaries and action items as derived outputs, not authoritative procurement facts.
+
+- [ ] Identify and classify material changes
 - [ ] Generate evidence-backed change summaries
 - [ ] Derive actionable change items
+- [ ] Preserve uncertainty, unresolved changes, and evidence references in analysis outputs
 
 ### Phase 8 — Product Experience
 
@@ -98,8 +120,11 @@ The synthetic comparison milestone is complete. The implementation milestone est
 - [ ] Display current tender state
 - [ ] Implement amendment timeline
 - [ ] Implement evidence inspector
-- [ ] Display review states and action items
+- [ ] Display verification outcomes, unresolved changes, and document coverage limitations
+- [ ] Implement human review and conflict resolution workflows
+- [ ] Display evidence-backed change summaries and action items
 - [ ] Handle loading, empty, and error states
+- [ ] Validate critical user workflows and responsive layouts in a browser
 
 ### Phase 9 — Evaluation & Reliability
 
@@ -112,6 +137,7 @@ Phase 9 extends the Phase 5B harness into a future Experiments workspace with tw
 - [ ] Expose both evaluation modes through a complete evaluation API and Experiments UI with side-by-side metrics and test case results
 - [ ] Show expected outputs, evidence references, reconciliation history, and failure analysis alongside results
 - [ ] Export reproducible evaluation results with dataset, method, version, and limitation details
+- [ ] Evaluate automatic acceptance accuracy, false acceptance rates, review burden, conflict detection, and preservation of unaffected requirements
 
 #### Deferred Validation — Real-World Comparative Extraction
 
