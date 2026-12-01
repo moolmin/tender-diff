@@ -14,6 +14,7 @@ from openai.lib._pydantic import to_strict_json_schema
 from pydantic import TypeAdapter, ValidationError
 
 from app.extraction.evaluation import (
+    EVALUATOR_REVISION,
     EvaluationDataset,
     EvaluationError,
     evaluate_case,
@@ -436,7 +437,7 @@ def run_experiment(
         "dataset_schema_version": dataset.dataset_schema_version,
         "dataset_fingerprint": dataset_fingerprint(dataset),
         "repository": repository_metadata(),
-        "evaluator_revision": "evaluation-v1",
+        "evaluator_revision": EVALUATOR_REVISION,
         "prompt_version": PROMPT_VERSION,
         "provider_schema_fingerprint": PROVIDER_SCHEMA_FINGERPRINT,
         "serialization_version": SERIALIZATION_VERSION,

@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from app.extraction.evaluation import EvaluationDataset, load_dataset
+from app.extraction.evaluation import EVALUATOR_REVISION, EvaluationDataset, load_dataset
 from app.extraction.experiment import (
     PROMPT_VERSION,
     PROVIDER_SCHEMA_FINGERPRINT,
@@ -144,6 +144,7 @@ def test_offline_runner_records_paired_outputs_and_metrics_without_live_calls(
     )
     assert result["attempted_requests"] == 0
     assert result["schema_version"] == "2"
+    assert result["evaluator_revision"] == EVALUATOR_REVISION
     assert result["provider_schema_fingerprint"] == PROVIDER_SCHEMA_FINGERPRINT
     assert result["aggregate"]["native_pdf"]["succeeded"] == 1
     assert result["aggregate"]["parsed_document"]["succeeded"] == 1
@@ -173,6 +174,19 @@ def test_offline_runner_records_paired_outputs_and_metrics_without_live_calls(
     assert [r["input_fingerprint"] for r in changed_result["records"]] == [
         r["input_fingerprint"] for r in result["records"]
     ]
+
+
+def test_runner_artifact_uses_current_evaluator_revision() -> None:
+    dataset = load_dataset(PDF_DATASET)
+    result = run_experiment(
+        dataset,
+        PDF_DATASET,
+        FakeExtractionProvider(OriginalDocumentExtraction()),
+        strategies=("native_pdf",),
+        case_ids=(dataset.cases[0].case_id,),
+    )
+
+    assert result["evaluator_revision"] == EVALUATOR_REVISION == "evaluation-v2"
 
 
 def test_runner_records_cached_and_reasoning_token_usage() -> None:
