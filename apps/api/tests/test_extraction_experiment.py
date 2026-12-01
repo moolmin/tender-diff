@@ -226,6 +226,33 @@ def test_provider_configuration_failure_is_recorded_without_inference() -> None:
     assert aggregate["f1"] is None
 
 
+def test_experiment_stops_after_authentication_failure() -> None:
+    dataset = load_dataset(PDF_DATASET)
+
+    class FailingProvider:
+        calls = 0
+
+        def extract(self, request):
+            self.calls += 1
+            from app.extraction.provider import ExtractionProviderError
+
+            raise ExtractionProviderError("authentication_failed")
+
+    provider = FailingProvider()
+    result = run_experiment(
+        dataset,
+        PDF_DATASET,
+        provider,
+        strategies=("native_pdf",),
+        case_ids=(dataset.cases[0].case_id, dataset.cases[1].case_id),
+        max_requests=2,
+        live=True,
+    )
+    assert provider.calls == result["attempted_requests"] == 1
+    assert [item["outcome"] for item in result["records"]] == ["failed", "not_attempted"]
+    assert result["records"][0]["failure_stage"] == "provider_request"
+
+
 def test_output_parent_is_created_before_cli_execution(tmp_path, monkeypatch) -> None:
     from app.extraction import experiment
 

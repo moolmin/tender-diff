@@ -40,8 +40,10 @@ from app.extraction.models import (
 class ExtractionProviderError(Exception):
     """Sanitized terminal provider failure with a stable category."""
 
-    def __init__(self, code: str):
+    def __init__(self, code: str, *, stage: str | None = None, errors: list | None = None):
         self.code = code
+        self.stage = stage or "provider_request"
+        self.errors = errors or []
         super().__init__(code)
 
 
@@ -57,17 +59,17 @@ class ExtractionRequestError(ExtractionProviderError):
 
 class ExtractionRefusalError(ExtractionProviderError):
     def __init__(self):
-        super().__init__("model_refusal")
+        super().__init__("model_refusal", stage="response_parsing")
 
 
 class ExtractionIncompleteError(ExtractionProviderError):
     def __init__(self):
-        super().__init__("incomplete_response")
+        super().__init__("incomplete_response", stage="response_parsing")
 
 
 class ExtractionOutputError(ExtractionProviderError):
-    def __init__(self):
-        super().__init__("invalid_structured_output")
+    def __init__(self, stage: str, errors: list | None = None):
+        super().__init__("invalid_structured_output", stage=stage, errors=errors)
 
 
 class LLMSettings(BaseSettings):
@@ -198,7 +200,10 @@ class _ProviderOutput(BaseModel):
     def to_contract(self) -> ExtractionOutput:
         if self.document_kind == "original":
             if self.proposals or self.instructions:
-                raise ValueError("Unexpected fields for original extraction")
+                raise ExtractionOutputError(
+                    "cross_field_validation",
+                    [{"code": "original_unexpected_amendment_fields", "path": []}],
+                )
             return _OUTPUT_ADAPTER.validate_python(
                 {
                     "document_kind": self.document_kind,
@@ -207,7 +212,10 @@ class _ProviderOutput(BaseModel):
                 }
             )
         if self.metadata or self.requirements:
-            raise ValueError("Unexpected fields for amendment extraction")
+            raise ExtractionOutputError(
+                "cross_field_validation",
+                [{"code": "amendment_unexpected_original_fields", "path": []}],
+            )
         return _OUTPUT_ADAPTER.validate_python(
             {
                 "document_kind": self.document_kind,
@@ -230,6 +238,59 @@ def _proposal_values(proposal: _ProviderProposal) -> dict:
 
 
 _OUTPUT_ADAPTER = TypeAdapter(ExtractionOutput)
+
+_SAFE_VALIDATION_CODES = {
+    "Only extracted candidates have an extracted value": "candidate_status_value_invariant",
+    "Uncertain candidates require an issue description": "candidate_uncertainty_requires_issue",
+    "Addition proposals require a proposed value": "amendment_addition_requires_value",
+    "Update proposals require a proposed value": "amendment_update_requires_value",
+    "Removal proposals cannot have a proposed value": "amendment_removal_value_forbidden",
+    "Clarification and unresolved proposals require an issue description": (
+        "amendment_uncertainty_requires_issue"
+    ),
+    "Unresolved intent cannot assert previous or proposed values": (
+        "unresolved_amendment_values_forbidden"
+    ),
+}
+_SAFE_PATH_FIELDS = {
+    "original",
+    "amendment",
+    "document_kind",
+    "metadata",
+    "requirements",
+    "proposals",
+    "instructions",
+    "category",
+    "name",
+    "status",
+    "extracted_value",
+    "evidence",
+    "issue",
+    "page_number",
+    "quote",
+    "section_hint",
+    "table_context",
+    "intent",
+    "target_description",
+    "target_quote",
+    "previous_value",
+    "proposed_value",
+}
+
+
+def _safe_validation_errors(exc: ValidationError) -> list[dict]:
+    return [
+        {
+            "code": _SAFE_VALIDATION_CODES.get(
+                str(item.get("ctx", {}).get("error", "")), item["type"]
+            ),
+            "path": [
+                part if isinstance(part, int) else part if part in _SAFE_PATH_FIELDS else "[key]"
+                for part in item["loc"]
+            ],
+        }
+        for item in exc.errors()
+    ]
 
 
 class OpenAIExtractionProvider:
@@ -303,8 +364,8 @@ class OpenAIExtractionProvider:
             raise ExtractionProviderError("provider_failure") from None
         except APIStatusError:
             raise ExtractionProviderError("provider_failure") from None
-        except ValidationError:
-            raise ExtractionOutputError() from None
+        except ValidationError as exc:
+            raise ExtractionOutputError("schema_validation", _safe_validation_errors(exc)) from None
 
         duration = time.monotonic() - started
         if response.status == "incomplete":
@@ -319,11 +380,17 @@ class OpenAIExtractionProvider:
             )
             if refusal:
                 raise ExtractionRefusalError()
-            raise ExtractionOutputError()
+            raise ExtractionOutputError("response_parsing")
         try:
             output = parsed.to_contract()
-        except (ValidationError, ValueError, AttributeError):
-            raise ExtractionOutputError() from None
+        except ValidationError as exc:
+            raise ExtractionOutputError(
+                "cross_field_validation", _safe_validation_errors(exc)
+            ) from None
+        except (ValueError, AttributeError):
+            raise ExtractionOutputError(
+                "cross_field_validation", [{"code": "contract_mapping_failure", "path": []}]
+            ) from None
         usage = response.usage
         return ExtractionResult(
             output=output,

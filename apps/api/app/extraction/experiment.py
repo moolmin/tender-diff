@@ -244,6 +244,7 @@ def run_experiment(
         raise ExperimentError("real_world_annotations_not_reviewed_or_partial")
     records = []
     request_count = 0
+    stop_after_failure = False
     for case_index, case in enumerate(selected):
         for strategy in strategies if case_index % 2 == 0 else reversed(strategies):
             base = {
@@ -270,12 +271,20 @@ def run_experiment(
                 "reasoning_tokens": None,
                 "total_tokens": None,
                 "failure": None,
+                "failure_stage": None,
+                "validation_errors": [],
             }
             total_started = time.monotonic()
             preparation_started = time.monotonic()
             if live and preflight_failure:
                 record.update(outcome="failed", failure=preflight_failure)
                 record["total_duration_seconds"] = time.monotonic() - total_started
+                record["evaluation"] = evaluate_case(case, None, outcome="failed")
+                records.append(record)
+                continue
+            if stop_after_failure:
+                record.update(outcome="not_attempted", failure="stopped_after_experiment_failure")
+                record["total_duration_seconds"] = 0.0
                 record["evaluation"] = evaluate_case(case, None, outcome="failed")
                 records.append(record)
                 continue
@@ -342,6 +351,20 @@ def run_experiment(
                     else str(exc)
                 )
                 record.update(outcome="failed", failure=code)
+                if isinstance(exc, ExtractionProviderError):
+                    record["failure_stage"] = exc.stage
+                    record["validation_errors"] = exc.errors
+                    if exc.code in {
+                        "authentication_failed",
+                        "authorization_failed",
+                        "api_key_required",
+                        "model_required",
+                        "provider_timeout",
+                        "network_failure",
+                        "provider_failure",
+                        "quota_exhausted",
+                    }:
+                        stop_after_failure = True
             except Exception:
                 record.update(outcome="failed", failure="unexpected_failure")
             record["total_duration_seconds"] = time.monotonic() - total_started

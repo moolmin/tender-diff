@@ -28,6 +28,7 @@ from app.extraction.provider import (
     _ProviderCandidate,
     _ProviderOutput,
     _ProviderProposal,
+    _safe_validation_errors,
 )
 
 
@@ -267,10 +268,32 @@ def test_structurally_invalid_provider_candidate_fails_domain_validation() -> No
     )
     client = Mock()
     client.responses.parse.return_value = response(parsed=malformed)
-    with pytest.raises(ExtractionOutputError):
+    with pytest.raises(ExtractionOutputError) as error:
         provider(client).extract(
             ExtractionRequest(instructions="Extract.", input=TextExtractionInput(text="source"))
         )
+    assert error.value.stage == "cross_field_validation"
+    assert error.value.errors == [
+        {"code": "candidate_status_value_invariant", "path": ["original", "metadata", 0]}
+    ]
+    assert all(set(item) == {"code", "path"} for item in error.value.errors)
+
+
+def test_validation_diagnostics_sanitize_unknown_provider_keys() -> None:
+    with pytest.raises(ValidationError) as error:
+        _ProviderOutput.model_validate(
+            {
+                "document_kind": "original",
+                "metadata": [],
+                "requirements": [],
+                "proposals": [],
+                "instructions": [],
+                "untrusted provider text": "must not be recorded",
+            }
+        )
+    diagnostics = _safe_validation_errors(error.value)
+    assert diagnostics == [{"code": "extra_forbidden", "path": ["[key]"]}]
+    assert "must not be recorded" not in str(diagnostics)
 
 
 def test_provider_output_contract_accepts_absence_and_ambiguous_candidates() -> None:
@@ -362,7 +385,7 @@ def test_provider_output_contract_enforces_uncertainty_and_amendment_invariants(
         instructions=[],
     )
     assert valid_amendment.to_contract().proposals[0].intent == "update"
-    with pytest.raises(ValueError, match="Unexpected fields for amendment"):
+    with pytest.raises(ExtractionOutputError) as error:
         _ProviderOutput(
             document_kind="amendment",
             metadata=[
@@ -379,6 +402,7 @@ def test_provider_output_contract_enforces_uncertainty_and_amendment_invariants(
             proposals=[],
             instructions=[],
         ).to_contract()
+    assert error.value.errors == [{"code": "amendment_unexpected_original_fields", "path": []}]
 
 
 def test_provider_sanitizes_sdk_errors_and_does_not_swallow_programming_errors() -> None:
