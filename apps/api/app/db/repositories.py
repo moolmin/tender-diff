@@ -240,7 +240,9 @@ class SourceDocumentRepository:
         row = self.session.get(SourceDocumentRecord, document_id)
         return _document_domain(row) if row else None
 
-    def list_for_tender(self, tender_id: UUID) -> tuple[SourceDocument, ...]:
+    def list_for_tender(
+        self, tender_id: UUID, *, limit: int = 20, offset: int = 0
+    ) -> tuple[SourceDocument, ...]:
         rows = self.session.scalars(
             select(SourceDocumentRecord)
             .where(SourceDocumentRecord.tender_id == tender_id)
@@ -249,6 +251,8 @@ class SourceDocumentRepository:
                 SourceDocumentRecord.amendment_order.nulls_last(),
                 SourceDocumentRecord.id,
             )
+            .limit(limit)
+            .offset(offset)
         )
         return tuple(_document_domain(row) for row in rows)
 
@@ -283,11 +287,15 @@ class DocumentParseRunRepository:
         row = self.session.get(DocumentParseRunRecord, run_id)
         return self._domain(row) if row else None
 
-    def history(self, source_document_id: UUID) -> tuple[ParseRun, ...]:
+    def history(
+        self, source_document_id: UUID, *, limit: int = 20, offset: int = 0
+    ) -> tuple[ParseRun, ...]:
         rows = self.session.scalars(
             select(DocumentParseRunRecord)
             .where(DocumentParseRunRecord.source_document_id == source_document_id)
             .order_by(DocumentParseRunRecord.started_at, DocumentParseRunRecord.id)
+            .limit(limit)
+            .offset(offset)
         )
         return tuple(self._domain(row) for row in rows)
 

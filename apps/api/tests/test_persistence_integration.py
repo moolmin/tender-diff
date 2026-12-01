@@ -11,11 +11,13 @@ from uuid import UUID, uuid4
 import pytest
 from alembic import command
 from alembic.config import Config
+from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, inspect, select, text
 from sqlalchemy.engine import make_url
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, sessionmaker
 
+from app.api.config import DocumentAPISettings
 from app.db.config import get_database_settings
 from app.db.models import (
     AcceptedFactEvidence,
@@ -24,6 +26,7 @@ from app.db.models import (
     AmendmentOperationRecord,
     ChangeEvidence,
     ChangeRecordORM,
+    DocumentParseRunRecord,
     EvidenceSpanRecord,
     ExtractedFactEvidence,
     ExtractedFactRecord,
@@ -57,7 +60,7 @@ from app.documents.ingestion import (
     LogicalDocumentConflictError,
     TenderNotFoundError,
 )
-from app.documents.storage import BlobStorageError, LocalBlobStorage
+from app.documents.storage import BlobNotFoundError, BlobStorageError, LocalBlobStorage
 from app.documents.validation import InvalidPDFError
 from app.domain.models import (
     AcceptedFact,
@@ -77,6 +80,7 @@ from app.domain.models import (
     UpdateRequirement,
     VerificationResult,
 )
+from app.main import create_app
 from app.parsing.config import ParsingConfig
 from app.parsing.models import (
     ParsedDocument,
@@ -223,6 +227,379 @@ def test_parse_orchestration_persists_repeated_runs_and_reloads_artifact(
     artifact_path.write_bytes(b"corrupt")
     with pytest.raises(ParseArtifactIntegrityError):
         service.load_run(first.run.id)
+
+
+def test_http_document_parse_history_and_verified_artifact_end_to_end(
+    migrated_schema, tmp_path, pdf_factory, monkeypatch
+) -> None:
+    engine, _ = migrated_schema
+    factory = sessionmaker(engine, class_=Session, expire_on_commit=False)
+    monkeypatch.setattr("app.api.router.get_session_factory", lambda: factory)
+    monkeypatch.setenv("DOCUMENT_STORAGE_ROOT", str(tmp_path))
+    source_bytes = pdf_factory(text="HTTP procurement deadline")
+    tender_id = uuid4()
+    with factory.begin() as session:
+        TenderRepository(session).add(
+            Tender(id=tender_id, title="HTTP API tender", created_at=datetime.now(UTC))
+        )
+
+    application = create_app(DocumentAPISettings(enabled=True, artifact_limit_bytes=2_000_000))
+    headers = {"host": "localhost:8000"}
+    with TestClient(application, client=("127.0.0.1", 50000)) as client:
+        missing_tender = client.post(
+            f"/api/tenders/{uuid4()}/documents",
+            headers=headers,
+            files={"file": ("missing.pdf", source_bytes, "application/pdf")},
+            data={"kind": "original"},
+        )
+        assert missing_tender.status_code == 404
+        assert not (tmp_path / "blobs").exists()
+
+        upload = client.post(
+            f"/api/tenders/{tender_id}/documents",
+            headers=headers,
+            files={"file": ("original.pdf", source_bytes, "application/pdf")},
+            data={"kind": "original"},
+        )
+        assert upload.status_code == 201
+        document = upload.json()
+        storage = LocalBlobStorage(tmp_path)
+        with storage.open(document["content_sha256"]) as original:
+            assert original.read() == source_bytes
+
+        duplicate = client.post(
+            f"/api/tenders/{tender_id}/documents",
+            headers=headers,
+            files={"file": ("renamed.pdf", source_bytes, "application/pdf")},
+            data={"kind": "original"},
+        )
+        assert duplicate.status_code == 200
+        assert duplicate.json()["id"] == document["id"]
+
+        conflict = client.post(
+            f"/api/tenders/{tender_id}/documents",
+            headers=headers,
+            files={"file": ("conflict.pdf", source_bytes, "application/pdf")},
+            data={"kind": "amendment", "amendment_order": "1"},
+        )
+        assert conflict.status_code == 409
+
+        amendment_bytes = pdf_factory(text="Amended procurement deadline")
+        amendment = client.post(
+            f"/api/tenders/{tender_id}/documents",
+            headers=headers,
+            files={"file": ("amendment-1.pdf", amendment_bytes, "application/pdf")},
+            data={"kind": "amendment", "amendment_order": "1"},
+        )
+        assert amendment.status_code == 201
+        documents = client.get(f"/api/tenders/{tender_id}/documents", headers=headers)
+        assert [row["id"] for row in documents.json()] == [document["id"], amendment.json()["id"]]
+
+        first = client.post(f"/api/documents/{document['id']}/parse-runs", headers=headers)
+        second = client.post(f"/api/documents/{document['id']}/parse-runs", headers=headers)
+        assert first.status_code == second.status_code == 201
+        assert first.json()["id"] != second.json()["id"]
+        assert first.json()["outcome"] == "success"
+
+        history = client.get(
+            f"/api/documents/{document['id']}/parse-runs?limit=1&offset=0", headers=headers
+        )
+        assert history.status_code == 200
+        assert len(history.json()) == 1
+        assert history.json()[0]["id"] == first.json()["id"]
+        details = client.get(f"/api/documents/{document['id']}", headers=headers)
+        assert "pages" not in details.json()
+
+        artifact = client.get(f"/api/parse-runs/{first.json()['id']}/artifact", headers=headers)
+        assert artifact.status_code == 200
+        assert artifact.headers["content-type"].startswith(
+            "application/vnd.tenderdiff.parsed-document+json"
+        )
+        digest = first.json()["artifact_sha256"]
+        with storage.open(digest) as stored:
+            assert artifact.content == stored.read()
+        assert second.json()["artifact_sha256"] == digest
+
+        artifact_path = tmp_path / "blobs" / digest[:2] / digest[2:4] / digest
+        artifact_path.chmod(0o644)
+        artifact_path.write_bytes(b"corrupt")
+        corrupted = client.get(f"/api/parse-runs/{second.json()['id']}/artifact", headers=headers)
+        assert corrupted.status_code == 409
+        assert corrupted.json()["error"]["code"] == "artifact_unavailable"
+
+        missing_blob_document = SourceDocument(
+            tender_id=tender_id,
+            kind=DocumentKind.AMENDMENT,
+            filename="missing-blob.pdf",
+            content_sha256="a" * 64,
+            amendment_order=2,
+        )
+        with factory.begin() as session:
+            SourceDocumentRepository(session).add(missing_blob_document)
+        failed = client.post(
+            f"/api/documents/{missing_blob_document.id}/parse-runs", headers=headers
+        )
+        assert failed.status_code == 201
+        assert failed.json()["outcome"] == "failed"
+        assert failed.json()["failure_code"] == "source_blob_missing"
+        unavailable = client.get(f"/api/parse-runs/{failed.json()['id']}/artifact", headers=headers)
+        assert unavailable.status_code == 409
+
+
+def test_http_upload_rejects_encrypted_and_oversized_without_publishing(
+    migrated_schema, tmp_path, pdf_factory, monkeypatch
+) -> None:
+    engine, _ = migrated_schema
+    factory = sessionmaker(engine, class_=Session, expire_on_commit=False)
+    monkeypatch.setattr("app.api.router.get_session_factory", lambda: factory)
+    monkeypatch.setenv("DOCUMENT_STORAGE_ROOT", str(tmp_path))
+    exact_pdf = pdf_factory(text="Exact file boundary")
+    encrypted_pdf = pdf_factory(password="secret")
+    exact_pdf += b" " * max(0, len(encrypted_pdf) - len(exact_pdf))
+    monkeypatch.setenv("MAX_FILE_SIZE_BYTES", str(len(exact_pdf)))
+    tender_id, oversized_tender_id = uuid4(), uuid4()
+    with factory.begin() as session:
+        TenderRepository(session).add(
+            Tender(id=tender_id, title="Upload boundary tender", created_at=datetime.now(UTC))
+        )
+        TenderRepository(session).add(
+            Tender(
+                id=oversized_tender_id,
+                title="Oversized upload tender",
+                created_at=datetime.now(UTC),
+            )
+        )
+
+    application = create_app(DocumentAPISettings(enabled=True))
+    headers = {"host": "localhost:8000"}
+    with TestClient(application, client=("127.0.0.1", 50000)) as client:
+        accepted = client.post(
+            f"/api/tenders/{tender_id}/documents",
+            headers=headers,
+            files={"file": ("exact.pdf", exact_pdf, "application/pdf")},
+            data={"kind": "original"},
+        )
+        assert accepted.status_code == 201
+
+        encrypted = client.post(
+            f"/api/tenders/{tender_id}/documents",
+            headers=headers,
+            files={"file": ("encrypted.pdf", encrypted_pdf, "application/pdf")},
+            data={"kind": "original"},
+        )
+        assert encrypted.status_code == 422
+        assert encrypted.json()["error"]["code"] == "invalid_pdf"
+
+        oversized_pdf = exact_pdf + b"x"
+        oversized = client.post(
+            f"/api/tenders/{oversized_tender_id}/documents",
+            headers=headers,
+            files={"file": ("oversized.pdf", oversized_pdf, "application/pdf")},
+            data={"kind": "original"},
+        )
+        assert oversized.status_code == 413
+        assert oversized.json()["error"]["code"] == "file_too_large"
+
+    storage = LocalBlobStorage(tmp_path)
+    for invalid_pdf in (encrypted_pdf, oversized_pdf):
+        digest = hashlib.sha256(invalid_pdf).hexdigest()
+        with pytest.raises(BlobNotFoundError):
+            storage.open(digest)
+    with factory() as session:
+        assert len(SourceDocumentRepository(session).list_for_tender(tender_id)) == 1
+
+
+def test_http_image_only_pdf_is_accepted(
+    migrated_schema, tmp_path, pdf_factory, monkeypatch
+) -> None:
+    engine, _ = migrated_schema
+    factory = sessionmaker(engine, class_=Session, expire_on_commit=False)
+    monkeypatch.setattr("app.api.router.get_session_factory", lambda: factory)
+    monkeypatch.setenv("DOCUMENT_STORAGE_ROOT", str(tmp_path))
+    tender_id = uuid4()
+    with factory.begin() as session:
+        TenderRepository(session).add(
+            Tender(id=tender_id, title="Image-only tender", created_at=datetime.now(UTC))
+        )
+    image_pdf = pdf_factory(image_only=True)
+    with TestClient(
+        create_app(DocumentAPISettings(enabled=True)), client=("127.0.0.1", 50000)
+    ) as client:
+        response = client.post(
+            f"/api/tenders/{tender_id}/documents",
+            headers={"host": "localhost:8000"},
+            files={"file": ("scan.pdf", image_pdf, "application/pdf")},
+            data={"kind": "original"},
+        )
+    assert response.status_code == 201
+
+
+def test_http_artifact_limit_includes_exact_size_and_rejects_one_byte_less(
+    migrated_schema, tmp_path, pdf_factory, monkeypatch
+) -> None:
+    engine, _ = migrated_schema
+    factory = sessionmaker(engine, class_=Session, expire_on_commit=False)
+    monkeypatch.setattr("app.api.router.get_session_factory", lambda: factory)
+    monkeypatch.setenv("DOCUMENT_STORAGE_ROOT", str(tmp_path))
+    tender_id = uuid4()
+    with factory.begin() as session:
+        TenderRepository(session).add(
+            Tender(id=tender_id, title="Artifact limit tender", created_at=datetime.now(UTC))
+        )
+    with TestClient(
+        create_app(DocumentAPISettings(enabled=True, artifact_limit_bytes=2_000_000)),
+        client=("127.0.0.1", 50000),
+    ) as client:
+        upload = client.post(
+            f"/api/tenders/{tender_id}/documents",
+            headers={"host": "localhost:8000"},
+            files={
+                "file": ("source.pdf", pdf_factory(text="Artifact boundary"), "application/pdf")
+            },
+            data={"kind": "original"},
+        )
+        run = client.post(
+            f"/api/documents/{upload.json()['id']}/parse-runs",
+            headers={"host": "localhost:8000"},
+        )
+        assert upload.status_code == run.status_code == 201
+        run_id = run.json()["id"]
+        artifact_size = run.json()["artifact_size_bytes"]
+
+    exact_app = create_app(DocumentAPISettings(enabled=True, artifact_limit_bytes=artifact_size))
+    with TestClient(exact_app, client=("127.0.0.1", 50000)) as client:
+        exact = client.get(f"/api/parse-runs/{run_id}/artifact", headers={"host": "localhost:8000"})
+    assert exact.status_code == 200
+    assert len(exact.content) == artifact_size
+
+    short_app = create_app(
+        DocumentAPISettings(enabled=True, artifact_limit_bytes=artifact_size - 1)
+    )
+    with TestClient(short_app, client=("127.0.0.1", 50000)) as client:
+        short = client.get(f"/api/parse-runs/{run_id}/artifact", headers={"host": "localhost:8000"})
+    assert short.status_code == 409
+    assert short.json()["error"]["code"] == "artifact_unavailable"
+
+
+def test_http_artifact_rejects_unsupported_schema_and_inconsistent_metadata(
+    migrated_schema, tmp_path, pdf_factory, monkeypatch
+) -> None:
+    engine, _ = migrated_schema
+    factory = sessionmaker(engine, class_=Session, expire_on_commit=False)
+    monkeypatch.setattr("app.api.router.get_session_factory", lambda: factory)
+    monkeypatch.setenv("DOCUMENT_STORAGE_ROOT", str(tmp_path))
+    tender_id = uuid4()
+    with factory.begin() as session:
+        TenderRepository(session).add(
+            Tender(id=tender_id, title="Artifact integrity tender", created_at=datetime.now(UTC))
+        )
+    storage = LocalBlobStorage(tmp_path)
+    headers = {"host": "localhost:8000"}
+    with TestClient(
+        create_app(DocumentAPISettings(enabled=True, artifact_limit_bytes=2_000_000)),
+        client=("127.0.0.1", 50000),
+    ) as client:
+        upload = client.post(
+            f"/api/tenders/{tender_id}/documents",
+            headers=headers,
+            files={"file": ("source.pdf", pdf_factory(text="Integrity checks"), "application/pdf")},
+            data={"kind": "original"},
+        )
+        run = client.post(f"/api/documents/{upload.json()['id']}/parse-runs", headers=headers)
+        assert upload.status_code == run.status_code == 201
+        run_id = UUID(run.json()["id"])
+
+        artifact = client.get(f"/api/parse-runs/{run_id}/artifact", headers=headers)
+        artifact_json = json.loads(artifact.content)
+
+        def replace_recorded_artifact(content: bytes) -> None:
+            stored = storage.store(io.BytesIO(content), max_bytes=2_000_000)
+            with factory.begin() as session:
+                record = session.get(DocumentParseRunRecord, run_id)
+                assert record is not None
+                record.artifact_sha256 = stored.sha256
+                record.artifact_size_bytes = stored.size_bytes
+
+        artifact_json["metadata"]["artifact_schema_version"] = "999"
+        replace_recorded_artifact(
+            json.dumps(artifact_json, separators=(",", ":"), sort_keys=True).encode()
+        )
+        unsupported = client.get(f"/api/parse-runs/{run_id}/artifact", headers=headers)
+        assert unsupported.status_code == 409
+        assert unsupported.json()["error"]["code"] == "artifact_unavailable"
+
+        artifact_json["metadata"]["artifact_schema_version"] = "2"
+        artifact_json["source_sha256"] = "f" * 64
+        replace_recorded_artifact(
+            json.dumps(artifact_json, separators=(",", ":"), sort_keys=True).encode()
+        )
+        inconsistent = client.get(f"/api/parse-runs/{run_id}/artifact", headers=headers)
+        assert inconsistent.status_code == 409
+        assert inconsistent.json()["error"]["code"] == "artifact_unavailable"
+
+
+def test_http_exact_total_request_body_boundary(
+    migrated_schema, tmp_path, pdf_factory, monkeypatch
+) -> None:
+    engine, _ = migrated_schema
+    factory = sessionmaker(engine, class_=Session, expire_on_commit=False)
+    monkeypatch.setattr("app.api.router.get_session_factory", lambda: factory)
+    monkeypatch.setenv("DOCUMENT_STORAGE_ROOT", str(tmp_path))
+
+    def multipart(pdf_bytes: bytes, boundary: str) -> bytes:
+        return (
+            (
+                f'--{boundary}\r\nContent-Disposition: form-data; name="kind"\r\n\r\n'
+                "original\r\n"
+                f'--{boundary}\r\nContent-Disposition: form-data; name="file"; '
+                'filename="source.pdf"\r\nContent-Type: application/pdf\r\n\r\n'
+            ).encode()
+            + pdf_bytes
+            + f"\r\n--{boundary}--\r\n".encode()
+        )
+
+    first_tender, second_tender = uuid4(), uuid4()
+    with factory.begin() as session:
+        TenderRepository(session).add(
+            Tender(id=first_tender, title="Exact request tender", created_at=datetime.now(UTC))
+        )
+        TenderRepository(session).add(
+            Tender(id=second_tender, title="Rejected request tender", created_at=datetime.now(UTC))
+        )
+    exact_pdf = pdf_factory(text="Exact request body")
+    exact_body = multipart(exact_pdf, "exact-boundary")
+    exact_app = create_app(
+        DocumentAPISettings(enabled=True, request_body_limit_bytes=len(exact_body))
+    )
+    with TestClient(exact_app, client=("127.0.0.1", 50000)) as client:
+        accepted = client.post(
+            f"/api/tenders/{first_tender}/documents",
+            headers={
+                "host": "localhost:8000",
+                "content-type": "multipart/form-data; boundary=exact-boundary",
+            },
+            content=exact_body,
+        )
+    assert accepted.status_code == 201
+
+    rejected_pdf = pdf_factory(text="Over request body limit")
+    rejected_body = multipart(rejected_pdf, "rejected-boundary")
+    rejected_app = create_app(
+        DocumentAPISettings(enabled=True, request_body_limit_bytes=len(rejected_body) - 1)
+    )
+    with TestClient(rejected_app, client=("127.0.0.1", 50000)) as client:
+        rejected = client.post(
+            f"/api/tenders/{second_tender}/documents",
+            headers={
+                "host": "localhost:8000",
+                "content-type": "multipart/form-data; boundary=rejected-boundary",
+            },
+            content=rejected_body,
+        )
+    assert rejected.status_code == 413
+    assert rejected.json()["error"]["code"] == "request_too_large"
+    with pytest.raises(BlobNotFoundError):
+        LocalBlobStorage(tmp_path).open(hashlib.sha256(rejected_pdf).hexdigest())
 
 
 def test_missing_original_blob_is_recorded_as_failed_run(migrated_schema, tmp_path) -> None:

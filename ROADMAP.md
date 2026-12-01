@@ -51,6 +51,7 @@ TenderDiff is developed incrementally, with an emphasis on reliable procurement 
 - [x] Extract page-level document content
 - [x] Preserve structured table content and detect probable OCR requirements
 - [x] Persist versioned document parsing results
+- [x] Expose document ingestion and parsing endpoints for trusted local development
 - [ ] Implement structured LLM extraction
 - [ ] Normalize tender requirements
 

@@ -1,10 +1,17 @@
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from threading import BoundedSemaphore
 from typing import Literal
 
 from fastapi import FastAPI
+from fastapi.exceptions import RequestValidationError
 from pydantic import BaseModel
+from starlette.exceptions import HTTPException as StarletteHTTPException
+from starlette.responses import JSONResponse
 
+from app.api.config import DocumentAPISettings
+from app.api.router import APIError, create_document_router
+from app.api.security import DocumentAPIBoundary
 from app.db.session import dispose_database_engine
 
 
@@ -18,9 +25,61 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     dispose_database_engine()
 
 
-app = FastAPI(title="TenderDiff API", version="0.0.0", lifespan=lifespan)
+def create_app(settings: DocumentAPISettings | None = None) -> FastAPI:
+    api_settings = settings or DocumentAPISettings()
+    app = FastAPI(
+        title="TenderDiff API",
+        version="0.0.0",
+        lifespan=lifespan,
+        description=(
+            "Document processing endpoints are trusted-local development tools. "
+            "They do not provide authentication or tender-level authorization."
+        ),
+    )
+
+    @app.exception_handler(APIError)
+    async def handle_api_error(_, exc: APIError):
+        return JSONResponse(
+            {"error": {"code": exc.code, "message": exc.message}}, status_code=exc.status
+        )
+
+    @app.exception_handler(RequestValidationError)
+    async def handle_validation_error(_, exc: RequestValidationError):
+        return JSONResponse(
+            {"error": {"code": "validation_error", "message": "Request is invalid"}},
+            status_code=422,
+        )
+
+    @app.exception_handler(StarletteHTTPException)
+    async def handle_http_error(_, exc: StarletteHTTPException):
+        status = 413 if exc.status_code == 413 else exc.status_code
+        code = "request_too_large" if status == 413 else "http_error"
+        message = (
+            "Request body exceeds the configured limit" if status == 413 else "Request was rejected"
+        )
+        return JSONResponse({"error": {"code": code, "message": message}}, status_code=status)
+
+    @app.exception_handler(Exception)
+    async def handle_unexpected_error(_, exc: Exception):
+        import logging
+
+        logging.getLogger(__name__).exception("Unhandled API failure", exc_info=exc)
+        return JSONResponse(
+            {"error": {"code": "internal_error", "message": "Request failed"}},
+            status_code=500,
+        )
+
+    @app.get("/api/health", response_model=HealthResponse, tags=["health"])
+    def health() -> HealthResponse:
+        return HealthResponse(status="ok")
+
+    if api_settings.enabled:
+        app.add_middleware(
+            DocumentAPIBoundary,
+            capacity=BoundedSemaphore(api_settings.max_concurrent_operations),
+        )
+        app.include_router(create_document_router(api_settings))
+    return app
 
 
-@app.get("/api/health", response_model=HealthResponse, tags=["health"])
-def health() -> HealthResponse:
-    return HealthResponse(status="ok")
+app = create_app()

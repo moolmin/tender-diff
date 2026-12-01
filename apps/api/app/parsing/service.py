@@ -149,11 +149,20 @@ class DocumentParsingService:
         return ParseExecutionResult(run=run, document=document)
 
     def load_artifact(self, run: ParseRun) -> ParsedDocument:
-        if run.artifact_sha256 is None or run.artifact_size_bytes is None:
-            raise ParseArtifactIntegrityError("Parse run has no artifact")
-        if run.artifact_size_bytes > self.settings.max_artifact_size_bytes:
-            raise ParseArtifactIntegrityError("Recorded artifact exceeds configured limit")
+        _, document = self._load_verified_artifact(run)
+        return document
+
+    def load_artifact_bytes(self, run: ParseRun) -> bytes:
+        """Return the exact verified artifact representation recorded by a run."""
+        content, _ = self._load_verified_artifact(run)
+        return content
+
+    def _load_verified_artifact(self, run: ParseRun) -> tuple[bytes, ParsedDocument]:
         try:
+            if run.artifact_sha256 is None or run.artifact_size_bytes is None:
+                raise ParseArtifactIntegrityError("Parse run has no artifact")
+            if run.artifact_size_bytes > self.settings.max_artifact_size_bytes:
+                raise ParseArtifactIntegrityError("Recorded artifact exceeds configured limit")
             with self.storage.open(
                 run.artifact_sha256, max_bytes=self.settings.max_artifact_size_bytes
             ) as artifact_file:
@@ -179,7 +188,7 @@ class DocumentParsingService:
             raise ParseArtifactIntegrityError(
                 "Parsing artifact disagrees with its execution record"
             )
-        return document
+        return content, document
 
     def load_run(self, run_id: UUID) -> ParseExecutionResult:
         with self.session_factory() as session:
