@@ -89,6 +89,8 @@ Add repository-specific skills under `.agents/skills/<skill-name>/SKILL.md` only
 
 For frontend implementation, refactoring, or UI review, follow [the frontend development skill](.agents/skills/frontend-development/SKILL.md).
 
+For phase planning and authorized sequential milestone execution, follow [the milestone development skill](.agents/skills/milestone-development/SKILL.md), the relevant phase plan, and the project agents in `.codex/agents/`. The main session coordinates review, validation, roadmap updates, and explicitly authorized Git checkpoints.
+
 ## Roadmap Maintenance
 
 - Read `ROADMAP.md` before starting a new task.
