@@ -31,6 +31,8 @@ def test_persistence_models_register_all_domain_tables() -> None:
         "review_issues",
         "review_issue_source_documents",
         "review_issue_evidence",
+        "verification_executions",
+        "verification_review_decisions",
     }
 
 
@@ -54,6 +56,12 @@ def test_metadata_contains_named_integrity_and_cross_tender_constraints() -> Non
     extraction_runs = Base.metadata.tables["extraction_runs"]
     assert any(isinstance(item, CheckConstraint) for item in extraction_runs.constraints)
     assert any(
+        isinstance(item, UniqueConstraint)
+        and {column.name for column in item.columns}
+        == {"id", "source_document_id", "source_sha256"}
+        for item in extraction_runs.constraints
+    )
+    assert any(
         isinstance(item, ForeignKeyConstraint) and len(item.elements) == 2
         for item in extraction_runs.constraints
     )
@@ -68,4 +76,19 @@ def test_metadata_contains_named_integrity_and_cross_tender_constraints() -> Non
     assert any(
         isinstance(item, ForeignKeyConstraint) and len(item.elements) == 3
         for item in membership.constraints
+    )
+
+    executions = Base.metadata.tables["verification_executions"]
+    assert any(
+        isinstance(item, ForeignKeyConstraint) and len(item.elements) == 4
+        for item in executions.constraints
+    )
+    assert any(
+        isinstance(item, CheckConstraint) and "parse_identity_paired" in str(item.name)
+        for item in executions.constraints
+    )
+    decisions = Base.metadata.tables["verification_review_decisions"]
+    assert any(
+        isinstance(item, ForeignKeyConstraint) and len(item.elements) == 3
+        for item in decisions.constraints
     )

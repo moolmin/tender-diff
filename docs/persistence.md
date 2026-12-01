@@ -33,6 +33,10 @@ erDiagram
     EVIDENCE_SPANS ||--o{ REVIEW_ISSUE_EVIDENCE : referenced_by
     REVIEW_ISSUES ||--o{ REVIEW_ISSUE_SOURCE_DOCUMENTS : references
     SOURCE_DOCUMENTS ||--o{ REVIEW_ISSUE_SOURCE_DOCUMENTS : referenced_by
+    SOURCE_DOCUMENTS ||--o{ VERIFICATION_EXECUTIONS : verified_from
+    EXTRACTION_RUNS ||--o{ VERIFICATION_EXECUTIONS : selected_for
+    DOCUMENT_PARSE_RUNS ||--o{ VERIFICATION_EXECUTIONS : selected_for
+    VERIFICATION_EXECUTIONS ||--o{ VERIFICATION_REVIEW_DECISIONS : reviewed_by
 ```
 
 ## Tables and domain mapping
@@ -53,6 +57,8 @@ erDiagram
 | `tender_state_requirements` | Explicit state membership selecting one revision for each requirement; unchanged revisions can be reused. |
 | `amendment_operations` | Proposed add/update/remove operations, including a separate proposed requirement name/value; nullable target preserves an unresolved update/remove target. |
 | `amendment_operation_evidence` | Evidence for proposed operations, separate from whether they were applied. |
+| `verification_executions` | Immutable verification and acceptance-policy snapshots bound to exact source, extraction, candidate, and optional parse inputs. |
+| `verification_review_decisions` | Append-only explicit accept/reject/defer decisions tied to one exact verification execution. |
 | `change_records` | Applied transition, linked operation, requirement, source, from/to states, and previous/new values. |
 | `change_evidence` | Evidence supporting an applied change. |
 | `tender_state_changes` | Explicit change IDs included in the resulting snapshot; its composite key requires the change's `to_state_id` to match. |
@@ -96,6 +102,14 @@ These invariants are enforced by the supported repository transaction boundaries
 **A historical state cannot select a requirement revision introduced in a later state through supported writes.** Composite foreign keys ensure that a `tender_state_requirements` row selects a revision for the same tender and stable requirement, but they do not compare the revision's `introduced_in_state_id` with the containing state's version. `TenderStateRepository.append()` validates the selected revision's recorded state version before writing memberships and keeps the complete snapshot inside a savepoint. Direct SQL can still create a same-tender membership that points an earlier snapshot to a later revision.
 
 The repository layer must also keep source-match, structural validation, semantic support, conflict resolution, amendment sequencing, and historical immutability distinct. Evidence association alone does not establish semantic correctness. This schema does not introduce authorization or row-level security policies because no user/tenant authorization model exists yet.
+
+### Verification and review history
+
+`VerificationExecutionRepository` stores the complete validated `EvidenceVerification` and its `AcceptancePolicyResult` together, so policy eligibility remains retrievable even when no reviewer has recorded a decision. Relational columns bind tender/source ownership, source digest, extraction run and canonical artifact digest, candidate path, and optional parse run/artifact digest. Composite foreign keys enforce source ownership and run identity; repositories also recompute the extraction artifact digest with the same canonical JSON serializer used by the extraction service and compare the selected parse digest to its persisted run. JSON snapshots are revalidated on reads and must agree with every relational provenance column.
+
+`ReviewDecisionRepository.append()` requires a stored verification execution and a decision whose complete verification and policy snapshots exactly match it. The decision's reviewer remains `local_unattributed`, which is provenance labeling only and provides no authentication or authorization. `accept` records human intent; it does not create an `AcceptedFact`, `EvidenceSpan`, or evidence association. Verification and decision rows have no update/delete repository operations. Repeated decisions are retained; retrieval orders by persistence UUID for stable ordering and does not imply chronology or select a current decision. Callers own the surrounding transaction; repositories flush only.
+
+Verification source locations are stored inside the immutable validated snapshot. Existing geometry values and their SOURCE/SYNTHETIC/UNAVAILABLE meaning are preserved exactly; unsupported geometry remains unavailable. These snapshots are not inserted into `evidence_spans`, whose accepted-state ownership and identity contract differs.
 
 Foreign keys use the default restrictive `NO ACTION` behavior. There are no ORM delete-orphan cascades or database `ON DELETE CASCADE` rules. Documents, evidence, states, revisions, and changes remain referentially protected. The schema is designed for append-only use in the application, but PostgreSQL permissions do not make rows immutable; authorized SQL can still update or delete unreferenced rows.
 

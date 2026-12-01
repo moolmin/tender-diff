@@ -3,6 +3,7 @@ import io
 import json
 import os
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 from datetime import UTC, date, datetime
 from decimal import Decimal
 from threading import Barrier
@@ -42,6 +43,7 @@ from app.db.models import (
     TenderStateChange,
     TenderStateRecord,
     TenderStateRequirement,
+    VerificationExecutionRecord,
 )
 from app.db.repositories import (
     AmendmentRepository,
@@ -49,11 +51,15 @@ from app.db.repositories import (
     EvidenceRepository,
     ExtractionRunRepository,
     FactRepository,
+    PersistedReviewDecision,
+    PersistedVerificationExecution,
     RepositoryIntegrityError,
+    ReviewDecisionRepository,
     ReviewIssueRepository,
     SourceDocumentRepository,
     TenderRepository,
     TenderStateRepository,
+    VerificationExecutionRepository,
 )
 from app.documents.config import DocumentStorageSettings
 from app.documents.ingestion import (
@@ -82,6 +88,7 @@ from app.domain.models import (
     UpdateRequirement,
     VerificationResult,
 )
+from app.extraction.artifacts import canonical_artifact_bytes
 from app.extraction.models import (
     AmendmentDocumentExtraction,
     CandidateStatus,
@@ -90,7 +97,7 @@ from app.extraction.models import (
     ProcurementCategory,
 )
 from app.extraction.provider import ExtractionConfigurationError, FakeExtractionProvider
-from app.extraction.service import ProcurementExtractionService
+from app.extraction.service import ExtractionRun, ProcurementExtractionService
 from app.main import create_app
 from app.parsing.config import ParsingConfig
 from app.parsing.models import (
@@ -101,6 +108,24 @@ from app.parsing.models import (
 )
 from app.parsing.pdfplumber_adapter import parse_pdf, parser_metadata
 from app.parsing.service import DocumentParsingService, ParseArtifactIntegrityError
+from app.verification.models import (
+    CandidateReference,
+    EvidenceResolution,
+    EvidenceResolutionStatus,
+    EvidenceVerification,
+    ParseArtifactReference,
+    SemanticAssessment,
+    SemanticStatus,
+    SourceMatch,
+    SourceMatchStatus,
+    VerificationInputs,
+)
+from app.verification.policy import (
+    AcceptancePolicyResult,
+    AcceptancePolicyStatus,
+    HumanDecisionKind,
+    HumanReviewDecision,
+)
 
 pytestmark = pytest.mark.integration
 
@@ -154,6 +179,115 @@ def migrated_schema():
                 os.environ[key] = value
 
 
+def _create_verification_case(engine, *, include_parse: bool = True):
+    tender_id, document_id = uuid4(), uuid4()
+    source_sha = hashlib.sha256(uuid4().bytes).hexdigest()
+    candidate = InformationCandidate(
+        category=ProcurementCategory.MANDATORY_REQUIREMENT,
+        name="minimum quantity",
+        status=CandidateStatus.EXTRACTED,
+        extracted_value="10 units",
+        evidence=({"page_number": 1, "quote": "10 units"},),
+    )
+    output = OriginalDocumentExtraction(requirements=(candidate,)).model_dump(mode="json")
+    normalization = {
+        "document_kind": "original",
+        "source_document_id": str(document_id),
+        "source_sha256": source_sha,
+        "version": "procurement-values-v1",
+    }
+    artifact = {"schema_version": "1", "output": output, "normalization": normalization}
+    artifact_bytes = canonical_artifact_bytes(artifact)
+    artifact_sha = hashlib.sha256(artifact_bytes).hexdigest()
+    now = datetime.now(UTC)
+    with Session(engine) as session, session.begin():
+        TenderRepository(session).add(
+            Tender(id=tender_id, title="Verification persistence", created_at=now)
+        )
+        SourceDocumentRepository(session).add(
+            SourceDocument(
+                id=document_id,
+                tender_id=tender_id,
+                kind=DocumentKind.ORIGINAL,
+                filename="verification.pdf",
+                content_sha256=source_sha,
+            )
+        )
+        extraction = ExtractionRun(
+            id=uuid4(),
+            source_document_id=document_id,
+            source_sha256=source_sha,
+            configuration={
+                "document_kind": "original",
+                "artifact_sha256": artifact_sha,
+                "artifact_size_bytes": len(artifact_bytes),
+            },
+            outcome="success",
+            result_artifact=artifact,
+            failure=None,
+            started_at=now,
+            finished_at=now,
+        )
+        ExtractionRunRepository(session).add(extraction)
+        parse_run = None
+        if include_parse:
+            parse_run = ParseRun(
+                id=uuid4(),
+                source_document_id=document_id,
+                source_sha256=source_sha,
+                metadata=parser_metadata(ParsingConfig()),
+                outcome=ParsingStatus.SUCCESS,
+                artifact_sha256="d" * 64,
+                artifact_size_bytes=1,
+                started_at=now,
+                finished_at=now,
+            )
+            DocumentParseRunRepository(session).add(parse_run)
+
+    inputs = VerificationInputs(
+        extraction_run_id=extraction.id,
+        extraction_artifact_sha256=artifact_sha,
+        document_kind="original",
+        candidate=CandidateReference(
+            collection="requirements", candidate_index=0, evidence_index=0
+        ),
+        source_document_id=document_id,
+        source_sha256=source_sha,
+        parse_artifact=(
+            ParseArtifactReference(run_id=parse_run.id, artifact_sha256="d" * 64)
+            if parse_run
+            else None
+        ),
+    )
+    verification = EvidenceVerification(
+        policy_version="evidence-verification-test-v1",
+        implementation_version="verification-implementation-test-v1",
+        inputs=inputs,
+        resolution=EvidenceResolution(
+            status=(
+                EvidenceResolutionStatus.RESOLVED
+                if parse_run
+                else EvidenceResolutionStatus.ARTIFACT_UNAVAILABLE
+            ),
+            diagnostic=None if parse_run else "parse_unavailable",
+        ),
+        source_match=SourceMatch(status=SourceMatchStatus.UNASSESSED),
+        semantic=SemanticAssessment(status=SemanticStatus.UNASSESSED, diagnostic="not_assessed"),
+    )
+    policy = AcceptancePolicyResult(
+        status=AcceptancePolicyStatus.REVIEW_REQUIRED,
+        reason="verification_not_decisive",
+        inputs=inputs,
+        verification_schema_version=verification.schema_version,
+        verification_policy_version=verification.policy_version,
+        verification_implementation_version=verification.implementation_version,
+    )
+    execution = PersistedVerificationExecution(
+        id=uuid4(), tender_id=tender_id, verification=verification, policy=policy
+    )
+    return tender_id, document_id, extraction, parse_run, execution
+
+
 def _insert_invalid(engine, statement: str, parameters: dict[str, object]) -> None:
     with pytest.raises(IntegrityError):
         with engine.begin() as connection:
@@ -178,6 +312,157 @@ def test_extraction_run_migration_upgrade_downgrade(migrated_schema) -> None:
     assert not inspect(engine).has_table("extraction_runs")
     command.upgrade(config, "head")
     assert inspect(engine).has_table("extraction_runs")
+
+
+def test_verification_migration_upgrade_downgrade(migrated_schema) -> None:
+    engine, _ = migrated_schema
+    config = Config("alembic.ini")
+    assert inspect(engine).has_table("verification_executions")
+    command.downgrade(config, "2e6bf141a7c9")
+    assert not inspect(engine).has_table("verification_executions")
+    assert not inspect(engine).has_table("verification_review_decisions")
+    command.upgrade(config, "head")
+    assert inspect(engine).has_table("verification_executions")
+    assert inspect(engine).has_table("verification_review_decisions")
+
+
+def test_verification_and_policy_decisions_round_trip_as_append_only_history(
+    migrated_schema,
+) -> None:
+    engine, _ = migrated_schema
+    tender_id, _, _, _, execution = _create_verification_case(engine)
+    with Session(engine) as session, session.begin():
+        executions = VerificationExecutionRepository(session)
+        executions.add(execution)
+        assert executions.get(tender_id, execution.id) == execution
+        assert executions.list_for_inputs(tender_id, execution.verification.inputs) == (execution,)
+        decisions = ReviewDecisionRepository(session)
+        assert decisions.history(tender_id, execution.id) == ()
+        deferred = HumanReviewDecision(
+            decision=HumanDecisionKind.DEFER,
+            rationale="The evidence needs another human review.",
+            decided_at=datetime.now(UTC),
+            policy=execution.policy,
+            verification=execution.verification,
+        )
+        first_id = decisions.append(tender_id, execution.id, deferred)
+        second_id = decisions.append(tender_id, execution.id, deferred)
+        assert first_id != second_id
+        assert decisions.get(tender_id, first_id) == PersistedReviewDecision(
+            first_id,
+            tender_id,
+            execution.verification.inputs.source_document_id,
+            execution.id,
+            deferred,
+        )
+        history = decisions.history(tender_id, execution.id)
+        assert {item.id for item in history} == {first_id, second_id}
+        assert all(item.decision == deferred for item in history)
+        assert session.scalar(select(AcceptedFactRecord.id)) is None
+        assert session.scalar(select(EvidenceSpanRecord.id)) is None
+
+
+def test_verification_repository_rejects_tender_run_and_digest_mismatches(
+    migrated_schema,
+) -> None:
+    engine, _ = migrated_schema
+    tender_id, _, _, _, execution = _create_verification_case(engine)
+    repository = VerificationExecutionRepository
+    with Session(engine) as session:
+        with pytest.raises(RepositoryIntegrityError, match="ownership"):
+            repository(session).add(replace(execution, tender_id=uuid4()))
+
+        changed_inputs = execution.verification.inputs.model_copy(
+            update={"extraction_artifact_sha256": "e" * 64}
+        )
+        bad_verification = execution.verification.model_copy(update={"inputs": changed_inputs})
+        bad_policy = execution.policy.model_copy(update={"inputs": changed_inputs})
+        with pytest.raises(RepositoryIntegrityError, match="digest"):
+            repository(session).add(
+                replace(execution, verification=bad_verification, policy=bad_policy)
+            )
+
+        changed_inputs = execution.verification.inputs.model_copy(
+            update={"source_sha256": "f" * 64}
+        )
+        bad_verification = execution.verification.model_copy(update={"inputs": changed_inputs})
+        bad_policy = execution.policy.model_copy(update={"inputs": changed_inputs})
+        with pytest.raises(RepositoryIntegrityError, match="source ownership"):
+            repository(session).add(
+                replace(execution, verification=bad_verification, policy=bad_policy)
+            )
+
+        changed_inputs = execution.verification.inputs.model_copy(
+            update={
+                "parse_artifact": ParseArtifactReference(run_id=uuid4(), artifact_sha256="d" * 64)
+            }
+        )
+        bad_verification = execution.verification.model_copy(update={"inputs": changed_inputs})
+        bad_policy = execution.policy.model_copy(update={"inputs": changed_inputs})
+        with pytest.raises(RepositoryIntegrityError, match="parse run"):
+            repository(session).add(
+                replace(execution, verification=bad_verification, policy=bad_policy)
+            )
+
+
+def test_verification_repository_preserves_caller_rollback(migrated_schema) -> None:
+    engine, _ = migrated_schema
+    tender_id, _, _, _, execution = _create_verification_case(engine)
+    with Session(engine) as session:
+        VerificationExecutionRepository(session).add(execution)
+        assert VerificationExecutionRepository(session).get(tender_id, execution.id) == execution
+        with Session(engine) as other:
+            assert VerificationExecutionRepository(other).get(tender_id, execution.id) is None
+        session.rollback()
+    with Session(engine) as session:
+        assert VerificationExecutionRepository(session).get(tender_id, execution.id) is None
+
+
+def test_review_decision_requires_the_exact_stored_verification(migrated_schema) -> None:
+    engine, _ = migrated_schema
+    tender_id_a, _, _, _, execution_a = _create_verification_case(engine)
+    tender_id_b, _, _, _, execution_b = _create_verification_case(engine)
+    with Session(engine) as session, session.begin():
+        executions = VerificationExecutionRepository(session)
+        executions.add(execution_a)
+        executions.add(execution_b)
+        decision_b = HumanReviewDecision(
+            decision=HumanDecisionKind.DEFER,
+            rationale="Review remains incomplete.",
+            decided_at=datetime.now(UTC),
+            policy=execution_b.policy,
+            verification=execution_b.verification,
+        )
+        with pytest.raises(RepositoryIntegrityError, match="does not match"):
+            ReviewDecisionRepository(session).append(tender_id_a, execution_a.id, decision_b)
+        assert ReviewDecisionRepository(session).history(tender_id_a, execution_a.id) == ()
+
+
+def test_verification_owner_foreign_key_is_enforced_by_postgresql(migrated_schema) -> None:
+    engine, _ = migrated_schema
+    _, _, _, _, execution = _create_verification_case(engine)
+    with Session(engine) as session:
+        with pytest.raises(IntegrityError):
+            session.add(
+                VerificationExecutionRecord(
+                    id=execution.id,
+                    tender_id=uuid4(),
+                    source_document_id=execution.verification.inputs.source_document_id,
+                    source_sha256=execution.verification.inputs.source_sha256,
+                    document_kind=execution.verification.inputs.document_kind,
+                    extraction_run_id=execution.verification.inputs.extraction_run_id,
+                    extraction_artifact_sha256=execution.verification.inputs.extraction_artifact_sha256,
+                    candidate_collection=execution.verification.inputs.candidate.collection,
+                    candidate_index=execution.verification.inputs.candidate.candidate_index,
+                    candidate_evidence_index=execution.verification.inputs.candidate.evidence_index,
+                    parse_run_id=None,
+                    parse_artifact_sha256=None,
+                    verification=execution.verification.model_dump(mode="json"),
+                    policy=execution.policy.model_dump(mode="json"),
+                )
+            )
+            session.flush()
+        session.rollback()
 
 
 def test_extraction_service_persists_artifacts_history_and_terminal_failure(
@@ -1315,7 +1600,7 @@ def test_procurement_schema_migration_constraints_and_history(migrated_schema) -
     alembic = Config("alembic.ini")
 
     with engine.connect() as connection:
-        assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "2e6bf141a7c9"
+        assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "e8a4c6d71b20"
     command.check(alembic)
 
     with engine.connect() as connection:
@@ -1947,7 +2232,7 @@ def test_procurement_schema_migration_constraints_and_history(migrated_schema) -
         assert connection.scalar(text("SELECT count(*) FROM tenders")) == tender_count
     command.upgrade(alembic, "head")
     with engine.connect() as connection:
-        assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "2e6bf141a7c9"
+        assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "e8a4c6d71b20"
         assert connection.scalar(text("SELECT count(*) FROM tenders")) == tender_count
     command.check(alembic)
 
@@ -1956,7 +2241,7 @@ def test_procurement_schema_migration_constraints_and_history(migrated_schema) -
         assert connection.scalar(text("SELECT version_num FROM alembic_version")) is None
     command.upgrade(alembic, "head")
     with engine.connect() as connection:
-        assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "2e6bf141a7c9"
+        assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "e8a4c6d71b20"
     command.check(alembic)
 
 

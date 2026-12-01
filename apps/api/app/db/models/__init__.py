@@ -15,6 +15,7 @@ from app.db.models.procurement import (
     RequirementIdentity,
     RequirementRevision,
     RequirementRevisionEvidence,
+    ReviewDecisionRecord,
     ReviewIssueEvidence,
     ReviewIssueRecord,
     ReviewIssueSourceDocument,
@@ -23,6 +24,7 @@ from app.db.models.procurement import (
     TenderStateChange,
     TenderStateRecord,
     TenderStateRequirement,
+    VerificationExecutionRecord,
 )
 
 __all__ = [
@@ -43,9 +45,11 @@ __all__ = [
     "ReviewIssueEvidence",
     "ReviewIssueRecord",
     "ReviewIssueSourceDocument",
+    "ReviewDecisionRecord",
     "SourceDocumentRecord",
     "TenderRecord",
     "TenderStateChange",
     "TenderStateRecord",
     "TenderStateRequirement",
+    "VerificationExecutionRecord",
 ]

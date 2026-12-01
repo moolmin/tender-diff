@@ -9,6 +9,7 @@ import pytest
 from app.documents.config import DocumentStorageSettings
 from app.documents.storage import LocalBlobStorage
 from app.domain.models import DocumentKind, ParseRun, SourceDocument
+from app.extraction.artifacts import canonical_artifact_bytes
 from app.extraction.inputs import serialize_parsed_document
 from app.extraction.models import (
     CandidateEvidenceReference,
@@ -17,7 +18,7 @@ from app.extraction.models import (
     OriginalDocumentExtraction,
     ProcurementCategory,
 )
-from app.extraction.service import ExtractionRun, ProcurementExtractionService, _artifact_bytes
+from app.extraction.service import ExtractionRun, ProcurementExtractionService
 from app.parsing.artifacts import serialize_parsed_document as serialize_artifact
 from app.parsing.models import OCRAssessment, OCRAssessmentStatus, ParsingStatus
 from app.parsing.pdfplumber_adapter import parse_pdf
@@ -64,7 +65,7 @@ def case(monkeypatch, tmp_path, pdf_factory):
             "instructions": [],
         },
     }
-    content = _artifact_bytes(artifact)
+    content = canonical_artifact_bytes(artifact)
     now = datetime.now(UTC)
     extraction = ExtractionRun(
         uuid4(),
@@ -306,7 +307,7 @@ def test_integrity_and_page_availability(case):
                 }
             ],
         }
-        content = _artifact_bytes(modified)
+        content = canonical_artifact_bytes(modified)
         records["extraction"] = ExtractionRun(
             extraction.id,
             extraction.source_document_id,

@@ -132,6 +132,13 @@ class DocumentParseRunRecord(Base):
             ["source_documents.id", "source_documents.content_sha256"],
             name="fk_document_parse_runs_source_identity",
         ),
+        UniqueConstraint(
+            "id",
+            "source_document_id",
+            "source_sha256",
+            "artifact_sha256",
+            name="uq_document_parse_runs_artifact_identity",
+        ),
         Index(
             "ix_document_parse_runs_source_started_id",
             "source_document_id",
@@ -170,6 +177,9 @@ class ExtractionRunRecord(Base):
             ["source_document_id", "source_sha256"],
             ["source_documents.id", "source_documents.content_sha256"],
             name="fk_extraction_runs_source_identity",
+        ),
+        UniqueConstraint(
+            "id", "source_document_id", "source_sha256", name="uq_extraction_runs_source_identity"
         ),
         Index("ix_extraction_runs_source_started_id", "source_document_id", "started_at", "id"),
     )
@@ -727,3 +737,115 @@ class ReviewIssueEvidence(Base):
     issue_id: Mapped[UUID] = mapped_column(Uuid, primary_key=True)
     evidence_id: Mapped[UUID] = mapped_column(Uuid, primary_key=True)
     tender_id: Mapped[UUID] = mapped_column(Uuid, nullable=False)
+
+
+class VerificationExecutionRecord(Base):
+    """Immutable verification and policy snapshots bound to selected artifacts."""
+
+    __tablename__ = "verification_executions"
+    __table_args__ = (
+        UniqueConstraint(
+            "id", "tender_id", "source_document_id", name="uq_verification_executions_owner"
+        ),
+        CheckConstraint("source_sha256 ~ '^[0-9a-f]{64}$'", name="source_sha256_format"),
+        CheckConstraint(
+            "extraction_artifact_sha256 ~ '^[0-9a-f]{64}$'",
+            name="extraction_artifact_sha256_format",
+        ),
+        CheckConstraint(
+            "parse_artifact_sha256 IS NULL OR parse_artifact_sha256 ~ '^[0-9a-f]{64}$'",
+            name="parse_artifact_sha256_format",
+        ),
+        CheckConstraint("candidate_index >= 0", name="candidate_index_nonnegative"),
+        CheckConstraint(
+            "candidate_evidence_index IS NULL OR candidate_evidence_index >= 0",
+            name="candidate_evidence_index_nonnegative",
+        ),
+        CheckConstraint(
+            "(parse_run_id IS NULL) = (parse_artifact_sha256 IS NULL)",
+            name="parse_identity_paired",
+        ),
+        CheckConstraint(
+            "(document_kind = 'original' AND candidate_collection IN ('metadata', "
+            "'requirements')) OR (document_kind = 'amendment' AND candidate_collection IN "
+            "('proposals', 'instructions'))",
+            name="candidate_collection_matches_kind",
+        ),
+        ForeignKeyConstraint(
+            ["source_document_id", "tender_id"],
+            ["source_documents.id", "source_documents.tender_id"],
+            name="fk_verification_executions_source_owner",
+        ),
+        ForeignKeyConstraint(
+            ["extraction_run_id", "source_document_id", "source_sha256"],
+            [
+                "extraction_runs.id",
+                "extraction_runs.source_document_id",
+                "extraction_runs.source_sha256",
+            ],
+            name="fk_verification_executions_extraction_identity",
+        ),
+        ForeignKeyConstraint(
+            ["parse_run_id", "source_document_id", "source_sha256", "parse_artifact_sha256"],
+            [
+                "document_parse_runs.id",
+                "document_parse_runs.source_document_id",
+                "document_parse_runs.source_sha256",
+                "document_parse_runs.artifact_sha256",
+            ],
+            name="fk_verification_executions_parse_identity",
+        ),
+        Index(
+            "ix_verification_executions_candidate",
+            "tender_id",
+            "source_document_id",
+            "extraction_run_id",
+            "candidate_collection",
+            "candidate_index",
+            "candidate_evidence_index",
+            "id",
+        ),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid, primary_key=True)
+    tender_id: Mapped[UUID] = mapped_column(Uuid, nullable=False)
+    source_document_id: Mapped[UUID] = mapped_column(Uuid, nullable=False)
+    source_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    document_kind: Mapped[str] = mapped_column(String(16), nullable=False)
+    extraction_run_id: Mapped[UUID] = mapped_column(Uuid, nullable=False)
+    extraction_artifact_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    candidate_collection: Mapped[str] = mapped_column(String(16), nullable=False)
+    candidate_index: Mapped[int] = mapped_column(Integer, nullable=False)
+    candidate_evidence_index: Mapped[int | None] = mapped_column(Integer)
+    parse_run_id: Mapped[UUID | None] = mapped_column(Uuid)
+    parse_artifact_sha256: Mapped[str | None] = mapped_column(String(64))
+    verification: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
+    policy: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
+
+
+class ReviewDecisionRecord(Base):
+    """Append-only explicit review decision attached to one verification execution."""
+
+    __tablename__ = "verification_review_decisions"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["verification_execution_id", "tender_id", "source_document_id"],
+            [
+                "verification_executions.id",
+                "verification_executions.tender_id",
+                "verification_executions.source_document_id",
+            ],
+            name="fk_verification_review_decisions_execution_owner",
+        ),
+        Index(
+            "ix_verification_review_decisions_execution_id_id",
+            "verification_execution_id",
+            "id",
+        ),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid, primary_key=True)
+    tender_id: Mapped[UUID] = mapped_column(Uuid, nullable=False)
+    source_document_id: Mapped[UUID] = mapped_column(Uuid, nullable=False)
+    verification_execution_id: Mapped[UUID] = mapped_column(Uuid, nullable=False)
+    decision: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
