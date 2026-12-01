@@ -76,7 +76,7 @@ Source evidence opens in a contextual inspector from a requirement, change, or a
 
 The MVP supports a human-reviewed, document-based tender record: create a tender, import original documents and sequential amendments, extract and reconcile structured requirements, inspect current state and changes, access evidence, review uncertainty, and see evidence-linked action items. Processing must support later amendments without rebuilding the tender manually. Evaluation against an LLM-only baseline is part of product validation, not a user-facing production claim.
 
-Document formats, file size limits, extraction provider, and evaluation dataset size remain implementation decisions. The MVP does not assume unattended approval or automatic resolution of uncertain facts.
+Document formats, file size limits, extraction provider, and evaluation dataset size remain implementation decisions. The extraction provider and whether requests use native PDFs or parsed-document content will be selected through reproducible extraction evaluation; model-generated claims and evidence references remain candidates until verified. The MVP does not assume unattended approval or automatic resolution of uncertain facts.
 
 ## 10. Functional requirements
 
