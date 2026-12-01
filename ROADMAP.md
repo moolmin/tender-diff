@@ -64,7 +64,7 @@ OCR requirement detection is an assessment only; OCR execution is not implemente
 #### Phase 5B — Procurement Information Extraction
 
 - [x] Define structured extraction contracts and candidate evidence references
-- [ ] Integrate a replaceable LLM provider with structured output support
+- [x] Integrate a replaceable LLM provider with structured output support
 - [ ] Establish human-annotated extraction examples and a reproducible evaluation harness
 - [ ] Compare native PDF extraction with parsed-document input using comparable contracts, models, instructions, datasets, and metrics; record per-case results and execution metadata
 - [ ] Select and implement an evidence-informed extraction strategy with versioned prompts
