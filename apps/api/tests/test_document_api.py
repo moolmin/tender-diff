@@ -338,6 +338,7 @@ def test_parse_persistence_failure_is_sanitized(monkeypatch) -> None:
             raise SQLAlchemyError("password=secret SQL SELECT private_data")
 
     monkeypatch.setattr(api_router, "DocumentParsingService", FailingParser)
+    monkeypatch.setattr(api_router, "get_session_factory", lambda: object())
     application = create_app(DocumentAPISettings(enabled=True))
     with TestClient(application, client=("127.0.0.1", 50000)) as client:
         response = client.post(
