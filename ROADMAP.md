@@ -76,6 +76,8 @@ The synthetic comparison milestone is complete. The implementation milestone est
 
 ### Phase 6 — Evidence Verification & Amendment Reconciliation
 
+See the [Phase 6 execution plan](docs/plans/phase-6.md) for implementation-ready milestone specifications and execution boundaries.
+
 Treat extraction outputs as unverified candidates. Independently resolve and match source evidence, assess semantic support within explicitly supported verification rules, and require an explicit acceptance decision before candidates can enter authoritative domain workflows.
 
 Source matching establishes that evidence exists at a traceable location; it does not establish semantic correctness, procurement-domain validity, or eligibility for amendment application. Preserve uncertainty and unsupported verification cases for human review rather than silently accepting or rejecting them.
