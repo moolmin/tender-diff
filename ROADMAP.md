@@ -67,13 +67,18 @@ OCR requirement detection is an assessment only; OCR execution is not implemente
 - [x] Integrate a replaceable LLM provider with structured output support
 - [x] Establish synthetic annotated extraction examples and a reproducible offline evaluation harness
 - [x] Compare native PDF extraction with parsed-document input on the synthetic regression cohort using comparable contracts, instructions, and metrics; record per-case results and execution metadata
-- [ ] Compare native PDF extraction with parsed-document input on human-reviewed representative real-world procurement documents using comparable contracts, models, instructions, and metrics; record per-case results and execution metadata
 - [x] Implement a native-PDF-default application extraction service with versioned prompts, while retaining explicit parsed-document evaluation support
-- [ ] Normalize procurement requirements while preserving original values and uncertainty
+- [x] Normalize procurement requirements while preserving original values and uncertainty
 - [ ] Persist versioned extraction results and execution metadata
 - [ ] Expose trusted-local procurement extraction endpoints
 
-The synthetic comparison milestone is complete. The implementation milestone establishes native PDF as a provisional default based on architectural simplicity and limited synthetic evidence; it does not claim real-world superiority. The comparative milestone remains open until the three real-world annotations are human-reviewed, extraction instructions align with approved annotation scope, external processing is authorized, and comparable configurations are evaluated. Authoritative evidence verification, amendment reconciliation, the complete evaluation API, and the Experiments UI are deferred to later phases.
+The synthetic comparison milestone is complete. The implementation milestone establishes native PDF as a provisional default based on architectural simplicity and limited synthetic evidence; it does not claim real-world superiority. Authoritative evidence verification, amendment reconciliation, the complete evaluation API, and the Experiments UI are deferred to later phases.
+
+### Deferred Validation — Real-World Comparative Extraction
+
+- [ ] Compare native PDF extraction with parsed-document input on human-reviewed representative real-world procurement documents using comparable contracts, models, instructions, and metrics; record per-case results and execution metadata
+
+This milestone remains open until the three real-world annotations are human-reviewed, extraction instructions align with approved annotation scope, external processing is authorized, and comparable configurations are evaluated. It does not block subsequent implementation phases.
 
 ### Phase 6 — Evidence & Reconciliation
 

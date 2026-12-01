@@ -32,6 +32,7 @@ from app.extraction.models import (
     ExtractionOutput,
     OriginalDocumentExtraction,
 )
+from app.extraction.normalization import NormalizedExtraction, normalize_extraction
 from app.extraction.provider import (
     ExtractionConfigurationError,
     ExtractionMetadata,
@@ -77,6 +78,7 @@ class ProcurementExtractionResult:
     source_document: SourceDocument
     output: ExtractionOutput
     metadata: ExtractionExecutionMetadata
+    normalization: NormalizedExtraction
 
 
 class ExtractionServiceError(Exception):
@@ -292,6 +294,9 @@ class ProcurementExtractionService:
             source_document=source,
             output=output,
             metadata=self._replace_finished(metadata, finished),
+            normalization=normalize_extraction(
+                output, source_document_id=source.id, source_sha256=source.content_sha256
+            ),
         )
 
     def _metadata(

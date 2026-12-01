@@ -6,7 +6,7 @@ TenderDiff aims to maintain an auditable view of a tender as original procuremen
 
 ## Status
 
-Early development. The web app now has a routed workspace shell for Tenders and Evaluations. The backend provides immutable PDF storage, validated document ingestion, page-level text and source geometry, structured table extraction, OCR requirement assessment, and versioned parsing artifacts with persisted parse-run history. Trusted-local APIs support ingestion, parsing, and verified artifact retrieval. OCR is assessed but not executed; structured LLM extraction, requirement normalization, evidence verification, sequential reconciliation, and evaluation workflows remain in progress. See [Local document API](docs/document-api.md) for its security boundary and production-hardening requirements.
+Early development. The web app has a routed workspace shell for Tenders and Evaluations. The backend provides immutable PDF storage, validated document ingestion, page-level text and source geometry, structured table extraction, OCR requirement assessment, versioned parsing artifacts, structured extraction candidates, and [deterministic value normalization](docs/normalization.md). Trusted-local APIs support ingestion, parsing, and artifact retrieval. OCR is assessed but not executed; extraction persistence and API endpoints, evidence verification, and sequential reconciliation remain in progress. See [Local document API](docs/document-api.md) for its security boundary and production-hardening requirements.
 
 ## Getting started
 

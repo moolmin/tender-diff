@@ -157,6 +157,9 @@ def test_amendment_proposal_and_target_evidence_remain_candidates(
 
     assert result.output.proposals == (proposal,)
     assert result.output.proposals[0].evidence[0].page_number == 2
+    assert result.normalization.proposals[0].proposal is result.output.proposals[0]
+    assert result.normalization.proposals[0].previous.status == "unresolved"
+    assert result.normalization.proposals[0].proposed.status == "unsupported"
     assert result.source_document.id == source.id
     assert not hasattr(result, "amendment_operations")
 
@@ -194,6 +197,10 @@ def test_preserves_absence_uncertainty_and_evidence_without_promoting_candidates
     assert result.output.requirements[0].status == CandidateStatus.INSUFFICIENT_CONTEXT
     assert result.output.requirements[0].extracted_value is None
     assert result.output.requirements[0].issue == "The source does not state a quantity."
+    assert result.normalization.source_document_id == source.id
+    assert result.normalization.metadata[0].value.status == "absent"
+    assert result.normalization.requirements[0].value.status == "unresolved"
+    assert result.normalization.requirements[0].candidate is result.output.requirements[0]
     assert not hasattr(result, "tender_state")
     assert RegisteredSourceRepository.lookups == 1
 
