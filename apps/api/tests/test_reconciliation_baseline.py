@@ -7,16 +7,25 @@ from sqlalchemy.orm import Session
 from test_persistence_integration import _create_verification_case
 
 from app.db.repositories import (
+    DocumentParseRunRepository,
     EvidenceRepository,
     ExtractionRunRepository,
     PersistedReviewDecision,
     PersistedVerificationExecution,
     ReviewDecisionRepository,
     SourceDocumentRepository,
+    TenderRepository,
     TenderStateRepository,
     VerificationExecutionRepository,
 )
-from app.domain.models import DocumentKind, EvidenceLocation, SourceDocument, TextValue
+from app.domain.models import (
+    DocumentKind,
+    EvidenceLocation,
+    ParseRun,
+    SourceDocument,
+    Tender,
+    TextValue,
+)
 from app.extraction.artifacts import canonical_artifact_bytes
 from app.extraction.models import (
     CandidateStatus,
@@ -25,13 +34,21 @@ from app.extraction.models import (
     ProcurementCategory,
 )
 from app.extraction.service import ExtractionRun
-from app.parsing.models import GeometryMapping
+from app.parsing.config import ParsingConfig
+from app.parsing.models import GeometryMapping, ParsingStatus
+from app.parsing.pdfplumber_adapter import parser_metadata
 from app.reconciliation.baseline import (
+    BaselineConflictError,
     BaselineCoverage,
     BaselineError,
     BaselineRequest,
     build_baseline,
+    build_baseline_from_conflict,
+    build_baseline_from_conflicts,
+    build_or_record_baseline_conflict,
+    build_or_record_baseline_conflicts,
 )
+from app.reconciliation.conflicts import ConflictReview, ResolutionAction, resolve_conflict
 from app.reconciliation.models import OriginalCandidateAcceptance
 from app.verification.models import (
     CandidateReference,
@@ -56,7 +73,7 @@ from app.verification.policy import (
 pytest_plugins = ("test_persistence_integration",)
 
 
-def case(monkeypatch, *, second=True):
+def case(monkeypatch, *, second=True, conflict=False, two_conflicts=False):
     tender_id, source_id, run_id, parse_id = (uuid4() for _ in range(4))
     sha = "a" * 64
     source = SourceDocument(
@@ -80,8 +97,21 @@ def case(monkeypatch, *, second=True):
         extracted_value="City",
         evidence=({"page_number": 1, "quote": "City"},),
     )
+    competing = requirement.model_copy(
+        update={
+            "extracted_value": "July 1",
+            "evidence": (requirement.evidence[0].model_copy(update={"quote": "July 1"}),),
+        }
+    )
+    competing_metadata = metadata.model_copy(
+        update={
+            "extracted_value": "County",
+            "evidence": (metadata.evidence[0].model_copy(update={"quote": "County"}),),
+        }
+    )
     output = OriginalDocumentExtraction(
-        requirements=(requirement,), metadata=(metadata,) if second else ()
+        requirements=(requirement, competing) if conflict else (requirement,),
+        metadata=(metadata, competing_metadata) if two_conflicts else (metadata,) if second else (),
     )
     normalization = {
         "document_kind": "original",
@@ -89,13 +119,13 @@ def case(monkeypatch, *, second=True):
         "source_sha256": sha,
         "version": "procurement-values-v1",
         "requirements": [
-            {"candidate": requirement.model_dump(mode="json"), "value": {"status": "normalized"}}
+            {"candidate": item.model_dump(mode="json"), "value": {"status": "normalized"}}
+            for item in output.requirements
         ],
         "metadata": [
-            {"candidate": metadata.model_dump(mode="json"), "value": {"status": "normalized"}}
-        ]
-        if second
-        else [],
+            {"candidate": item.model_dump(mode="json"), "value": {"status": "normalized"}}
+            for item in output.metadata
+        ],
     }
     artifact = {
         "schema_version": "1",
@@ -123,15 +153,18 @@ def case(monkeypatch, *, second=True):
     executions = {}
     decisions = {}
     acceptances = []
-    for collection, candidate in (("requirements", requirement), ("metadata", metadata)):
-        if collection == "metadata" and not second:
-            continue
+    for collection, index, candidate in (
+        *(("requirements", index, item) for index, item in enumerate(output.requirements)),
+        *(("metadata", index, item) for index, item in enumerate(output.metadata)),
+    ):
         inputs = VerificationInputs(
             extraction_run_id=run_id,
             extraction_artifact_sha256=digest,
             document_kind="original",
             candidate=CandidateReference(
-                collection=collection, candidate_index=0, evidence_index=0
+                collection=collection,
+                candidate_index=index,
+                evidence_index=0,
             ),
             source_document_id=source_id,
             source_sha256=sha,
@@ -278,6 +311,204 @@ def test_baseline_rejects_digest_and_candidate_path_mismatch(monkeypatch):
     )
     with pytest.raises(BaselineError, match="candidate_unavailable"):
         build_baseline(None, bad)
+
+
+def persist_case(engine, request, source, run, executions, decisions):
+    parse_ref = request.acceptances[0].verification.parse_artifact
+    parse = ParseRun(
+        id=parse_ref.run_id,
+        source_document_id=source.id,
+        source_sha256=source.content_sha256,
+        metadata=parser_metadata(ParsingConfig()),
+        outcome=ParsingStatus.SUCCESS,
+        artifact_sha256=parse_ref.artifact_sha256,
+        artifact_size_bytes=1,
+        started_at=run.started_at,
+        finished_at=run.finished_at,
+    )
+    with Session(engine) as session, session.begin():
+        TenderRepository(session).add(
+            Tender(id=request.tender_id, title="Baseline conflict", created_at=run.started_at)
+        )
+        SourceDocumentRepository(session).add(source)
+        ExtractionRunRepository(session).add(run)
+        DocumentParseRunRepository(session).add(parse)
+        for execution in executions.values():
+            VerificationExecutionRepository(session).add(execution)
+        for decision in decisions.values():
+            ReviewDecisionRepository(session).append(
+                request.tender_id,
+                decision.verification_execution_id,
+                decision.decision,
+                decision_id=decision.id,
+            )
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("terminal_action", [ResolutionAction.ACCEPT, ResolutionAction.REJECT])
+def test_baseline_conflict_requires_exact_durable_selection(
+    monkeypatch, migrated_schema, terminal_action
+):
+    engine, _ = migrated_schema
+    request, source, run, executions, decisions = case(monkeypatch, conflict=True)
+    monkeypatch.undo()
+    persist_case(engine, request, source, run, executions, decisions)
+    with Session(engine) as session:
+        conflict = build_or_record_baseline_conflict(session, request=request)
+    assert len(conflict.inputs) == 2
+    assert {item.candidate.candidate_index for item in conflict.inputs} == {0, 1}
+    with (
+        Session(engine) as session,
+        pytest.raises(BaselineError, match="resolution_missing_or_stale"),
+    ):
+        build_baseline_from_conflict(session, request, conflict_id=conflict.identity)
+    deferred = ConflictReview(
+        conflict_id=conflict.identity,
+        action=ResolutionAction.DEFER,
+        rationale="Check competing dates",
+        decided_at=datetime(2026, 1, 2, tzinfo=UTC),
+    )
+    with Session(engine) as session:
+        assert resolve_conflict(session, tender_id=request.tender_id, review=deferred) == "recorded"
+    with (
+        Session(engine) as session,
+        pytest.raises(BaselineError, match="resolution_missing_or_stale"),
+    ):
+        build_baseline_from_conflict(session, request, conflict_id=conflict.identity)
+    selected = conflict.inputs[0]
+    with Session(engine) as session, pytest.raises(ValueError, match="Selected input"):
+        resolve_conflict(
+            session,
+            tender_id=request.tender_id,
+            review=ConflictReview(
+                conflict_id=conflict.identity,
+                action=ResolutionAction.ACCEPT,
+                selected_input_id=uuid4(),
+                rationale="Unrelated candidate",
+                decided_at=datetime(2026, 1, 3, tzinfo=UTC),
+            ),
+        )
+    accepted = ConflictReview(
+        conflict_id=conflict.identity,
+        action=terminal_action,
+        selected_input_id=selected.input_id if terminal_action == ResolutionAction.ACCEPT else None,
+        rationale="Selected the supported deadline",
+        decided_at=datetime(2026, 1, 3, tzinfo=UTC),
+    )
+    with Session(engine) as session:
+        assert resolve_conflict(session, tender_id=request.tender_id, review=accepted) == "recorded"
+    if terminal_action == ResolutionAction.REJECT:
+        with (
+            Session(engine) as session,
+            pytest.raises(BaselineError, match="resolution_not_accepted"),
+        ):
+            build_baseline_from_conflict(session, request, conflict_id=conflict.identity)
+        return
+    with Session(engine) as session:
+        result = build_baseline_from_conflict(session, request, conflict_id=conflict.identity)
+    assert len(result.state.requirements) == 1
+    assert result.state.requirements[0].id == selected.input_id
+    assert len(result.state.accepted_facts) == 1
+    assert result.coverage == BaselineCoverage.INCOMPLETE
+    assert result.resolved_conflict_id == conflict.identity
+    assert result.selected_conflict_input_id == selected.input_id
+    assert {item.candidate_index for item in result.unresolved_candidates} == {
+        1 - selected.candidate.candidate_index
+    }
+    with Session(engine) as session, pytest.raises(BaselineConflictError):
+        build_baseline(session, request)
+    with (
+        Session(engine) as session,
+        pytest.raises(BaselineError, match="resolution_conflict_mismatch"),
+    ):
+        build_baseline_from_conflict(
+            session,
+            request.model_copy(update={"acceptances": request.acceptances[:2]}),
+            conflict_id=conflict.identity,
+        )
+    with (
+        Session(engine) as session,
+        pytest.raises(BaselineError, match="resolution_conflict_mismatch"),
+    ):
+        build_baseline_from_conflict(
+            session,
+            request,
+            conflict_id="f" * 64,
+        )
+
+
+@pytest.mark.integration
+def test_two_baseline_conflicts_require_two_independent_accepts(monkeypatch, migrated_schema):
+    engine, _ = migrated_schema
+    request, source, run, executions, decisions = case(
+        monkeypatch, conflict=True, two_conflicts=True
+    )
+    monkeypatch.undo()
+    persist_case(engine, request, source, run, executions, decisions)
+    with Session(engine) as session:
+        conflicts = build_or_record_baseline_conflicts(session, request=request)
+    assert len(conflicts) == 2
+    ids = tuple(case.identity for case in conflicts)
+    with (
+        Session(engine) as session,
+        pytest.raises(BaselineError, match="resolution_conflict_mismatch"),
+    ):
+        build_baseline_from_conflicts(session, request, conflict_ids=ids[:1])
+    first = conflicts[0]
+    with Session(engine) as session:
+        resolve_conflict(
+            session,
+            tender_id=request.tender_id,
+            review=ConflictReview(
+                conflict_id=first.identity,
+                action=ResolutionAction.ACCEPT,
+                selected_input_id=first.inputs[0].input_id,
+                rationale="First field reviewed",
+                decided_at=datetime(2026, 1, 2, tzinfo=UTC),
+            ),
+        )
+    with (
+        Session(engine) as session,
+        pytest.raises(BaselineError, match="resolution_missing_or_stale"),
+    ):
+        build_baseline_from_conflicts(session, request, conflict_ids=ids)
+    second = conflicts[1]
+    with Session(engine) as session:
+        resolve_conflict(
+            session,
+            tender_id=request.tender_id,
+            review=ConflictReview(
+                conflict_id=second.identity,
+                action=ResolutionAction.ACCEPT,
+                selected_input_id=second.inputs[0].input_id,
+                rationale="Second field reviewed",
+                decided_at=datetime(2026, 1, 3, tzinfo=UTC),
+            ),
+        )
+    with Session(engine) as session:
+        result = build_baseline_from_conflicts(session, request, conflict_ids=tuple(reversed(ids)))
+    assert len(result.state.requirements) == len(result.state.accepted_facts) == 1
+    assert result.coverage == BaselineCoverage.INCOMPLETE
+    assert len(result.unresolved_candidates) == 2
+    assert result.resolved_conflict_ids == tuple(sorted(ids))
+    assert set(result.selected_conflict_input_ids) == {
+        first.inputs[0].input_id,
+        second.inputs[0].input_id,
+    }
+    with (
+        Session(engine) as session,
+        pytest.raises(BaselineError, match="resolution_conflict_mismatch"),
+    ):
+        build_baseline_from_conflicts(
+            session,
+            request.model_copy(update={"acceptances": request.acceptances[:-1]}),
+            conflict_ids=ids,
+        )
+    with (
+        Session(engine) as session,
+        pytest.raises(BaselineError, match="resolution_conflict_mismatch"),
+    ):
+        build_baseline_from_conflicts(session, request, conflict_ids=(ids[0], "f" * 64))
 
 
 @pytest.mark.integration

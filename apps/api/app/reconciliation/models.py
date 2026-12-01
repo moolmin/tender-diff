@@ -419,6 +419,7 @@ class ConflictResolution(DomainModel):
     conflict: ConflictReference
     conflict_id: str = Field(pattern=r"^[0-9a-f]{64}$")
     decision: ConflictDecision
+    selected_input_id: UUID | None = None
     rationale: str = Field(min_length=1)
     reviewer: Literal["local_unattributed"] = "local_unattributed"
     decided_at: datetime
@@ -427,6 +428,13 @@ class ConflictResolution(DomainModel):
     def exact_conflict(self) -> "ConflictResolution":
         if self.conflict_id != self.conflict.identity:
             raise ValueError("Resolution must bind the exact conflict version")
+        if self.decision == ConflictDecision.ACCEPT:
+            if self.selected_input_id not in {
+                item.input_id for item in self.conflict.competing_inputs
+            }:
+                raise ValueError("Acceptance must select one exact conflict input")
+        elif self.selected_input_id is not None:
+            raise ValueError("Reject and defer cannot select an input")
         if not self.rationale.strip():
             raise ValueError("Conflict rationale cannot be blank")
         if self.decided_at.tzinfo is None or self.decided_at.utcoffset() is None:

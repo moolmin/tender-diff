@@ -657,6 +657,52 @@ class AmendmentAcceptanceRecord(Base):
     operation_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
 
 
+class ReconciliationConflictRecord(Base):
+    __tablename__ = "reconciliation_conflicts"
+    __table_args__ = (
+        UniqueConstraint("id", "tender_id", name="uq_reconciliation_conflicts_owner"),
+        ForeignKeyConstraint(
+            ["issue_id", "tender_id"], ["review_issues.id", "review_issues.tender_id"]
+        ),
+        CheckConstraint("id ~ '^[0-9a-f]{64}$'", name="id_format"),
+        CheckConstraint("status IN ('open', 'resolved')", name="status_valid"),
+        Index("ix_reconciliation_conflicts_tender_status", "tender_id", "status"),
+    )
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    tender_id: Mapped[UUID] = mapped_column(Uuid, nullable=False)
+    issue_id: Mapped[UUID] = mapped_column(Uuid, nullable=False)
+    kind: Mapped[str] = mapped_column(String(32), nullable=False)
+    snapshot: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
+    status: Mapped[str] = mapped_column(String(16), nullable=False)
+
+
+class ReconciliationConflictDecisionRecord(Base):
+    __tablename__ = "reconciliation_conflict_decisions"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["conflict_id", "tender_id"],
+            ["reconciliation_conflicts.id", "reconciliation_conflicts.tender_id"],
+        ),
+        Index(
+            "uq_reconciliation_conflict_terminal_decision",
+            "conflict_id",
+            unique=True,
+            postgresql_where=text("action IN ('accept', 'reject')"),
+        ),
+        CheckConstraint("conflict_id ~ '^[0-9a-f]{64}$'", name="conflict_id_format"),
+        CheckConstraint("action IN ('accept', 'reject', 'defer')", name="action_valid"),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid, primary_key=True)
+    conflict_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    tender_id: Mapped[UUID] = mapped_column(Uuid, nullable=False)
+    action: Mapped[str] = mapped_column(String(16), nullable=False)
+    selected_input_id: Mapped[UUID | None] = mapped_column(Uuid)
+    snapshot: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
+    decided_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
 class ChangeEvidence(Base):
     __tablename__ = "change_evidence"
     __table_args__ = (

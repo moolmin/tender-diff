@@ -27,6 +27,11 @@ from app.domain.models import (
     TenderState,
     UpdateRequirement,
 )
+from app.reconciliation.conflicts import (
+    amendment_conflict,
+    application_conflict_gate,
+    record_conflict,
+)
 from app.reconciliation.models import ApplicationPreconditions, StateReference
 from app.reconciliation.operations import (
     AmendmentReviewDecision,
@@ -61,6 +66,7 @@ class ApplicationBatchResult(DomainModel):
     prior_state: StateReference
     resulting_state: StateReference | None = None
     change_ids: tuple[UUID, ...] = ()
+    conflict_ids: tuple[str, ...] = ()
 
     @model_validator(mode="after")
     def valid_result(self) -> "ApplicationBatchResult":
@@ -85,10 +91,17 @@ def apply_amendment(
         raise ValueError("A nonempty set of distinct review decisions is required")
 
     def outcome(
-        status: BatchStatus, reason: str, ids: tuple[UUID, ...] = ()
+        status: BatchStatus,
+        reason: str,
+        ids: tuple[UUID, ...] = (),
+        conflict_ids: tuple[str, ...] = (),
     ) -> ApplicationBatchResult:
         return ApplicationBatchResult(
-            status=status, reason_code=reason, operation_ids=ids, prior_state=expected
+            status=status,
+            reason_code=reason,
+            operation_ids=ids,
+            prior_state=expected,
+            conflict_ids=conflict_ids,
         )
 
     try:
@@ -166,6 +179,11 @@ def apply_amendment(
             operation_ids = tuple(item.operation.id for item in accepted)
             if len(set(operation_ids)) != len(operation_ids):
                 return outcome(BatchStatus.CONFLICT, "duplicate_operation_identity", operation_ids)
+            gated = application_conflict_gate(
+                session, tender_id=tender_id, prior=expected, operation_ids=operation_ids
+            )
+            if gated is not None:
+                return outcome(BatchStatus.CONFLICT, gated[1], operation_ids, (gated[0],))
             amendments = AmendmentRepository(session)
             if any(
                 amendments.was_applied(tender_id, operation_id) for operation_id in operation_ids
@@ -189,8 +207,60 @@ def apply_amendment(
                 for item in accepted
             ]
             if len(set(affected)) != len(affected):
-                return outcome(BatchStatus.CONFLICT, "same_target_operations", operation_ids)
-            for item in accepted:
+                duplicate_target = next(target for target in affected if affected.count(target) > 1)
+                competing = tuple(
+                    item
+                    for item in accepted
+                    if (
+                        item.operation.requirement.id
+                        if isinstance(item.operation, AddRequirement)
+                        else item.operation.target_requirement_id
+                    )
+                    == duplicate_target
+                )
+                kinds = {item.operation.kind for item in competing}
+                code = (
+                    "duplicate_add_identity"
+                    if kinds == {"add"}
+                    else "incompatible_operations"
+                    if "remove" in kinds
+                    else "competing_values"
+                )
+                case = amendment_conflict(
+                    prior_state=current,
+                    operations=competing,
+                    code=code,
+                    target_requirement_id=duplicate_target,
+                )
+                conflict_id = record_conflict(
+                    session,
+                    case,
+                    tuple(item.evidence for item in resolved if item.accepted in competing),
+                )
+                return outcome(BatchStatus.CONFLICT, code, operation_ids, (conflict_id,))
+
+            def failed_target(item, resolution, reason: str) -> ApplicationBatchResult:
+                op = item.operation
+                target_id = (
+                    op.requirement.id
+                    if isinstance(op, AddRequirement)
+                    else op.target_requirement_id
+                )
+                case = amendment_conflict(
+                    prior_state=current,
+                    operations=(item,),
+                    code=reason,
+                    target_requirement_id=target_id,
+                )
+                conflict_id = record_conflict(session, case, (resolution.evidence,))
+                return outcome(
+                    BatchStatus.PRECONDITION_FAILED,
+                    reason,
+                    operation_ids,
+                    (conflict_id,),
+                )
+
+            for item, resolution in zip(accepted, resolved, strict=True):
                 op = item.operation
                 condition = by_precondition[op.id]
                 if (
@@ -207,11 +277,7 @@ def apply_amendment(
                     )
                 if isinstance(op, AddRequirement):
                     if condition.target is not None or op.requirement.id in requirements:
-                        return outcome(
-                            BatchStatus.PRECONDITION_FAILED,
-                            "addition_identity_present",
-                            operation_ids,
-                        )
+                        return failed_target(item, resolution, "addition_identity_present")
                 else:
                     target = requirements.get(op.target_requirement_id)
                     if (
@@ -219,25 +285,17 @@ def apply_amendment(
                         or condition.target is None
                         or condition.target.requirement_id != op.target_requirement_id
                     ):
-                        return outcome(
-                            BatchStatus.PRECONDITION_FAILED, "target_missing", operation_ids
-                        )
+                        return failed_target(item, resolution, "target_missing")
                     if (
                         condition.target.revision_id is not None
                         and condition.target.revision_id != revision_ids[target.id]
                     ):
-                        return outcome(
-                            BatchStatus.PRECONDITION_FAILED,
-                            "target_revision_mismatch",
-                            operation_ids,
-                        )
+                        return failed_target(item, resolution, "target_revision_mismatch")
                     if (
                         condition.target.current_value_sha256 is not None
                         and condition.target.current_value_sha256 != _value_sha(target.value)
                     ):
-                        return outcome(
-                            BatchStatus.PRECONDITION_FAILED, "target_value_mismatch", operation_ids
-                        )
+                        return failed_target(item, resolution, "target_value_mismatch")
             evidence_repository = EvidenceRepository(session)
             for item, decision, resolution in zip(
                 accepted, ordered_decisions, resolved, strict=True

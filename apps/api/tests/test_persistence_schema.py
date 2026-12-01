@@ -25,6 +25,8 @@ def test_persistence_models_register_all_domain_tables() -> None:
         "requirement_revision_evidence",
         "amendment_operations",
         "amendment_acceptances",
+        "reconciliation_conflicts",
+        "reconciliation_conflict_decisions",
         "amendment_operation_evidence",
         "change_records",
         "change_evidence",

@@ -64,6 +64,8 @@ erDiagram
 | `tender_state_changes` | Explicit change IDs included in the resulting snapshot; its composite key requires the change's `to_state_id` to match. |
 | `review_issues` | Open/resolved ambiguity, conflict, unresolved target, missing evidence, or other review item. |
 | `review_issue_source_documents`, `review_issue_evidence` | Normalized issue references to tender-owned source documents and evidence spans. |
+| `reconciliation_conflicts` | Immutable versioned conflict input snapshot, exact identity, status, and linked review issue. |
+| `reconciliation_conflict_decisions` | Append-only exact conflict reviews with action, selected input when accepted, rationale, reviewer label, and decision instant. |
 
 Persistence classes are separate from Pydantic domain models. IDs are supplied by the domain layer as UUIDs; PostgreSQL does not invent replacement domain IDs. `DATE` stores date-only publication facts. `TIMESTAMPTZ` stores known instants such as tender creation and issue resolution. Filenames, titles, quotes, and descriptions use `TEXT` rather than arbitrary length caps.
 
@@ -116,6 +118,10 @@ Foreign keys use the default restrictive `NO ACTION` behavior. There are no ORM 
 ### Amendment application identity
 
 Migration `f4d2a6b9c310` rejects duplicate historical `(tender_id, operation_id)` change pairs before adding the unique constraint; it never removes conflicting records. `amendment_acceptances` records the complete separate amendment decision snapshot and exact verification, source, and operation fingerprints for each persisted operation. Its foreign keys bind the persisted operation and verification execution to the same tender and source. The service locks the tender row before reading the current state, verifies the expected snapshot and explicit preconditions, and writes evidence, operations, acceptances, revisions, facts, and changes in one caller-owned transaction. A retry with the identical persisted decision can report already applied. These records preserve what was explicitly reviewed; they do not assert that source-match verification proves semantic correctness.
+
+### Reconciliation conflict queue
+
+Migration `a7c91d4e2f60` adds tender-owned conflict and decision records. A conflict's stable identity covers its versioned snapshot of competing inputs, source digests, value fingerprints, and evidence references. The issue row may leave `operation_id` null because a reviewed proposal need not have been applied or persisted as an operation. Conflict recording occurs inside the application transaction after the tender lock, so a failed transition cannot leave a partial queue item. Explicit resolution owns a separate transaction and locks the tender before the conflict. Decisions are append-only; a partial unique index allows one terminal accept or reject per conflict, while defer remains reviewable. A matching repeated decision is idempotent. The application checks unresolved conflicts at the exact prior state boundary, including calls that supply only one known competitor, and rechecks all ordinary preconditions after a selected decision.
 
 ## Index rationale
 

@@ -35,6 +35,7 @@ from app.parsing.config import ParsingConfig
 from app.parsing.models import ParsingStatus
 from app.parsing.pdfplumber_adapter import parser_metadata
 from app.reconciliation.application import BatchStatus, apply_amendment
+from app.reconciliation.conflicts import ConflictReview, ResolutionAction, resolve_conflict
 from app.reconciliation.models import ApplicationPreconditions, StateReference, TargetExpectation
 from app.reconciliation.operations import proposal_fingerprint, resolve_amendment_operation
 from app.verification.models import CandidateReference
@@ -350,8 +351,43 @@ def test_independent_proposals_share_one_ordered_snapshot(monkeypatch, migrated_
         )
     if collision:
         assert result.status == BatchStatus.CONFLICT
+        assert len(result.conflict_ids) == 1
         with Session(engine) as session:
-            assert TenderStateRepository(session).get(first.tender_id) == baseline
+            subset = apply_amendment(
+                session,
+                tender_id=first.tender_id,
+                expected=expected,
+                decisions=(first,),
+                preconditions=(conditions[0],),
+            )
+        assert subset.status == BatchStatus.CONFLICT
+        assert subset.conflict_ids == result.conflict_ids
+        with Session(engine) as session:
+            assert (
+                resolve_conflict(
+                    session,
+                    tender_id=first.tender_id,
+                    review=ConflictReview(
+                        conflict_id=result.conflict_ids[0],
+                        action=ResolutionAction.ACCEPT,
+                        selected_input_id=accepted[0].operation.id,
+                        rationale="Selected the first supported update",
+                        decided_at=datetime.now(UTC),
+                    ),
+                )
+                == "recorded"
+            )
+        with Session(engine) as session:
+            selected = apply_amendment(
+                session,
+                tender_id=first.tender_id,
+                expected=expected,
+                decisions=(first,),
+                preconditions=(conditions[0],),
+            )
+        assert selected.status == BatchStatus.APPLIED
+        with Session(engine) as session:
+            assert TenderStateRepository(session).get(first.tender_id).version == 2
         return
     assert result.status == BatchStatus.APPLIED
     assert len(result.change_ids) == 2

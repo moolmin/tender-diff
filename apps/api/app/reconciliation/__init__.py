@@ -2,6 +2,7 @@
 
 from app.reconciliation.application import ApplicationBatchResult, BatchStatus, apply_amendment
 from app.reconciliation.baseline import (
+    BaselineConflictError,
     BaselineCoverage,
     BaselineError,
     BaselineLineage,
@@ -9,6 +10,20 @@ from app.reconciliation.baseline import (
     BaselineResult,
     BaselineRevision,
     build_baseline,
+    build_baseline_from_conflict,
+    build_baseline_from_conflicts,
+    build_or_record_baseline_conflict,
+    build_or_record_baseline_conflicts,
+)
+from app.reconciliation.conflicts import (
+    AmendmentConflict,
+    BaselineConflict,
+    BaselineConflictInput,
+    ConflictInput,
+    ConflictReview,
+    ResolutionAction,
+    amendment_conflict,
+    resolve_conflict,
 )
 from app.reconciliation.models import (
     AcceptedAmendmentOperation,
@@ -40,6 +55,17 @@ from app.reconciliation.operations import (
 )
 
 __all__ = [
+    "AmendmentConflict",
+    "BaselineConflict",
+    "BaselineConflictInput",
+    "BaselineConflictError",
+    "ConflictInput",
+    "ConflictReview",
+    "ResolutionAction",
+    "amendment_conflict",
+    "resolve_conflict",
+    "build_or_record_baseline_conflict",
+    "build_or_record_baseline_conflicts",
     "ApplicationBatchResult",
     "BatchStatus",
     "apply_amendment",
@@ -50,6 +76,8 @@ __all__ = [
     "BaselineResult",
     "BaselineRevision",
     "build_baseline",
+    "build_baseline_from_conflict",
+    "build_baseline_from_conflicts",
     "AcceptedAmendmentOperation",
     "AmendmentAuthorization",
     "ApplicationPreconditions",
