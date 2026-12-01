@@ -95,7 +95,7 @@ Reconstruct tender state from accepted baseline requirements and explicitly orde
 
 #### Phase 6B — Amendment Reconciliation
 
-- [ ] Define reconciliation contracts, amendment ordering rules, application preconditions, and conflict outcomes
+- [x] Define reconciliation contracts, amendment ordering rules, application preconditions, and conflict outcomes
 - [ ] Initialize authoritative tender state from accepted original-document candidates
 - [ ] Resolve amendment operations and their targets while preserving ambiguous and unresolved targets
 - [ ] Apply amendments sequentially and reproducibly while preserving unaffected requirements and preventing duplicate application
