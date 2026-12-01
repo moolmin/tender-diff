@@ -4,7 +4,7 @@
 
 TenderDiff transforms an original procurement package and its sequential amendments into a traceable current tender state. It extracts structured procurement information, identifies changes, connects claims to source evidence, and derives items for human review and action. It is a continuing tender record, not a two-document diff, PDF chatbot, or document summarizer.
 
-The repository currently contains only a minimal web application and API health endpoint. This document defines intended product behavior; it does not describe implemented features.
+The repository currently includes a web workspace shell and trusted-local document ingestion and parsing APIs. This document defines the intended product behavior beyond those foundations; it does not describe the full implemented product.
 
 ## 2. Problem statement
 

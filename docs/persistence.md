@@ -5,6 +5,7 @@
 ```mermaid
 erDiagram
     TENDERS ||--o{ SOURCE_DOCUMENTS : owns
+    SOURCE_DOCUMENTS ||--o{ DOCUMENT_PARSE_RUNS : parsed_as
     TENDERS ||--o{ TENDER_STATES : records
     TENDERS ||--o{ REQUIREMENTS : identifies
     SOURCE_DOCUMENTS ||--o{ EVIDENCE_SPANS : contains
@@ -40,6 +41,7 @@ erDiagram
 | --- | --- |
 | `tenders` | Tender identity, title, optional buyer, and aware creation instant. |
 | `source_documents` | Stable document identity, original/amendment kind, digest, publish date, and optional confirmed amendment order. |
+| `document_parse_runs` | Terminal parsing outcomes, source digest, parser metadata, and verified artifact digest and size. |
 | `evidence_spans` | Quote and optional page, section, paragraph, and character offsets tied to the owning source. |
 | `extracted_facts` | Non-authoritative candidates with independent source-match, structural, and semantic assessments. |
 | `extracted_fact_evidence` | Candidate-to-evidence links; candidates can conflict or have no evidence yet. |
