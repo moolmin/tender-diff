@@ -85,7 +85,7 @@ Reconstruct tender state from accepted baseline requirements and explicitly orde
 #### Phase 6A — Evidence Verification
 
 - [x] Define versioned evidence verification contracts, outcomes, and trust boundaries
-- [ ] Resolve candidate evidence references against immutable source documents and specific parsing artifacts
+- [x] Resolve candidate evidence references against immutable source documents and specific parsing artifacts
 - [ ] Implement deterministic source matching and evidence localization while preserving ambiguous and unmatched outcomes
 - [ ] Implement bounded semantic verification rules and distinguish supported, contradicted, unsupported, and insufficient-context claims
 - [ ] Establish explicit candidate acceptance policies and human review decisions

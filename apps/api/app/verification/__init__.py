@@ -13,6 +13,7 @@ from app.verification.models import (
     VerificationInputs,
     VerifiedLocation,
 )
+from app.verification.resolution import ResolvedEvidence, resolve_evidence
 
 __all__ = [
     "CandidateReference",
@@ -26,4 +27,6 @@ __all__ = [
     "SourceMatchStatus",
     "VerificationInputs",
     "VerifiedLocation",
+    "ResolvedEvidence",
+    "resolve_evidence",
 ]
