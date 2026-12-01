@@ -65,14 +65,14 @@ OCR requirement detection is an assessment only; OCR execution is not implemente
 
 - [ ] Define structured extraction contracts and candidate evidence references
 - [ ] Integrate a replaceable LLM provider with structured output support
-- [ ] Establish an annotated extraction dataset and reproducible evaluation harness
-- [ ] Evaluate native PDF extraction against parsed-document input using comparable contracts, models, instructions, datasets, and metrics
+- [ ] Establish human-annotated extraction examples and a reproducible evaluation harness
+- [ ] Compare native PDF extraction with parsed-document input using comparable contracts, models, instructions, datasets, and metrics; record per-case results and execution metadata
 - [ ] Select and implement an evidence-informed extraction strategy with versioned prompts
 - [ ] Normalize procurement requirements while preserving original values and uncertainty
 - [ ] Persist versioned extraction results and execution metadata
 - [ ] Expose trusted-local procurement extraction endpoints
 
-Phase 5B evaluation selects an extraction input strategy at the extraction level; it does not perform authoritative evidence verification or amendment reconciliation.
+Phase 5B uses the initial harness to select an extraction input strategy. Authoritative evidence verification, amendment reconciliation, the complete evaluation API, and the Experiments UI are deferred to later phases.
 
 ### Phase 6 — Evidence & Reconciliation
 
@@ -103,16 +103,15 @@ Phase 5B evaluation selects an extraction input strategy at the extraction level
 
 ### Phase 9 — Evaluation & Reliability
 
-Phase 9 evaluates the complete TenderDiff system against a meaningful, competitive LLM-only baseline. It is distinct from Phase 5B's extraction-level comparison of native PDF and parsed-document inputs. Do not claim an advantage over the baseline before reproducible evaluation supports it.
+Phase 9 extends the Phase 5B harness into a future Experiments workspace with two distinct modes: **Extraction Strategy** compares native PDF extraction with parsed-document input; **End-to-End Comparison** compares a competitive LLM-only baseline with the complete TenderDiff pipeline. Run both modes through the shared harness and existing application services rather than duplicating extraction, verification, or reconciliation logic. Do not claim an advantage over the baseline before reproducible evaluation supports it.
 
-- [ ] Expand annotated datasets and cover sequential amendment scenarios
-- [ ] Define and run a reproducible full-system comparison against the LLM-only baseline
-- [ ] Evaluate extraction accuracy and amendment reconciliation/current-state accuracy
-- [ ] Measure evidence grounding and verification effectiveness
-- [ ] Evaluate conflict detection and uncertainty handling
-- [ ] Measure latency, token usage, and estimated processing cost
-- [ ] Cover critical failure cases
-- [ ] Publish reproducible comparison results, methods, and limitations
+- [ ] Expand human-annotated expected outputs and datasets to cover sequential amendments and critical failure cases
+- [ ] Define and run the competitive LLM-only baseline against the complete pipeline on comparable cases
+- [ ] Extend the harness to evaluate full-system extraction, reconciliation/current-state accuracy, evidence grounding, verification effectiveness, conflicts, and uncertainty
+- [ ] Record versioned experiment runs and execution metadata, including latency, token usage, and estimated cost
+- [ ] Expose both evaluation modes through a complete evaluation API and Experiments UI with side-by-side metrics and test case results
+- [ ] Show expected outputs, evidence references, reconciliation history, and failure analysis alongside results
+- [ ] Export reproducible evaluation results with dataset, method, version, and limitation details
 
 ### Phase 10 — Release
 

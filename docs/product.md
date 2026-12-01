@@ -38,7 +38,7 @@ TenderDiff is intended to reduce manual cross-document tracking by combining a r
 - Apply deterministic checks to extracted evidence, separately from semantic interpretation.
 - Surface missing, ambiguous, conflicting, and unverified information for human review.
 - Present evidence-backed change analysis and derived action items.
-- Evaluate extraction and reconciliation against annotated examples and an LLM-only baseline.
+- Evaluate extraction input strategies and the complete pipeline against annotated examples and a competitive LLM-only baseline.
 
 ## 7. End-to-end user flows
 
@@ -68,7 +68,7 @@ TenderDiff is intended to reduce manual cross-document tracking by combining a r
   - **Changes** — changes grouped or filtered by amendment, with prior/current values and review status.
   - **Documents** — original documents and amendments in their recorded order.
   - **Action items** — derived follow-up items linked to changes and evidence.
-- **Evaluations** — internal evaluation datasets, runs, and comparison with an LLM-only baseline; not part of routine tender review.
+- **Experiments (planned for Phase 9)** — internal evaluation workspace for Extraction Strategy and End-to-End Comparison, separate from routine tender review. The current Evaluations route is a placeholder.
 
 Source evidence opens in a contextual inspector from a requirement, change, or action item. It should retain the user's place in the primary workflow. Keep the MVP navigation limited to these areas; do not add a separate evidence destination.
 
@@ -90,7 +90,7 @@ Document formats, file size limits, extraction provider, and evaluation dataset 
 8. A user can inspect source evidence contextually without losing the current requirement or change view.
 9. Action items are derived outputs, linked to the change and evidence that motivated them, and are not presented as authoritative tender facts.
 10. Adding an amendment updates the reconstructed state and derived change view while preserving prior sources and history.
-11. Evaluation can compare the system with an LLM-only baseline using reproducible, annotated examples and report limitations.
+11. Evaluation can compare native PDF with parsed-document extraction and the complete system with an LLM-only baseline using reproducible, human-annotated examples and report limitations.
 
 ## 11. Success criteria
 
