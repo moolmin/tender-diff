@@ -25,6 +25,7 @@ from app.db.models import (
     EvidenceSpanRecord,
     ExtractedFactEvidence,
     ExtractedFactRecord,
+    ExtractionRunRecord,
     RequirementIdentity,
     RequirementRevision,
     RequirementRevisionEvidence,
@@ -321,6 +322,64 @@ class DocumentParseRunRepository:
             raise RepositoryIntegrityError(
                 "Persisted parse run violates domain invariants"
             ) from exc
+
+
+class ExtractionRunRepository:
+    """Append immutable extraction output; caller owns the short transaction."""
+
+    def __init__(self, session: Session) -> None:
+        self.session = session
+
+    def add(self, run) -> None:
+        source = self.session.get(SourceDocumentRecord, run.source_document_id)
+        if source is None or source.content_sha256 != run.source_sha256:
+            raise RepositoryIntegrityError(
+                "Extraction run source identity does not match its document"
+            )
+        self.session.add(
+            ExtractionRunRecord(
+                id=run.id,
+                source_document_id=run.source_document_id,
+                source_sha256=run.source_sha256,
+                configuration=run.configuration,
+                outcome=run.outcome,
+                result_artifact=run.result_artifact,
+                failure=run.failure,
+                started_at=run.started_at,
+                finished_at=run.finished_at,
+            )
+        )
+        self.session.flush()
+
+    def get(self, run_id: UUID):
+        row = self.session.get(ExtractionRunRecord, run_id)
+        return self._domain(row) if row else None
+
+    def history(self, source_document_id: UUID, *, limit: int = 20, offset: int = 0) -> tuple:
+        rows = self.session.scalars(
+            select(ExtractionRunRecord)
+            .where(ExtractionRunRecord.source_document_id == source_document_id)
+            .order_by(ExtractionRunRecord.started_at.desc(), ExtractionRunRecord.id.desc())
+            .limit(limit)
+            .offset(offset)
+        )
+        return tuple(self._domain(row) for row in rows)
+
+    @staticmethod
+    def _domain(row: ExtractionRunRecord):
+        from app.extraction.service import ExtractionRun
+
+        return ExtractionRun(
+            id=row.id,
+            source_document_id=row.source_document_id,
+            source_sha256=row.source_sha256,
+            configuration=row.configuration,
+            outcome=row.outcome,
+            result_artifact=row.result_artifact,
+            failure=row.failure,
+            started_at=row.started_at,
+            finished_at=row.finished_at,
+        )
 
 
 class EvidenceRepository:

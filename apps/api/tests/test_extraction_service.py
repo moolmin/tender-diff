@@ -80,8 +80,28 @@ def make_service(monkeypatch, storage, provider, *, strategy="native_pdf"):
     from app.extraction import service
 
     monkeypatch.setattr(service, "SourceDocumentRepository", RegisteredSourceRepository)
+    monkeypatch.setattr(
+        service,
+        "ExtractionRunRepository",
+        type(
+            "RunRepository",
+            (),
+            {
+                "__init__": lambda self, _session: None,
+                "add": lambda self, _run: None,
+            },
+        ),
+    )
+
+    class SessionFactory:
+        def __call__(self):
+            return nullcontext(object())
+
+        def begin(self):
+            return nullcontext(object())
+
     return ProcurementExtractionService(
-        lambda: nullcontext(object()),
+        SessionFactory(),
         storage,
         provider,
         DocumentStorageSettings(_env_file=None, root=storage.root),

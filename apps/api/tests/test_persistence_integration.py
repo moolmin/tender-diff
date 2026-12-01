@@ -46,6 +46,7 @@ from app.db.repositories import (
     AmendmentRepository,
     DocumentParseRunRepository,
     EvidenceRepository,
+    ExtractionRunRepository,
     FactRepository,
     RepositoryIntegrityError,
     ReviewIssueRepository,
@@ -80,6 +81,14 @@ from app.domain.models import (
     UpdateRequirement,
     VerificationResult,
 )
+from app.extraction.models import (
+    CandidateStatus,
+    InformationCandidate,
+    OriginalDocumentExtraction,
+    ProcurementCategory,
+)
+from app.extraction.provider import FakeExtractionProvider
+from app.extraction.service import ProcurementExtractionService
 from app.main import create_app
 from app.parsing.config import ParsingConfig
 from app.parsing.models import (
@@ -157,6 +166,177 @@ def test_parse_run_migration_upgrade_downgrade(migrated_schema) -> None:
     assert not inspect(engine).has_table("document_parse_runs")
     command.upgrade(config, "head")
     assert inspect(engine).has_table("document_parse_runs")
+
+
+def test_extraction_run_migration_upgrade_downgrade(migrated_schema) -> None:
+    engine, _ = migrated_schema
+    config = Config("alembic.ini")
+    assert inspect(engine).has_table("extraction_runs")
+    command.downgrade(config, "9d7e4c2a1b60")
+    assert not inspect(engine).has_table("extraction_runs")
+    command.upgrade(config, "head")
+    assert inspect(engine).has_table("extraction_runs")
+
+
+def test_extraction_service_persists_artifacts_history_and_terminal_failure(
+    migrated_schema, tmp_path, pdf_factory
+) -> None:
+    engine, _ = migrated_schema
+    factory = sessionmaker(engine, class_=Session, expire_on_commit=False)
+    source_bytes = pdf_factory(text="Closing date 2026-09-30")
+    storage = LocalBlobStorage(tmp_path)
+    blob = storage.store(io.BytesIO(source_bytes), max_bytes=len(source_bytes))
+    tender_id, document_id = uuid4(), uuid4()
+    source = SourceDocument(
+        id=document_id,
+        tender_id=tender_id,
+        kind=DocumentKind.ORIGINAL,
+        filename="extraction.pdf",
+        content_sha256=blob.sha256,
+    )
+    with factory.begin() as session:
+        TenderRepository(session).add(
+            Tender(id=tender_id, title="Extraction integration", created_at=datetime.now(UTC))
+        )
+        SourceDocumentRepository(session).add(source)
+
+    output = OriginalDocumentExtraction(
+        metadata=(
+            InformationCandidate(
+                category=ProcurementCategory.DATE,
+                name="closing date",
+                status=CandidateStatus.EXTRACTED,
+                extracted_value="2026-09-30",
+            ),
+        )
+    )
+    settings = DocumentStorageSettings(_env_file=None, root=tmp_path)
+    service = ProcurementExtractionService(
+        factory, storage, FakeExtractionProvider(output), settings
+    )
+    service.extract(document_id)
+    service.extract(document_id)
+    with factory() as session:
+        repository = ExtractionRunRepository(session)
+        history = repository.history(document_id)
+        first_run = next(run for run in history if run.outcome == "success")
+        assert repository.get(first_run.id) == first_run
+        assert len(history) == 2
+        assert (
+            history[0].result_artifact["output"]["metadata"][0]["extracted_value"] == "2026-09-30"
+        )
+        assert history[0].result_artifact["normalization"]["source_sha256"] == blob.sha256
+        assert history[0].configuration["prompt_fingerprint"]
+        assert history[0].configuration["input_preparation_seconds"] is not None
+        normalized = history[0].result_artifact["normalization"]["metadata"][0]
+        assert normalized["candidate"]["name"] == "closing date"
+        assert normalized["candidate"]["evidence"] == []
+        assert normalized["value"]["value"]["value"] == "2026-09-30"
+        assert len({run.id for run in history}) == 2
+
+    failing = ProcurementExtractionService(factory, storage, None, settings)
+    with pytest.raises(Exception, match="provider_not_configured"):
+        failing.extract(document_id)
+    with factory() as session:
+        history = ExtractionRunRepository(session).history(document_id)
+        failed = next(run for run in history if run.outcome == "failed")
+        assert failed.outcome == "failed"
+        assert failed.failure == {
+            "code": "provider_not_configured",
+            "stage": "provider_configuration",
+            "validation_errors": [],
+        }
+        assert failed.result_artifact is None
+        assert len(history) == 3
+
+
+def test_extraction_endpoints_execute_and_return_persisted_artifact(
+    migrated_schema, tmp_path, pdf_factory, monkeypatch
+) -> None:
+    engine, _ = migrated_schema
+    factory = sessionmaker(engine, class_=Session, expire_on_commit=False)
+    monkeypatch.setattr("app.api.router.get_session_factory", lambda: factory)
+    monkeypatch.setattr(
+        "app.api.router.OpenAIExtractionProvider",
+        lambda _: FakeExtractionProvider(OriginalDocumentExtraction()),
+    )
+    monkeypatch.setenv("DOCUMENT_STORAGE_ROOT", str(tmp_path))
+    source_bytes = pdf_factory(text="API extraction source")
+    storage = LocalBlobStorage(tmp_path)
+    blob = storage.store(io.BytesIO(source_bytes), max_bytes=len(source_bytes))
+    tender_id, document_id = uuid4(), uuid4()
+    with factory.begin() as session:
+        TenderRepository(session).add(
+            Tender(id=tender_id, title="Extraction API", created_at=datetime.now(UTC))
+        )
+        SourceDocumentRepository(session).add(
+            SourceDocument(
+                id=document_id,
+                tender_id=tender_id,
+                kind=DocumentKind.ORIGINAL,
+                filename="api-extraction.pdf",
+                content_sha256=blob.sha256,
+            )
+        )
+    app = create_app(
+        DocumentAPISettings(enabled=True, extraction_enabled=True, artifact_limit_bytes=2_000_000)
+    )
+    headers = {"host": "localhost:8000"}
+    with TestClient(app, client=("127.0.0.1", 50000)) as client:
+        started = client.post(f"/api/documents/{document_id}/extraction-runs", headers=headers)
+        assert started.status_code == 201
+        run = started.json()
+        assert run["outcome"] == "success"
+        detail = client.get(f"/api/extraction-runs/{run['id']}", headers=headers)
+        assert detail.status_code == 200
+        history = client.get(f"/api/documents/{document_id}/extraction-runs", headers=headers)
+        assert [item["id"] for item in history.json()] == [run["id"]]
+        artifact = client.get(f"/api/extraction-runs/{run['id']}/artifact", headers=headers)
+        assert artifact.status_code == 200
+        assert artifact.json()["schema_version"] == "1"
+        assert artifact.json()["output"]["document_kind"] == "original"
+
+
+def test_extraction_run_constraints_enforce_source_hash_and_terminal_shape(migrated_schema) -> None:
+    engine, _ = migrated_schema
+    tender_id, document_id = uuid4(), uuid4()
+    digest = "a" * 64
+    with Session(engine) as session, session.begin():
+        TenderRepository(session).add(
+            Tender(id=tender_id, title="Extraction constraints", created_at=datetime.now(UTC))
+        )
+        SourceDocumentRepository(session).add(
+            SourceDocument(
+                id=document_id,
+                tender_id=tender_id,
+                kind=DocumentKind.ORIGINAL,
+                filename="constraint.pdf",
+                content_sha256=digest,
+            )
+        )
+    now = datetime.now(UTC)
+    statement = (
+        "INSERT INTO extraction_runs "
+        "(id, source_document_id, source_sha256, configuration, outcome, result_artifact, "
+        "failure, started_at, finished_at) VALUES (:id, :source, :sha, '{}'::jsonb, :outcome, "
+        "CAST(:artifact AS jsonb), CAST(:failure AS jsonb), :started, :finished)"
+    )
+    base = {
+        "source": str(document_id),
+        "sha": digest,
+        "outcome": "failed",
+        "artifact": None,
+        "failure": '{"code":"safe_failure"}',
+        "started": now,
+        "finished": now,
+    }
+    for invalid in (
+        base | {"id": str(uuid4()), "sha": "b" * 64},
+        base | {"id": str(uuid4()), "sha": "bad"},
+        base | {"id": str(uuid4()), "outcome": "running"},
+        base | {"id": str(uuid4()), "outcome": "success", "failure": None},
+    ):
+        _insert_invalid(engine, statement, invalid)
 
 
 def test_parse_orchestration_persists_repeated_runs_and_reloads_artifact(
@@ -1017,7 +1197,7 @@ def test_procurement_schema_migration_constraints_and_history(migrated_schema) -
     alembic = Config("alembic.ini")
 
     with engine.connect() as connection:
-        assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "9d7e4c2a1b60"
+        assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "2e6bf141a7c9"
     command.check(alembic)
 
     with engine.connect() as connection:
@@ -1649,7 +1829,7 @@ def test_procurement_schema_migration_constraints_and_history(migrated_schema) -
         assert connection.scalar(text("SELECT count(*) FROM tenders")) == tender_count
     command.upgrade(alembic, "head")
     with engine.connect() as connection:
-        assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "9d7e4c2a1b60"
+        assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "2e6bf141a7c9"
         assert connection.scalar(text("SELECT count(*) FROM tenders")) == tender_count
     command.check(alembic)
 
@@ -1658,7 +1838,7 @@ def test_procurement_schema_migration_constraints_and_history(migrated_schema) -
         assert connection.scalar(text("SELECT version_num FROM alembic_version")) is None
     command.upgrade(alembic, "head")
     with engine.connect() as connection:
-        assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "9d7e4c2a1b60"
+        assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "2e6bf141a7c9"
     command.check(alembic)
 
 

@@ -15,6 +15,7 @@ class DocumentAPISettings(BaseSettings):
     )
 
     enabled: bool = False
+    extraction_enabled: bool = False
     request_body_limit_bytes: int = Field(default=26 * 1024 * 1024, gt=0)
     multipart_overhead_bytes: int = Field(default=1024 * 1024, gt=0)
     artifact_limit_bytes: int = Field(default=64 * 1024 * 1024, gt=0)

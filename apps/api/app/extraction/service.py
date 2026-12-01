@@ -1,15 +1,16 @@
 """Application service for unverified procurement extraction candidates."""
 
+import json
 import time
-from dataclasses import dataclass, replace
+from dataclasses import asdict, dataclass, replace
 from datetime import UTC, datetime
-from uuid import UUID
+from uuid import UUID, uuid4
 
-from pydantic import TypeAdapter, ValidationError
+from pydantic import BaseModel, TypeAdapter, ValidationError
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session, sessionmaker
 
-from app.db.repositories import SourceDocumentRepository
+from app.db.repositories import ExtractionRunRepository, SourceDocumentRepository
 from app.documents.config import DocumentStorageSettings
 from app.documents.storage import (
     BlobIntegrityError,
@@ -49,6 +50,52 @@ from app.parsing.models import ParserMetadata
 _ORIGINAL_OUTPUT = TypeAdapter(OriginalDocumentExtraction)
 _AMENDMENT_OUTPUT = TypeAdapter(AmendmentDocumentExtraction)
 DEFAULT_EXTRACTION_STRATEGY = "native_pdf"
+
+
+@dataclass(frozen=True, slots=True)
+class ExtractionRun:
+    id: UUID
+    source_document_id: UUID
+    source_sha256: str
+    configuration: dict
+    outcome: str
+    result_artifact: dict | None
+    failure: dict | None
+    started_at: datetime
+    finished_at: datetime
+
+
+def _configuration(metadata: "ExtractionExecutionMetadata") -> dict:
+    return {
+        "document_kind": metadata.document_kind.value,
+        "strategy": metadata.strategy,
+        "prompt_version": metadata.prompt_version,
+        "prompt_fingerprint": metadata.prompt_fingerprint,
+        "contract_fingerprint": metadata.contract_fingerprint,
+        "provider_schema_fingerprint": metadata.provider_schema_fingerprint,
+        "input_fingerprint": metadata.input_fingerprint,
+        "input_preparation_seconds": metadata.input_preparation_seconds,
+        "parser_metadata": metadata.parser_metadata.model_dump(mode="json")
+        if metadata.parser_metadata
+        else None,
+        "provider_metadata": asdict(metadata.provider_metadata)
+        if metadata.provider_metadata
+        else None,
+    }
+
+
+def _json_value(value):
+    if isinstance(value, BaseModel):
+        return value.model_dump(mode="json")
+    if hasattr(value, "isoformat"):
+        return value.isoformat()
+    if hasattr(value, "value"):
+        return value.value
+    if hasattr(value, "__dataclass_fields__"):
+        from dataclasses import asdict
+
+        return asdict(value)
+    return str(value)
 
 
 @dataclass(frozen=True, slots=True)
@@ -122,6 +169,50 @@ class ProcurementExtractionService:
         self.parsing_config = parsing_config or ParsingConfig()
 
     def extract(self, source_document_id: UUID) -> ProcurementExtractionResult:
+        try:
+            result = self._extract(source_document_id)
+        except ExtractionServiceError as exc:
+            if exc.metadata is not None:
+                with self.session_factory.begin() as session:
+                    ExtractionRunRepository(session).add(
+                        ExtractionRun(
+                            id=uuid4(),
+                            source_document_id=exc.metadata.source_document_id,
+                            source_sha256=exc.metadata.source_sha256,
+                            configuration=_configuration(exc.metadata),
+                            outcome="failed",
+                            result_artifact=None,
+                            failure={
+                                "code": exc.code,
+                                "stage": exc.stage,
+                                "validation_errors": exc.validation_errors,
+                            },
+                            started_at=exc.metadata.started_at,
+                            finished_at=exc.metadata.finished_at,
+                        )
+                    )
+            raise
+        metadata = result.metadata
+        run = ExtractionRun(
+            id=uuid4(),
+            source_document_id=result.source_document.id,
+            source_sha256=result.source_document.content_sha256,
+            configuration=_configuration(metadata),
+            outcome="success",
+            result_artifact={
+                "schema_version": "1",
+                "output": result.output.model_dump(mode="json"),
+                "normalization": json.loads(json.dumps(result.normalization, default=_json_value)),
+            },
+            failure=None,
+            started_at=metadata.started_at,
+            finished_at=metadata.finished_at,
+        )
+        with self.session_factory.begin() as session:
+            ExtractionRunRepository(session).add(run)
+        return result
+
+    def _extract(self, source_document_id: UUID) -> ProcurementExtractionResult:
         started = datetime.now(UTC)
         try:
             with self.session_factory() as session:

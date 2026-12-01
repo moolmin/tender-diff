@@ -14,12 +14,15 @@ from app.api.config import DocumentAPISettings
 from app.api.schemas import (
     DocumentResponse,
     ErrorResponse,
+    ExtractionRunResponse,
     ParseRunResponse,
     document_response,
+    extraction_run_response,
     parse_run_response,
 )
 from app.db.repositories import (
     DocumentParseRunRepository,
+    ExtractionRunRepository,
     SourceDocumentRepository,
     TenderRepository,
 )
@@ -39,6 +42,12 @@ from app.documents.validation import (
     UnsupportedDocumentTypeError,
 )
 from app.domain.models import DocumentKind
+from app.extraction.provider import (
+    ExtractionConfigurationError,
+    LLMSettings,
+    OpenAIExtractionProvider,
+)
+from app.extraction.service import ExtractionServiceError, ProcurementExtractionService
 from app.parsing.models import ParsedDocument
 from app.parsing.service import (
     DocumentParsingService,
@@ -313,6 +322,111 @@ def create_document_router(settings: DocumentAPISettings) -> APIRouter:
             logger.warning("Artifact verification failed for run %s", run_id)
             raise APIError(409, "artifact_unavailable", "Verified artifact is unavailable") from exc
         return Response(content, media_type="application/vnd.tenderdiff.parsed-document+json")
+
+    @router.post(
+        "/documents/{document_id}/extraction-runs",
+        status_code=201,
+        response_model=ExtractionRunResponse,
+        responses={404: {"model": ErrorResponse}, 503: {"model": ErrorResponse}},
+        summary="Execute procurement extraction for a source document",
+        description=(
+            "Requires DOCUMENT_API_EXTRACTION_ENABLED=true and explicit LLM credentials. "
+            "Candidate output remains unverified and does not update tender state."
+        ),
+    )
+    def create_extraction_run(document_id: UUID) -> ExtractionRunResponse:
+        if not settings.extraction_enabled:
+            raise APIError(503, "extraction_disabled", "Procurement extraction is disabled")
+        try:
+            llm_settings = LLMSettings()
+            provider = OpenAIExtractionProvider(llm_settings)
+        except ExtractionConfigurationError as exc:
+            raise APIError(
+                503, "extraction_not_configured", "Extraction provider is not configured"
+            ) from exc
+        service = ProcurementExtractionService(
+            get_session_factory(), _storage(), provider, _service_settings(settings)
+        )
+        try:
+            service.extract(document_id)
+        except ExtractionServiceError as exc:
+            if exc.code == "source_document_not_found":
+                raise APIError(404, "document_not_found", "Document does not exist") from exc
+            if exc.code == "source_resolution_failure":
+                raise APIError(
+                    503, "persistence_unavailable", "Could not resolve source document"
+                ) from exc
+            try:
+                with get_session_factory()() as session:
+                    runs = ExtractionRunRepository(session).history(document_id, limit=1)
+            except SQLAlchemyError as db_exc:
+                logger.exception("Extraction failure lookup failed")
+                raise APIError(
+                    503, "persistence_unavailable", "Could not retrieve extraction run"
+                ) from db_exc
+            if runs:
+                return extraction_run_response(runs[0])
+            raise APIError(500, "extraction_failed", "Could not record extraction run") from exc
+        except SQLAlchemyError as exc:
+            logger.exception("Extraction run persistence failed")
+            raise APIError(
+                503, "persistence_unavailable", "Could not record extraction run"
+            ) from exc
+        try:
+            with get_session_factory()() as session:
+                runs = ExtractionRunRepository(session).history(document_id, limit=1)
+        except SQLAlchemyError as exc:
+            logger.exception("Extraction run lookup failed")
+            raise APIError(
+                503, "persistence_unavailable", "Could not retrieve extraction run"
+            ) from exc
+        if not runs:
+            raise APIError(503, "persistence_unavailable", "Could not retrieve extraction run")
+        return extraction_run_response(runs[0])
+
+    @router.get(
+        "/documents/{document_id}/extraction-runs",
+        response_model=list[ExtractionRunResponse],
+        responses={404: {"model": ErrorResponse}},
+    )
+    def list_extraction_runs(
+        document_id: UUID,
+        limit: Annotated[int, Query(ge=1, le=100)] = 20,
+        offset: Annotated[int, Query(ge=0)] = 0,
+    ) -> list[ExtractionRunResponse]:
+        with get_session_factory()() as session:
+            if SourceDocumentRepository(session).get_by_id(document_id) is None:
+                raise APIError(404, "document_not_found", "Document does not exist")
+            runs = ExtractionRunRepository(session).history(document_id, limit=limit, offset=offset)
+        return [extraction_run_response(run) for run in runs]
+
+    @router.get(
+        "/extraction-runs/{run_id}",
+        response_model=ExtractionRunResponse,
+        responses={404: {"model": ErrorResponse}},
+    )
+    def get_extraction_run(run_id: UUID) -> ExtractionRunResponse:
+        with get_session_factory()() as session:
+            run = ExtractionRunRepository(session).get(run_id)
+        if run is None:
+            raise APIError(404, "extraction_run_not_found", "Extraction run does not exist")
+        return extraction_run_response(run)
+
+    @router.get(
+        "/extraction-runs/{run_id}/artifact",
+        responses={404: {"model": ErrorResponse}, 409: {"model": ErrorResponse}},
+        description="Returns the immutable candidate result artifact for a successful run.",
+    )
+    def get_extraction_artifact(run_id: UUID) -> dict:
+        with get_session_factory()() as session:
+            run = ExtractionRunRepository(session).get(run_id)
+        if run is None:
+            raise APIError(404, "extraction_run_not_found", "Extraction run does not exist")
+        if run.result_artifact is None:
+            raise APIError(
+                409, "artifact_unavailable", "This extraction run has no result artifact"
+            )
+        return run.result_artifact
 
     return router
 

@@ -31,6 +31,17 @@ class ParseRunResponse(BaseModel):
     failure_code: str | None
 
 
+class ExtractionRunResponse(BaseModel):
+    id: UUID
+    source_document_id: UUID
+    source_sha256: str
+    configuration: dict
+    outcome: str
+    failure: dict | None
+    started_at: datetime
+    finished_at: datetime
+
+
 class ErrorDetail(BaseModel):
     code: str
     message: str
@@ -57,4 +68,17 @@ def parse_run_response(run) -> ParseRunResponse:
         started_at=run.started_at,
         finished_at=run.finished_at,
         failure_code=run.failure_code,
+    )
+
+
+def extraction_run_response(run) -> ExtractionRunResponse:
+    return ExtractionRunResponse(
+        id=run.id,
+        source_document_id=run.source_document_id,
+        source_sha256=run.source_sha256,
+        configuration=run.configuration,
+        outcome=run.outcome,
+        failure=run.failure,
+        started_at=run.started_at,
+        finished_at=run.finished_at,
     )
