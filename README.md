@@ -76,6 +76,8 @@ The extraction provider is optional and is not initialized during application st
 
 Make is a convenience layer. The native commands remain available in each app: `npm run lint`, `npm run format:check`, `npm run typecheck`, and `npm run build` in `apps/web`; `uv run --locked ruff check .`, `uv run --locked ruff format --check .`, and `uv run --locked pytest` in `apps/api`.
 
+For phase planning and authorized milestone execution, use the [milestone development skill](.agents/skills/milestone-development/SKILL.md) with `ROADMAP.md` and the relevant plan in `docs/plans/`. Project-scoped Codex planner, implementer, and reviewer agents live in `.codex/agents/`; the main session owns validation, roadmap updates, and authorized Git checkpoints.
+
 ## Repository layout
 
 ```text
