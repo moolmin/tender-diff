@@ -4,7 +4,7 @@
 
 TenderDiff transforms an original procurement package and its sequential amendments into a traceable current tender state. It extracts structured procurement information, identifies changes, connects claims to source evidence, and derives items for human review and action. It is a continuing tender record, not a two-document diff, PDF chatbot, or document summarizer.
 
-The repository currently includes a web workspace shell and trusted-local document ingestion, parsing, and procurement extraction APIs, with deterministic value normalization. Extraction results remain unverified candidates; authoritative evidence verification and amendment reconciliation are not implemented. This document defines the intended product behavior beyond those capabilities and does not describe the full implemented product.
+The repository currently includes a web workspace shell and trusted-local APIs for document ingestion, parsing, procurement extraction, evidence verification, and amendment reconciliation, with deterministic value normalization and current-state reconstruction. Extraction results remain unverified candidates until source evidence is independently matched and assessed and an explicit review decision is recorded. The frontend remains a shell without these API workflows. This document defines the intended product behavior beyond the capabilities currently exposed through the interface.
 
 ## 2. Problem statement
 

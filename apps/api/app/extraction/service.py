@@ -21,6 +21,7 @@ from app.documents.storage import (
     LocalBlobStorage,
 )
 from app.domain.models import DocumentKind, SourceDocument
+from app.extraction.artifacts import canonical_artifact_bytes
 from app.extraction.inputs import InputPreparationError, prepare_extraction_input
 from app.extraction.instructions import (
     CONTRACT_FINGERPRINT,
@@ -88,16 +89,6 @@ def _configuration(metadata: "ExtractionExecutionMetadata") -> dict:
         if metadata.provider_metadata
         else None,
     }
-
-
-def _artifact_bytes(artifact: dict) -> bytes:
-    return json.dumps(
-        artifact,
-        ensure_ascii=False,
-        allow_nan=False,
-        sort_keys=True,
-        separators=(",", ":"),
-    ).encode("utf-8")
 
 
 def _json_value(value):
@@ -219,7 +210,7 @@ class ProcurementExtractionService:
             "output": result.output.model_dump(mode="json"),
             "normalization": json.loads(json.dumps(result.normalization, default=_json_value)),
         }
-        artifact_content = _artifact_bytes(artifact)
+        artifact_content = canonical_artifact_bytes(artifact)
         run = ExtractionRun(
             id=uuid4(),
             source_document_id=result.source_document.id,
@@ -253,7 +244,7 @@ class ProcurementExtractionService:
             normalization = artifact["normalization"]
             kind = run.configuration["document_kind"]
             contract = _ORIGINAL_OUTPUT if kind == "original" else _AMENDMENT_OUTPUT
-            contract.validate_json(_artifact_bytes(output))
+            contract.validate_json(canonical_artifact_bytes(output))
             if (
                 output["document_kind"] != kind
                 or normalization["document_kind"] != kind
@@ -262,7 +253,7 @@ class ProcurementExtractionService:
                 or normalization["version"] != "procurement-values-v1"
             ):
                 raise ValueError("provenance")
-            content = _artifact_bytes(artifact)
+            content = canonical_artifact_bytes(artifact)
             if (
                 len(content) != run.configuration["artifact_size_bytes"]
                 or hashlib.sha256(content).hexdigest() != run.configuration["artifact_sha256"]

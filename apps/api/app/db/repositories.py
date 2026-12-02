@@ -4,19 +4,24 @@ Repositories accept a caller-owned Session, flush but never commit, and leave th
 transaction boundary to the service or endpoint coordinating the logical write.
 """
 
+from __future__ import annotations
+
+import hashlib
 import json
 from collections.abc import Mapping
-from typing import Any
-from uuid import UUID
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, Any
+from uuid import UUID, uuid4
 
 from pydantic import TypeAdapter, ValidationError
-from sqlalchemy import case, select
+from sqlalchemy import case, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.db.models import (
     AcceptedFactEvidence,
     AcceptedFactRecord,
+    AmendmentAcceptanceRecord,
     AmendmentOperationEvidence,
     AmendmentOperationRecord,
     ChangeEvidence,
@@ -29,6 +34,7 @@ from app.db.models import (
     RequirementIdentity,
     RequirementRevision,
     RequirementRevisionEvidence,
+    ReviewDecisionRecord,
     ReviewIssueEvidence,
     ReviewIssueRecord,
     ReviewIssueSourceDocument,
@@ -37,6 +43,7 @@ from app.db.models import (
     TenderStateChange,
     TenderStateRecord,
     TenderStateRequirement,
+    VerificationExecutionRecord,
 )
 from app.domain.models import (
     AcceptedFact,
@@ -57,7 +64,13 @@ from app.domain.models import (
     TenderState,
     UpdateRequirement,
 )
+from app.extraction.artifacts import canonical_artifact_bytes
+from app.extraction.models import AmendmentDocumentExtraction, OriginalDocumentExtraction
 from app.parsing.models import ParserMetadata, ParsingStatus
+
+if TYPE_CHECKING:
+    from app.verification.models import EvidenceVerification, VerificationInputs
+    from app.verification.policy import AcceptancePolicyResult, HumanReviewDecision
 
 _VALUE = TypeAdapter(ProcurementValue)
 _OPERATION = TypeAdapter(AmendmentOperation)
@@ -606,6 +619,52 @@ class AmendmentRepository:
         )
         self.session.flush()
 
+    def was_applied(self, tender_id: UUID, operation_id: UUID) -> bool:
+        return (
+            self.session.scalar(
+                select(ChangeRecordORM.id).where(
+                    ChangeRecordORM.tender_id == tender_id,
+                    ChangeRecordORM.operation_id == operation_id,
+                )
+            )
+            is not None
+        )
+
+    def applied_operation_for_decision(self, tender_id: UUID, decision: Any) -> UUID | None:
+        record = self.session.scalar(
+            select(AmendmentAcceptanceRecord)
+            .join(
+                ChangeRecordORM,
+                ChangeRecordORM.operation_id == AmendmentAcceptanceRecord.operation_id,
+            )
+            .where(
+                AmendmentAcceptanceRecord.tender_id == tender_id,
+                AmendmentAcceptanceRecord.decision_id == decision.id,
+                ChangeRecordORM.tender_id == tender_id,
+            )
+        )
+        if record is None or record.decision_snapshot != decision.model_dump(mode="json"):
+            return None
+        return record.operation_id
+
+    def add_acceptance(
+        self, operation_id: UUID, tender_id: UUID, decision: Any, operation_sha256: str
+    ) -> None:
+        self.session.add(
+            AmendmentAcceptanceRecord(
+                operation_id=operation_id,
+                tender_id=tender_id,
+                decision_id=decision.id,
+                decision_version=decision.version,
+                decision_snapshot=decision.model_dump(mode="json"),
+                verification_execution_id=decision.verification_execution_id,
+                source_document_id=decision.source_document_id,
+                source_sha256=decision.source_sha256,
+                operation_sha256=operation_sha256,
+            )
+        )
+        self.session.flush()
+
     def get_change(self, tender_id: UUID, change_id: UUID) -> ChangeRecord | None:
         row = self.session.scalar(
             select(ChangeRecordORM).where(
@@ -1045,3 +1104,399 @@ class TenderStateRepository:
             raise RepositoryIntegrityError(
                 "Persisted tender state violates domain invariants"
             ) from exc
+
+    def revision_map(self, tender_id: UUID, state_id: UUID) -> dict[UUID, UUID]:
+        """Read the exact immutable revision membership for a loaded snapshot."""
+        return dict(
+            self.session.execute(
+                select(
+                    TenderStateRequirement.requirement_id, TenderStateRequirement.revision_id
+                ).where(
+                    TenderStateRequirement.tender_id == tender_id,
+                    TenderStateRequirement.state_id == state_id,
+                )
+            ).all()
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class PersistedVerificationExecution:
+    id: UUID
+    tender_id: UUID
+    verification: EvidenceVerification
+    policy: AcceptancePolicyResult
+
+
+@dataclass(frozen=True, slots=True)
+class PersistedReviewDecision:
+    id: UUID
+    tender_id: UUID
+    source_document_id: UUID
+    verification_execution_id: UUID
+    decision: HumanReviewDecision
+
+
+def _verified_snapshot_values(verification, policy):
+    """Re-validate even frozen values, since model_copy can bypass validation."""
+    from app.verification.models import EvidenceVerification
+    from app.verification.policy import AcceptancePolicyResult
+
+    try:
+        verification = EvidenceVerification.model_validate_json(verification.model_dump_json())
+        policy = AcceptancePolicyResult.model_validate_json(policy.model_dump_json())
+    except (AttributeError, ValidationError, ValueError, TypeError) as exc:
+        raise RepositoryIntegrityError("Verification snapshot is invalid") from exc
+    if (
+        policy.inputs != verification.inputs
+        or policy.verification_schema_version != verification.schema_version
+        or policy.verification_policy_version != verification.policy_version
+        or policy.verification_implementation_version != verification.implementation_version
+    ):
+        raise RepositoryIntegrityError("Policy snapshot provenance does not match verification")
+    return verification, policy
+
+
+def _validate_verification_parents(
+    session: Session, tender_id: UUID, verification: EvidenceVerification
+) -> None:
+    inputs = verification.inputs
+    source = session.get(SourceDocumentRecord, inputs.source_document_id)
+    if (
+        source is None
+        or source.tender_id != tender_id
+        or source.content_sha256 != inputs.source_sha256
+        or source.kind != inputs.document_kind
+    ):
+        raise RepositoryIntegrityError("Verification source ownership or identity is invalid")
+
+    extraction = session.get(ExtractionRunRecord, inputs.extraction_run_id)
+    if (
+        extraction is None
+        or extraction.source_document_id != inputs.source_document_id
+        or extraction.source_sha256 != inputs.source_sha256
+        or extraction.outcome != "success"
+        or extraction.result_artifact is None
+        or extraction.configuration.get("document_kind") != inputs.document_kind
+    ):
+        raise RepositoryIntegrityError("Selected extraction run does not match verification inputs")
+    artifact = extraction.result_artifact
+    try:
+        artifact_digest = hashlib.sha256(canonical_artifact_bytes(artifact)).hexdigest()
+        normalization = artifact["normalization"]
+        output = artifact["output"]
+        if (
+            artifact.get("schema_version") != "1"
+            or output["document_kind"] != inputs.document_kind
+            or normalization["source_document_id"] != str(inputs.source_document_id)
+            or normalization["source_sha256"] != inputs.source_sha256
+            or normalization["document_kind"] != inputs.document_kind
+            or normalization["version"] != "procurement-values-v1"
+        ):
+            raise ValueError("artifact identity mismatch")
+        extraction_model = (
+            OriginalDocumentExtraction
+            if inputs.document_kind == "original"
+            else AmendmentDocumentExtraction
+        )
+        validated_output = extraction_model.model_validate_json(canonical_artifact_bytes(output))
+        if validated_output.model_dump(mode="json") != output:
+            raise ValueError("artifact output is not canonical")
+        candidates = output.get(inputs.candidate.collection)
+        if not isinstance(candidates, list) or inputs.candidate.candidate_index >= len(candidates):
+            raise ValueError("candidate path is not present in selected artifact")
+        if inputs.candidate.evidence_index is not None:
+            evidence = candidates[inputs.candidate.candidate_index].get("evidence")
+            if not isinstance(evidence, list) or inputs.candidate.evidence_index >= len(evidence):
+                raise ValueError("evidence path is not present in selected artifact")
+    except (KeyError, TypeError, ValueError) as exc:
+        raise RepositoryIntegrityError("Selected extraction artifact is invalid") from exc
+    if (
+        extraction.configuration.get("artifact_sha256") != artifact_digest
+        or extraction.configuration.get("artifact_size_bytes")
+        != len(canonical_artifact_bytes(artifact))
+        or inputs.extraction_artifact_sha256 != artifact_digest
+    ):
+        raise RepositoryIntegrityError("Selected extraction artifact digest does not match")
+
+    parse_reference = inputs.parse_artifact
+    if parse_reference is None:
+        return
+    parse = session.get(DocumentParseRunRecord, parse_reference.run_id)
+    if (
+        parse is None
+        or parse.source_document_id != inputs.source_document_id
+        or parse.source_sha256 != inputs.source_sha256
+        or parse.artifact_sha256 != parse_reference.artifact_sha256
+        or parse.outcome == "failed"
+    ):
+        raise RepositoryIntegrityError("Selected parse run does not match verification inputs")
+
+
+class VerificationExecutionRepository:
+    """Append and retrieve exact versioned verification and policy snapshots."""
+
+    def __init__(self, session: Session) -> None:
+        self.session = session
+
+    def add(self, execution: PersistedVerificationExecution) -> None:
+        verification, policy = _verified_snapshot_values(execution.verification, execution.policy)
+        _validate_verification_parents(self.session, execution.tender_id, verification)
+        inputs = verification.inputs
+        row = VerificationExecutionRecord(
+            id=execution.id,
+            tender_id=execution.tender_id,
+            source_document_id=inputs.source_document_id,
+            source_sha256=inputs.source_sha256,
+            document_kind=inputs.document_kind,
+            extraction_run_id=inputs.extraction_run_id,
+            extraction_artifact_sha256=inputs.extraction_artifact_sha256,
+            candidate_collection=inputs.candidate.collection,
+            candidate_index=inputs.candidate.candidate_index,
+            candidate_evidence_index=inputs.candidate.evidence_index,
+            parse_run_id=inputs.parse_artifact.run_id if inputs.parse_artifact else None,
+            parse_artifact_sha256=(
+                inputs.parse_artifact.artifact_sha256 if inputs.parse_artifact else None
+            ),
+            verification=verification.model_dump(mode="json"),
+            policy=policy.model_dump(mode="json"),
+        )
+        self._insert(
+            row,
+            {
+                "pk_verification_executions",
+                "uq_verification_executions_owner",
+                "fk_verification_executions_source_owner",
+                "fk_verification_executions_extraction_identity",
+                "fk_verification_executions_parse_identity",
+            },
+        )
+
+    def get(self, tender_id: UUID, execution_id: UUID) -> PersistedVerificationExecution | None:
+        row = self.session.scalar(
+            select(VerificationExecutionRecord).where(
+                VerificationExecutionRecord.tender_id == tender_id,
+                VerificationExecutionRecord.id == execution_id,
+            )
+        )
+        return self._domain(row) if row else None
+
+    def list_for_inputs(
+        self, tender_id: UUID, inputs: VerificationInputs
+    ) -> tuple[PersistedVerificationExecution, ...]:
+        query = (
+            select(VerificationExecutionRecord)
+            .where(
+                VerificationExecutionRecord.tender_id == tender_id,
+                VerificationExecutionRecord.source_document_id == inputs.source_document_id,
+                VerificationExecutionRecord.source_sha256 == inputs.source_sha256,
+                VerificationExecutionRecord.document_kind == inputs.document_kind,
+                VerificationExecutionRecord.extraction_run_id == inputs.extraction_run_id,
+                VerificationExecutionRecord.extraction_artifact_sha256
+                == inputs.extraction_artifact_sha256,
+                VerificationExecutionRecord.candidate_collection == inputs.candidate.collection,
+                VerificationExecutionRecord.candidate_index == inputs.candidate.candidate_index,
+                VerificationExecutionRecord.candidate_evidence_index
+                == inputs.candidate.evidence_index,
+                VerificationExecutionRecord.parse_run_id
+                == (inputs.parse_artifact.run_id if inputs.parse_artifact else None),
+                VerificationExecutionRecord.parse_artifact_sha256
+                == (inputs.parse_artifact.artifact_sha256 if inputs.parse_artifact else None),
+            )
+            .order_by(VerificationExecutionRecord.id)
+        )
+        return tuple(self._domain(row) for row in self.session.scalars(query))
+
+    def _domain(self, row: VerificationExecutionRecord) -> PersistedVerificationExecution:
+        from app.verification.models import EvidenceVerification
+        from app.verification.policy import AcceptancePolicyResult
+
+        try:
+            verification = EvidenceVerification.model_validate_json(json.dumps(row.verification))
+            policy = AcceptancePolicyResult.model_validate_json(json.dumps(row.policy))
+        except (ValidationError, ValueError, TypeError) as exc:
+            raise RepositoryIntegrityError("Persisted verification snapshot is invalid") from exc
+        verification, policy = _verified_snapshot_values(verification, policy)
+        inputs = verification.inputs
+        if (
+            row.source_document_id != inputs.source_document_id
+            or row.source_sha256 != inputs.source_sha256
+            or row.document_kind != inputs.document_kind
+            or row.extraction_run_id != inputs.extraction_run_id
+            or row.extraction_artifact_sha256 != inputs.extraction_artifact_sha256
+            or row.candidate_collection != inputs.candidate.collection
+            or row.candidate_index != inputs.candidate.candidate_index
+            or row.candidate_evidence_index != inputs.candidate.evidence_index
+            or row.parse_run_id != (inputs.parse_artifact.run_id if inputs.parse_artifact else None)
+            or row.parse_artifact_sha256
+            != (inputs.parse_artifact.artifact_sha256 if inputs.parse_artifact else None)
+        ):
+            raise RepositoryIntegrityError("Persisted verification provenance is inconsistent")
+        _validate_verification_parents(self.session, row.tender_id, verification)
+        return PersistedVerificationExecution(row.id, row.tender_id, verification, policy)
+
+    def _insert(self, row: VerificationExecutionRecord, known_constraints: set[str]) -> None:
+        try:
+            with self.session.begin_nested():
+                self.session.add(row)
+                self.session.flush()
+        except IntegrityError as exc:
+            constraint = getattr(getattr(exc.orig, "diag", None), "constraint_name", None)
+            if constraint in known_constraints:
+                raise RepositoryIntegrityError(
+                    "Verification execution conflicts with provenance"
+                ) from exc
+            raise
+
+
+class ReviewDecisionRepository:
+    """Append-only decision history; no latest decision is selected as authoritative."""
+
+    def __init__(self, session: Session) -> None:
+        self.session = session
+
+    def append(
+        self,
+        tender_id: UUID,
+        verification_execution_id: UUID,
+        decision: HumanReviewDecision,
+        *,
+        decision_id: UUID | None = None,
+    ) -> UUID:
+        from app.verification.policy import HumanReviewDecision
+
+        if (
+            self.session.scalar(
+                select(TenderRecord.id).where(TenderRecord.id == tender_id).with_for_update()
+            )
+            is None
+        ):
+            raise RepositoryIntegrityError("Review decision requires a stored tender")
+        execution = VerificationExecutionRepository(self.session).get(
+            tender_id, verification_execution_id
+        )
+        if execution is None:
+            raise RepositoryIntegrityError("Review decision requires a stored verification")
+        try:
+            decision = HumanReviewDecision.model_validate_json(decision.model_dump_json())
+        except (AttributeError, ValidationError, ValueError, TypeError) as exc:
+            raise RepositoryIntegrityError("Review decision is invalid") from exc
+        if decision.verification != execution.verification or decision.policy != execution.policy:
+            raise RepositoryIntegrityError("Review decision does not match stored verification")
+        last_order = self.session.scalar(
+            select(func.max(ReviewDecisionRecord.decision_order)).where(
+                ReviewDecisionRecord.verification_execution_id == verification_execution_id
+            )
+        )
+        row = ReviewDecisionRecord(
+            id=decision_id or uuid4(),
+            tender_id=tender_id,
+            source_document_id=execution.verification.inputs.source_document_id,
+            verification_execution_id=verification_execution_id,
+            decision_order=(last_order or 0) + 1,
+            decision=decision.model_dump(mode="json"),
+        )
+        try:
+            with self.session.begin_nested():
+                self.session.add(row)
+                self.session.flush()
+        except IntegrityError as exc:
+            constraint = getattr(getattr(exc.orig, "diag", None), "constraint_name", None)
+            if constraint in {
+                "pk_verification_review_decisions",
+                "fk_verification_review_decisions_execution_owner",
+            }:
+                raise RepositoryIntegrityError(
+                    "Review decision conflicts with verification"
+                ) from exc
+            raise
+        return row.id
+
+    def get(self, tender_id: UUID, decision_id: UUID) -> PersistedReviewDecision | None:
+        row = self.session.scalar(
+            select(ReviewDecisionRecord).where(
+                ReviewDecisionRecord.tender_id == tender_id,
+                ReviewDecisionRecord.id == decision_id,
+            )
+        )
+        return self._domain(row) if row else None
+
+    def history(
+        self, tender_id: UUID, verification_execution_id: UUID
+    ) -> tuple[PersistedReviewDecision, ...]:
+        execution = VerificationExecutionRepository(self.session).get(
+            tender_id, verification_execution_id
+        )
+        if execution is None:
+            return ()
+        rows = self.session.scalars(
+            select(ReviewDecisionRecord)
+            .where(
+                ReviewDecisionRecord.tender_id == tender_id,
+                ReviewDecisionRecord.verification_execution_id == verification_execution_id,
+            )
+            .order_by(ReviewDecisionRecord.decision_order.nulls_first(), ReviewDecisionRecord.id)
+        )
+        return tuple(self._domain(row) for row in rows)
+
+    def _domain(self, row: ReviewDecisionRecord) -> PersistedReviewDecision:
+        from app.verification.policy import HumanReviewDecision
+
+        try:
+            decision = HumanReviewDecision.model_validate_json(json.dumps(row.decision))
+        except (ValidationError, ValueError, TypeError) as exc:
+            raise RepositoryIntegrityError("Persisted review decision is invalid") from exc
+        execution = VerificationExecutionRepository(self.session).get(
+            row.tender_id, row.verification_execution_id
+        )
+        if (
+            execution is None
+            or row.source_document_id != execution.verification.inputs.source_document_id
+            or decision.verification != execution.verification
+            or decision.policy != execution.policy
+        ):
+            raise RepositoryIntegrityError("Persisted review decision provenance is inconsistent")
+        return PersistedReviewDecision(
+            row.id,
+            row.tender_id,
+            row.source_document_id,
+            row.verification_execution_id,
+            decision,
+        )
+
+    def require_effective_acceptance(
+        self, tender_id: UUID, verification_execution_id: UUID, decision_id: UUID
+    ) -> PersistedReviewDecision:
+        selected = self.get(tender_id, decision_id)
+        order = self.session.scalar(
+            select(ReviewDecisionRecord.decision_order).where(
+                ReviewDecisionRecord.tender_id == tender_id,
+                ReviewDecisionRecord.id == decision_id,
+            )
+        )
+        if (
+            selected is None
+            or selected.verification_execution_id != verification_execution_id
+            or order is None
+            or selected.decision.decision.value != "accept"
+        ):
+            raise RepositoryIntegrityError(
+                "Selected review decision is not an effective acceptance"
+            )
+        history = self.session.scalars(
+            select(ReviewDecisionRecord)
+            .where(
+                ReviewDecisionRecord.tender_id == tender_id,
+                ReviewDecisionRecord.verification_execution_id == verification_execution_id,
+            )
+            .order_by(ReviewDecisionRecord.decision_order.desc().nulls_last())
+        ).all()
+        greatest = [row for row in history if row.decision_order == order]
+        if len(greatest) != 1 or greatest[0].id != decision_id:
+            raise RepositoryIntegrityError(
+                "Review decision history does not authorize this acceptance"
+            )
+        if any(row.decision_order is not None and row.decision_order > order for row in history):
+            raise RepositoryIntegrityError(
+                "Review decision history does not authorize this acceptance"
+            )
+        return selected

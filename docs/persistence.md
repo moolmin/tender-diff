@@ -33,6 +33,10 @@ erDiagram
     EVIDENCE_SPANS ||--o{ REVIEW_ISSUE_EVIDENCE : referenced_by
     REVIEW_ISSUES ||--o{ REVIEW_ISSUE_SOURCE_DOCUMENTS : references
     SOURCE_DOCUMENTS ||--o{ REVIEW_ISSUE_SOURCE_DOCUMENTS : referenced_by
+    SOURCE_DOCUMENTS ||--o{ VERIFICATION_EXECUTIONS : verified_from
+    EXTRACTION_RUNS ||--o{ VERIFICATION_EXECUTIONS : selected_for
+    DOCUMENT_PARSE_RUNS ||--o{ VERIFICATION_EXECUTIONS : selected_for
+    VERIFICATION_EXECUTIONS ||--o{ VERIFICATION_REVIEW_DECISIONS : reviewed_by
 ```
 
 ## Tables and domain mapping
@@ -53,11 +57,15 @@ erDiagram
 | `tender_state_requirements` | Explicit state membership selecting one revision for each requirement; unchanged revisions can be reused. |
 | `amendment_operations` | Proposed add/update/remove operations, including a separate proposed requirement name/value; nullable target preserves an unresolved update/remove target. |
 | `amendment_operation_evidence` | Evidence for proposed operations, separate from whether they were applied. |
+| `verification_executions` | Immutable verification and acceptance-policy snapshots bound to exact source, extraction, candidate, and optional parse inputs. |
+| `verification_review_decisions` | Append-only explicit accept/reject/defer decisions tied to one exact verification execution. |
 | `change_records` | Applied transition, linked operation, requirement, source, from/to states, and previous/new values. |
 | `change_evidence` | Evidence supporting an applied change. |
 | `tender_state_changes` | Explicit change IDs included in the resulting snapshot; its composite key requires the change's `to_state_id` to match. |
 | `review_issues` | Open/resolved ambiguity, conflict, unresolved target, missing evidence, or other review item. |
 | `review_issue_source_documents`, `review_issue_evidence` | Normalized issue references to tender-owned source documents and evidence spans. |
+| `reconciliation_conflicts` | Immutable versioned conflict input snapshot, exact identity, status, and linked review issue. |
+| `reconciliation_conflict_decisions` | Append-only exact conflict reviews with action, selected input when accepted, rationale, reviewer label, and decision instant. |
 
 Persistence classes are separate from Pydantic domain models. IDs are supplied by the domain layer as UUIDs; PostgreSQL does not invent replacement domain IDs. `DATE` stores date-only publication facts. `TIMESTAMPTZ` stores known instants such as tender creation and issue resolution. Filenames, titles, quotes, and descriptions use `TEXT` rather than arbitrary length caps.
 
@@ -76,6 +84,8 @@ Operations are proposals. Their proposed name/value are stored independently fro
 `app.db.repositories` contains small synchronous repositories that accept a caller-owned SQLAlchemy `Session`. They map between validated Pydantic models and ORM records, use tender-scoped selects, and return detached domain values rather than ORM instances. Repository methods flush when dependent records need generated/validated database state but never commit or roll back the caller's transaction. The service or endpoint must wrap a logical write in `session.begin()`; a request-scoped session is closed by the existing dependency. Keep these transactions short and do extraction or other external work before entering them.
 
 `TenderStateRepository.append()` appends a unique version under a lock on its tender row, receives the exact requirement-to-revision mapping, and receives a source document for each revision introduced by the new state. For applied changes, callers pass the matching `ChangeRecord` values through `changes`; append creates the state row first, writes each change and its evidence, then writes the state-change memberships in the same savepoint. The supplied changes must uniquely match `state.applied_change_ids`, belong to the tender, and target the appended state. It also writes newly introduced revision rows, evidence links, memberships, and accepted facts inside that savepoint. It compares the revision's recorded introducing state version with the snapshot version; same-state and earlier revisions are valid. A failed validation or foreign key leaves no partial snapshot or applied-change records through this operation. Historical memberships are never inferred from latest values. The explicit revision mapping is needed because the current `TenderState` domain model does not carry persistence revision IDs or revision source IDs.
+
+The trusted-local verification and reconciliation API reuses these repositories without schema changes. Verification and review endpoints own transactions around repository writes. Baseline persistence writes evidence and the initial state through one endpoint transaction. Amendment application and conflict resolution call their existing transaction-owning services directly, so the API does not open a nested transaction around them. The coverage endpoint reports `unknown` until processing selections are available as explicit persisted inputs; registered source documents alone do not prove complete processing.
 
 `FactRepository.add_accepted()` checks all supplied evidence IDs in the same tender before mutation, then writes the fact and links in a savepoint and verifies an association exists. Candidate facts remain separate and can have no evidence or unresolved/conflicting verification. No supported repository method deletes evidence associations, so it cannot remove an accepted fact's final evidence link. Database foreign keys remain the final defense against invalid or cross-tender evidence references.
 
@@ -97,7 +107,23 @@ These invariants are enforced by the supported repository transaction boundaries
 
 The repository layer must also keep source-match, structural validation, semantic support, conflict resolution, amendment sequencing, and historical immutability distinct. Evidence association alone does not establish semantic correctness. This schema does not introduce authorization or row-level security policies because no user/tenant authorization model exists yet.
 
+### Verification and review history
+
+`VerificationExecutionRepository` stores the complete validated `EvidenceVerification` and its `AcceptancePolicyResult` together, so policy eligibility remains retrievable even when no reviewer has recorded a decision. Relational columns bind tender/source ownership, source digest, extraction run and canonical artifact digest, candidate path, and optional parse run/artifact digest. Composite foreign keys enforce source ownership and run identity; repositories also recompute the extraction artifact digest with the same canonical JSON serializer used by the extraction service and compare the selected parse digest to its persisted run. JSON snapshots are revalidated on reads and must agree with every relational provenance column.
+
+`ReviewDecisionRepository.append()` requires a stored verification execution and a decision whose complete verification and policy snapshots exactly match it. It locks the tender before assigning a server-recorded per-execution order; client timestamps and UUIDs do not establish chronology. Historical rows stay immutable. Existing single-decision histories receive order 1 during migration, while multi-decision legacy histories remain unordered; newly appended ordered decisions follow those legacy rows. Baseline creation requires the explicitly selected acceptance to be the uniquely greatest ordered decision. An unordered selected decision, or a newer reject, defer, or other decision, fails closed. A later explicit accept can authorize new state only when its ID is selected. This affects new writes only and does not reinterpret prior states or replay snapshots. History retrieval uses UUID only as a stable display tie-break among legacy unordered rows; it does not establish chronology. The decision reviewer remains `local_unattributed`, which is provenance labeling only and provides no authentication or authorization. `accept` records human intent; it does not create an `AcceptedFact`, `EvidenceSpan`, or evidence association. Verification and decision rows have no update/delete repository operations. Callers own the surrounding transaction; repositories flush only.
+
+Verification source locations are stored inside the immutable validated snapshot. Existing geometry values and their SOURCE/SYNTHETIC/UNAVAILABLE meaning are preserved exactly; unsupported geometry remains unavailable. These snapshots are not inserted into `evidence_spans`, whose accepted-state ownership and identity contract differs.
+
 Foreign keys use the default restrictive `NO ACTION` behavior. There are no ORM delete-orphan cascades or database `ON DELETE CASCADE` rules. Documents, evidence, states, revisions, and changes remain referentially protected. The schema is designed for append-only use in the application, but PostgreSQL permissions do not make rows immutable; authorized SQL can still update or delete unreferenced rows.
+
+### Amendment application identity
+
+Migration `f4d2a6b9c310` rejects duplicate historical `(tender_id, operation_id)` change pairs before adding the unique constraint; it never removes conflicting records. `amendment_acceptances` records the complete separate amendment decision snapshot and exact verification, source, and operation fingerprints for each persisted operation. Its foreign keys bind the persisted operation and verification execution to the same tender and source. The service locks the tender row before reading the current state, verifies the expected snapshot and explicit preconditions, and writes evidence, operations, acceptances, revisions, facts, and changes in one caller-owned transaction. A retry with the identical persisted decision can report already applied. These records preserve what was explicitly reviewed; they do not assert that source-match verification proves semantic correctness.
+
+### Reconciliation conflict queue
+
+Migration `a7c91d4e2f60` adds tender-owned conflict and decision records. A conflict's stable identity covers its versioned snapshot of competing inputs, source digests, value fingerprints, and evidence references. The issue row may leave `operation_id` null because a reviewed proposal need not have been applied or persisted as an operation. Conflict recording occurs inside the application transaction after the tender lock, so a failed transition cannot leave a partial queue item. Explicit resolution owns a separate transaction and locks the tender before the conflict. Decisions are append-only; a partial unique index allows one terminal accept or reject per conflict, while defer remains reviewable. A matching repeated decision is idempotent. The application checks unresolved conflicts at the exact prior state boundary, including calls that supply only one known competitor, and rechecks all ordinary preconditions after a selected decision.
 
 ## Index rationale
 

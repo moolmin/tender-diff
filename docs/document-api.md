@@ -98,6 +98,16 @@ History is newest first by start time then run UUID. Lists default to 20 and all
 
 Local extraction can incur provider charges and sends the procurement PDF to OpenAI for processing. Enabling the local endpoint does not establish permission to send third-party procurement documents to an external provider. The configured process-local operation limit (default one) covers extraction execution and artifact reads; excess requests are rejected with `503` without queueing. The source PDF limit is 25 MiB and artifact responses default to at most 64 MiB. The limit is process-local, not deployment-wide. No automatic retries or strategy fallback is added by this API.
 
+## Verification and reconciliation
+
+With `DOCUMENT_API_ENABLED=true`, the API also exposes trusted-local verification and reconciliation under `/api/tenders/{tender_id}`. Verification accepts a complete `VerificationInputs` object naming the exact source digest, extraction run and artifact digest, candidate path, and parse run/artifact digest when source evidence is resolved. The resulting verification and acceptance policy are stored as an immutable execution. A reviewer decision must name that execution and its decision timestamp and rationale; decision history is append-only and its stable retrieval order does not imply chronology.
+
+`POST /baseline` requires a `BaselineRequest` with an explicit original source/artifact and accepted candidate decisions. Conflicting baseline claims are recorded and returned for review with stable conflict identities. Resolve each conflict through `POST /conflicts/{conflict_id}/decisions`; then retry the same baseline request with the exact returned identities in `conflict_ids`. The service accepts only individually reviewed selections and preserves unresolved claims. `POST /amendments/resolve` requires the exact prior state, selected source IDs, and a review decision snapshot; it returns a deterministic resolution without applying it. `POST /amendments/apply` requires the exact prior state reference, amendment review decision snapshots, and operation preconditions; it uses the locked, atomic application service. `GET /state`, `/history`, `/conflicts`, `/issues`, and `/coverage` expose tender-scoped state and review information. Coverage currently reports `unknown` with `explicit_processing_selection_required` because no persisted source-processing selection can prove completeness. No latest run, amendment order, current state for a write, or conflict winner is inferred.
+
+All these routes share the loopback client/host and browser-origin checks above. The reviewer label remains `local_unattributed`; this is not authentication or authorization. Verification uses stored artifacts and deterministic local checks and makes no provider call. This endpoint integration adds no database migration; Phase 6 added persistence schema changes separately.
+
+The verification/reconciliation API does not accept applicant identity or public access credentials. It is intended only for the local trusted workflow described here.
+
 ## Limits and security boundary
 
 - PDF: 25 MiB and 300 pages, using the existing ingestion checks.
