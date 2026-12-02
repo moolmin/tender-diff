@@ -1,0 +1,509 @@
+"""Trusted-local endpoints for verification review and tender reconciliation."""
+
+import logging
+from datetime import datetime
+from uuid import UUID, uuid4
+
+from fastapi import APIRouter, Depends, Request
+from fastapi.exceptions import RequestValidationError
+from pydantic import BaseModel, Field, ValidationError, model_validator
+from sqlalchemy import select
+from sqlalchemy.exc import SQLAlchemyError
+
+from app.api.router import APIError, _service_settings, _storage
+from app.db.models import ReconciliationConflictRecord
+from app.db.repositories import (
+    EvidenceRepository,
+    PersistedVerificationExecution,
+    RepositoryIntegrityError,
+    ReviewDecisionRepository,
+    ReviewIssueRepository,
+    SourceDocumentRepository,
+    TenderRepository,
+    TenderStateRepository,
+    VerificationExecutionRepository,
+)
+from app.db.session import get_session_factory
+from app.extraction.service import ProcurementExtractionService
+from app.parsing.service import DocumentParsingService
+from app.reconciliation import (
+    AmendmentReviewDecision,
+    ApplicationPreconditions,
+    BaselineRequest,
+    BatchStatus,
+    ConflictReview,
+    CoverageStatus,
+    DocumentCoverage,
+    OperationResolutionError,
+    StateReference,
+    apply_amendment,
+    build_baseline,
+    build_baseline_from_conflicts,
+    build_or_record_baseline_conflicts,
+    resolve_amendment_operation,
+    resolve_conflict,
+)
+from app.verification import (
+    HumanDecisionKind,
+    HumanReviewDecision,
+    VerificationInputs,
+    assess_semantics,
+    evaluate_acceptance_policy,
+    match_evidence,
+    resolve_evidence,
+)
+from app.verification.models import EvidenceVerification
+
+logger = logging.getLogger(__name__)
+
+
+class VerifyRequest(BaseModel):
+    inputs: VerificationInputs
+
+
+class DecisionRequest(BaseModel):
+    decision: HumanDecisionKind
+    rationale: str = Field(min_length=1)
+    decided_at: datetime
+
+    @model_validator(mode="after")
+    def timezone_aware(self):
+        if self.decided_at.tzinfo is None or self.decided_at.utcoffset() is None:
+            raise ValueError("Review timestamp must be timezone-aware")
+        return self
+
+
+class BaselineAPIRequest(BaseModel):
+    request: BaselineRequest
+    conflict_ids: tuple[str, ...] = ()
+
+
+class ApplyRequest(BaseModel):
+    expected: StateReference
+    decisions: tuple[AmendmentReviewDecision, ...] = Field(min_length=1)
+    preconditions: tuple[ApplicationPreconditions, ...]
+
+
+class ResolveOperationRequest(BaseModel):
+    prior_state: StateReference
+    source_document_ids: tuple[UUID, ...] = Field(min_length=1)
+    decision: AmendmentReviewDecision
+
+
+class ConflictDecisionRequest(BaseModel):
+    review: ConflictReview
+
+
+def _json_body(model: type[BaseModel]):
+    async def validate(request: Request):
+        content = await request.body()
+        try:
+            return model.model_validate_json(content, strict=True)
+        except ValidationError as exc:
+            errors = [{**error, "loc": ("body", *error["loc"])} for error in exc.errors()]
+            raise RequestValidationError(errors, body=content) from exc
+
+    return Depends(validate)
+
+
+def _request_body_schema(model: type[BaseModel]) -> dict:
+    return {
+        "requestBody": {
+            "required": True,
+            "content": {"application/json": {"schema": model.model_json_schema()}},
+        }
+    }
+
+
+_VERIFY_BODY = _json_body(VerifyRequest)
+_DECISION_BODY = _json_body(DecisionRequest)
+_BASELINE_BODY = _json_body(BaselineAPIRequest)
+_APPLY_BODY = _json_body(ApplyRequest)
+_RESOLVE_BODY = _json_body(ResolveOperationRequest)
+_CONFLICT_DECISION_BODY = _json_body(ConflictDecisionRequest)
+
+
+def create_reconciliation_router(settings) -> APIRouter:
+    router = APIRouter(
+        prefix="/api/tenders/{tender_id}",
+        tags=["verification and reconciliation"],
+        max_body_size=settings.request_body_limit_bytes,
+    )
+    factory = get_session_factory
+
+    @router.post(
+        "/verification-executions",
+        status_code=201,
+        openapi_extra=_request_body_schema(VerifyRequest),
+    )
+    def verify(tender_id: UUID, request: VerifyRequest = _VERIFY_BODY):
+        inputs = request.inputs
+        storage = _storage()
+        extraction = ProcurementExtractionService(
+            factory(), storage, None, _service_settings(settings)
+        )
+        parser = DocumentParsingService(factory(), storage, _service_settings(settings))
+        try:
+            resolved = resolve_evidence(
+                inputs,
+                session_factory=factory(),
+                extraction_reader=extraction,
+                parsing_reader=parser,
+                storage=storage,
+            )
+        except SQLAlchemyError as exc:
+            logger.exception("Verification input lookup failed")
+            raise APIError(
+                503, "persistence_unavailable", "Could not resolve verification inputs"
+            ) from exc
+        matched = match_evidence(resolved)
+        verification = EvidenceVerification(
+            policy_version="source-match-and-bounded-semantics-v1",
+            implementation_version="trusted-local-verification-v1",
+            inputs=inputs,
+            resolution=resolved.resolution,
+            source_match=matched,
+            semantic=assess_semantics(resolved, matched),
+        )
+        policy = evaluate_acceptance_policy(resolved, verification)
+        execution = PersistedVerificationExecution(uuid4(), tender_id, verification, policy)
+        try:
+            with factory()() as session, session.begin():
+                if TenderRepository(session).get(tender_id) is None:
+                    raise APIError(404, "tender_not_found", "Tender does not exist")
+                VerificationExecutionRepository(session).add(execution)
+        except APIError:
+            raise
+        except RepositoryIntegrityError as exc:
+            raise APIError(
+                409, "provenance_mismatch", "Verification provenance is invalid"
+            ) from exc
+        except SQLAlchemyError as exc:
+            logger.exception("Verification persistence failed")
+            raise APIError(503, "persistence_unavailable", "Could not store verification") from exc
+        return execution
+
+    @router.get("/verification-executions/{execution_id}")
+    def get_verification(tender_id: UUID, execution_id: UUID):
+        try:
+            with factory()() as session:
+                if TenderRepository(session).get(tender_id) is None:
+                    raise APIError(404, "tender_not_found", "Tender does not exist")
+                execution = VerificationExecutionRepository(session).get(tender_id, execution_id)
+        except APIError:
+            raise
+        except SQLAlchemyError as exc:
+            logger.exception("Verification retrieval failed")
+            raise APIError(
+                503, "persistence_unavailable", "Could not retrieve verification"
+            ) from exc
+        if execution is None:
+            raise APIError(404, "verification_not_found", "Verification execution does not exist")
+        return execution
+
+    @router.post(
+        "/verification-executions/{execution_id}/decisions",
+        status_code=201,
+        openapi_extra=_request_body_schema(DecisionRequest),
+    )
+    def record_decision(
+        tender_id: UUID,
+        execution_id: UUID,
+        request: DecisionRequest = _DECISION_BODY,
+    ):
+        try:
+            with factory()() as session, session.begin():
+                execution = VerificationExecutionRepository(session).get(tender_id, execution_id)
+                if execution is None:
+                    raise APIError(
+                        404, "verification_not_found", "Verification execution does not exist"
+                    )
+                decision = HumanReviewDecision(
+                    decision=request.decision,
+                    rationale=request.rationale,
+                    decided_at=request.decided_at,
+                    policy=execution.policy,
+                    verification=execution.verification,
+                )
+                decision_id = ReviewDecisionRepository(session).append(
+                    tender_id, execution_id, decision
+                )
+                result = ReviewDecisionRepository(session).get(tender_id, decision_id)
+        except APIError:
+            raise
+        except ValueError as exc:
+            raise APIError(
+                409, "decision_not_allowed", "Decision does not satisfy review policy"
+            ) from exc
+        except SQLAlchemyError as exc:
+            logger.exception("Review decision persistence failed")
+            raise APIError(
+                503, "persistence_unavailable", "Could not store review decision"
+            ) from exc
+        return result
+
+    @router.get("/verification-executions/{execution_id}/decisions")
+    def decision_history(tender_id: UUID, execution_id: UUID):
+        try:
+            with factory()() as session:
+                if VerificationExecutionRepository(session).get(tender_id, execution_id) is None:
+                    raise APIError(
+                        404, "verification_not_found", "Verification execution does not exist"
+                    )
+                return ReviewDecisionRepository(session).history(tender_id, execution_id)
+        except APIError:
+            raise
+        except SQLAlchemyError as exc:
+            logger.exception("Review decision history retrieval failed")
+            raise APIError(
+                503, "persistence_unavailable", "Could not retrieve review history"
+            ) from exc
+
+    @router.post(
+        "/baseline", status_code=201, openapi_extra=_request_body_schema(BaselineAPIRequest)
+    )
+    def initialize_baseline(tender_id: UUID, body: BaselineAPIRequest = _BASELINE_BODY):
+        request = body.request
+        if request.tender_id != tender_id:
+            raise APIError(422, "tender_mismatch", "Baseline tender does not match route")
+        try:
+            if not body.conflict_ids:
+                with factory()() as session:
+                    # This service owns the tender lock and transaction while recording conflicts.
+                    conflicts = build_or_record_baseline_conflicts(session, request=request)
+                    if isinstance(conflicts, tuple):
+                        return {
+                            "status": "conflict",
+                            "conflicts": [
+                                case.model_dump(mode="json") | {"identity": case.identity}
+                                for case in conflicts
+                            ],
+                        }
+            with factory()() as session, session.begin():
+                result = (
+                    build_baseline_from_conflicts(session, request, conflict_ids=body.conflict_ids)
+                    if body.conflict_ids
+                    else build_baseline(session, request)
+                )
+                evidence = EvidenceRepository(session)
+                for item in result.evidence:
+                    if not evidence.list_by_ids(tender_id, (item.id,)):
+                        evidence.add(item)
+                TenderStateRepository(session).append(
+                    result.state,
+                    result.revision_ids,
+                    result.revision_sources,
+                )
+            return {"status": "initialized", "result": result}
+        except ValueError as exc:
+            logger.info("Baseline rejected: %s", type(exc).__name__)
+            raise APIError(
+                409, "baseline_unavailable", "Baseline references are invalid or unresolved"
+            ) from exc
+        except SQLAlchemyError as exc:
+            logger.exception("Baseline persistence failed")
+            raise APIError(503, "persistence_unavailable", "Could not initialize baseline") from exc
+
+    @router.post("/amendments/apply", openapi_extra=_request_body_schema(ApplyRequest))
+    def apply(tender_id: UUID, body: ApplyRequest = _APPLY_BODY):
+        try:
+            with factory()() as session:
+                result = apply_amendment(
+                    session,
+                    tender_id=tender_id,
+                    expected=body.expected,
+                    decisions=body.decisions,
+                    preconditions=body.preconditions,
+                )
+        except ValueError as exc:
+            raise APIError(
+                409, "amendment_unresolved", "Amendment references are unresolved"
+            ) from exc
+        except SQLAlchemyError as exc:
+            logger.exception("Amendment application failed")
+            raise APIError(503, "persistence_unavailable", "Could not apply amendment") from exc
+        status = 200 if result.status in {BatchStatus.APPLIED, BatchStatus.ALREADY_APPLIED} else 409
+        return _json_result(result, status)
+
+    @router.post("/amendments/resolve", openapi_extra=_request_body_schema(ResolveOperationRequest))
+    def resolve_operation(tender_id: UUID, body: ResolveOperationRequest = _RESOLVE_BODY):
+        try:
+            with factory()() as session:
+                state = TenderStateRepository(session).get(tender_id, body.prior_state.version)
+                if (
+                    state is None
+                    or StateReference(
+                        id=state.id, version=state.version, as_of_order=state.as_of_order
+                    )
+                    != body.prior_state
+                ):
+                    raise APIError(409, "stale_state", "The selected prior state is unavailable")
+                repository = SourceDocumentRepository(session)
+                sources = tuple(
+                    source
+                    for source_id in body.source_document_ids
+                    if (source := repository.get(tender_id, source_id)) is not None
+                )
+                if len(sources) != len(body.source_document_ids):
+                    raise APIError(404, "source_not_found", "A selected source does not exist")
+                return resolve_amendment_operation(
+                    session,
+                    decision=body.decision,
+                    prior_state=state,
+                    sources=sources,
+                )
+        except APIError:
+            raise
+        except OperationResolutionError as exc:
+            raise APIError(409, "amendment_unresolved", "Amendment review is unresolved") from exc
+        except ValueError as exc:
+            raise APIError(409, "amendment_unresolved", "Amendment review is invalid") from exc
+        except SQLAlchemyError as exc:
+            logger.exception("Amendment resolution failed")
+            raise APIError(503, "persistence_unavailable", "Could not resolve amendment") from exc
+
+    @router.get("/state")
+    def current_state(tender_id: UUID):
+        try:
+            with factory()() as session:
+                if TenderRepository(session).get(tender_id) is None:
+                    raise APIError(404, "tender_not_found", "Tender does not exist")
+                state = TenderStateRepository(session).get(tender_id)
+        except APIError:
+            raise
+        except SQLAlchemyError as exc:
+            logger.exception("Tender state retrieval failed")
+            raise APIError(
+                503, "persistence_unavailable", "Could not retrieve tender state"
+            ) from exc
+        if state is None:
+            raise APIError(404, "baseline_missing", "Tender has no initialized baseline")
+        return state
+
+    @router.get("/history")
+    def state_history(tender_id: UUID):
+        try:
+            with factory()() as session:
+                if TenderRepository(session).get(tender_id) is None:
+                    raise APIError(404, "tender_not_found", "Tender does not exist")
+                repository = TenderStateRepository(session)
+                current = repository.get(tender_id)
+                if current is None:
+                    return []
+                history = [
+                    repository.get(tender_id, version) for version in range(1, current.version + 1)
+                ]
+                if any(state is None for state in history):
+                    raise APIError(503, "history_invalid", "Tender history is incomplete")
+                return history
+        except APIError:
+            raise
+        except SQLAlchemyError as exc:
+            logger.exception("Tender history retrieval failed")
+            raise APIError(
+                503, "persistence_unavailable", "Could not retrieve tender history"
+            ) from exc
+
+    @router.get("/conflicts")
+    def conflicts(tender_id: UUID):
+        try:
+            with factory()() as session:
+                if TenderRepository(session).get(tender_id) is None:
+                    raise APIError(404, "tender_not_found", "Tender does not exist")
+                rows = session.scalars(
+                    select(ReconciliationConflictRecord)
+                    .where(ReconciliationConflictRecord.tender_id == tender_id)
+                    .order_by(ReconciliationConflictRecord.id)
+                )
+                return tuple(
+                    {
+                        "id": row.id,
+                        "kind": row.kind,
+                        "status": row.status,
+                        "snapshot": row.snapshot,
+                    }
+                    for row in rows
+                )
+        except APIError:
+            raise
+        except SQLAlchemyError as exc:
+            logger.exception("Conflict retrieval failed")
+            raise APIError(503, "persistence_unavailable", "Could not retrieve conflicts") from exc
+
+    @router.post(
+        "/conflicts/{conflict_id}/decisions",
+        openapi_extra=_request_body_schema(ConflictDecisionRequest),
+    )
+    def decide_conflict(
+        tender_id: UUID,
+        conflict_id: str,
+        body: ConflictDecisionRequest = _CONFLICT_DECISION_BODY,
+    ):
+        if body.review.conflict_id != conflict_id:
+            raise APIError(
+                422, "conflict_mismatch", "Conflict decision must identify the route conflict"
+            )
+        try:
+            with factory()() as session:
+                outcome = resolve_conflict(session, tender_id=tender_id, review=body.review)
+            return {"status": outcome}
+        except ValueError as exc:
+            raise APIError(
+                409, "conflict_unresolved", "Conflict decision is stale or invalid"
+            ) from exc
+        except SQLAlchemyError as exc:
+            logger.exception("Conflict decision persistence failed")
+            raise APIError(
+                503, "persistence_unavailable", "Could not store conflict decision"
+            ) from exc
+
+    @router.get("/issues")
+    def unresolved_issues(tender_id: UUID):
+        try:
+            with factory()() as session:
+                if TenderRepository(session).get(tender_id) is None:
+                    raise APIError(404, "tender_not_found", "Tender does not exist")
+                return ReviewIssueRepository(session).list_unresolved(tender_id)
+        except APIError:
+            raise
+        except SQLAlchemyError as exc:
+            logger.exception("Review issue retrieval failed")
+            raise APIError(
+                503, "persistence_unavailable", "Could not retrieve review issues"
+            ) from exc
+
+    @router.get("/coverage")
+    def coverage(tender_id: UUID):
+        try:
+            with factory()() as session:
+                if TenderRepository(session).get(tender_id) is None:
+                    raise APIError(404, "tender_not_found", "Tender does not exist")
+                repository = SourceDocumentRepository(session)
+                sources = []
+                while True:
+                    page = repository.list_for_tender(tender_id, limit=100, offset=len(sources))
+                    sources.extend(page)
+                    if len(page) < 100:
+                        break
+        except APIError:
+            raise
+        except SQLAlchemyError as exc:
+            logger.exception("Coverage retrieval failed")
+            raise APIError(503, "persistence_unavailable", "Could not retrieve coverage") from exc
+        # Registration alone cannot prove coverage without an explicit processing selection.
+        return tuple(
+            DocumentCoverage(
+                source_document_id=source.id,
+                status=CoverageStatus.UNKNOWN,
+                reason="explicit_processing_selection_required",
+            )
+            for source in sources
+        )
+
+    return router
+
+
+def _json_result(result, status: int):
+    from fastapi.responses import JSONResponse
+
+    return JSONResponse(result.model_dump(mode="json"), status_code=status)

@@ -1,0 +1,182 @@
+from fastapi.testclient import TestClient
+from sqlalchemy.exc import SQLAlchemyError
+
+from app.api import reconciliation as reconciliation_api
+from app.api.config import DocumentAPISettings
+from app.main import create_app
+
+_TENDER = "00000000-0000-0000-0000-000000000001"
+
+
+def test_reconciliation_routes_are_opt_in_and_registered() -> None:
+    with TestClient(create_app(DocumentAPISettings(enabled=False))) as client:
+        response = client.get(f"/api/tenders/{_TENDER}/state")
+    assert response.status_code == 404
+
+    application = create_app(DocumentAPISettings(enabled=True))
+    paths = application.openapi()["paths"]
+    assert "/api/tenders/{tender_id}/verification-executions" in paths
+    assert "/api/tenders/{tender_id}/baseline" in paths
+    assert "/api/tenders/{tender_id}/amendments/apply" in paths
+    assert "/api/tenders/{tender_id}/amendments/resolve" in paths
+    assert "/api/tenders/{tender_id}/coverage" in paths
+    verification = paths["/api/tenders/{tender_id}/verification-executions"]["post"]
+    request_schema = verification["requestBody"]["content"]["application/json"]["schema"]
+    assert request_schema["title"] == "VerifyRequest"
+    assert "inputs" in request_schema["properties"]
+    assert "422" in verification["responses"]
+
+
+def test_strict_json_boundary_rejects_bad_nested_values_before_route_work(monkeypatch) -> None:
+    def route_work_must_not_start(*args, **kwargs):
+        raise AssertionError("invalid request reached route service work")
+
+    monkeypatch.setattr(reconciliation_api, "get_session_factory", route_work_must_not_start)
+    path = f"/api/tenders/{_TENDER}/verification-executions"
+    inputs = {
+        "extraction_run_id": "00000000-0000-0000-0000-000000000002",
+        "extraction_artifact_sha256": "a" * 64,
+        "document_kind": "amendment",
+        "candidate": {"collection": "proposals", "candidate_index": 0, "evidence_index": 0},
+        "source_document_id": "00000000-0000-0000-0000-000000000003",
+        "source_sha256": "b" * 64,
+        "parse_artifact": {
+            "run_id": "00000000-0000-0000-0000-000000000004",
+            "artifact_sha256": "c" * 64,
+        },
+    }
+    cases = (
+        {**inputs, "source_document_id": "not-a-uuid"},
+        {**inputs, "candidate": {**inputs["candidate"], "candidate_index": "0"}},
+        {**inputs, "candidate": {**inputs["candidate"], "collection": "requirements"}},
+        {**inputs, "candidate": []},
+        {**inputs, "parse_artifact": {"run_id": "not-a-uuid", "artifact_sha256": "c" * 64}},
+    )
+    with TestClient(
+        create_app(DocumentAPISettings(enabled=True)),
+        client=("127.0.0.1", 50000),
+        raise_server_exceptions=False,
+    ) as client:
+        responses = [
+            client.post(
+                path,
+                headers={"host": "localhost:8000"},
+                json={"inputs": item},
+            )
+            for item in cases
+        ]
+        malformed_datetime = client.post(
+            f"/api/tenders/{_TENDER}/verification-executions/{_TENDER}/decisions",
+            headers={"host": "localhost:8000"},
+            json={"decision": "defer", "rationale": "wait", "decided_at": "tomorrow"},
+        )
+        naive_datetime = client.post(
+            f"/api/tenders/{_TENDER}/verification-executions/{_TENDER}/decisions",
+            headers={"host": "localhost:8000"},
+            json={"decision": "defer", "rationale": "wait", "decided_at": "2026-12-02T10:00:00"},
+        )
+        mismatched_conflict = client.post(
+            f"/api/tenders/{_TENDER}/conflicts/{'a' * 64}/decisions",
+            headers={"host": "localhost:8000"},
+            json={
+                "review": {
+                    "conflict_id": "b" * 64,
+                    "action": "reject",
+                    "rationale": "Wrong conflict reference.",
+                    "decided_at": "2026-12-02T10:00:00Z",
+                }
+            },
+        )
+
+    assert all(response.status_code == 422 for response in responses)
+    assert malformed_datetime.status_code == naive_datetime.status_code == 422
+    assert mismatched_conflict.status_code == 422
+    assert mismatched_conflict.json()["error"]["code"] == "conflict_mismatch"
+    assert all(response.json()["error"]["code"] == "validation_error" for response in responses)
+
+
+def test_reconciliation_routes_use_local_host_and_origin_boundary() -> None:
+    with TestClient(
+        create_app(DocumentAPISettings(enabled=True)), client=("127.0.0.1", 50000)
+    ) as client:
+        bad_host = client.get(
+            f"/api/tenders/{_TENDER}/state",
+            headers={"host": "external.example"},
+        )
+        bad_origin = client.post(
+            f"/api/tenders/{_TENDER}/baseline",
+            headers={
+                "host": "localhost:8000",
+                "origin": "https://attacker.example",
+            },
+            json={},
+        )
+
+    assert bad_host.status_code == 403
+    assert bad_host.json()["error"]["code"] == "local_access_required"
+    assert bad_origin.status_code == 403
+    assert bad_origin.json()["error"]["code"] == "untrusted_origin"
+
+
+def test_reconciliation_validation_errors_are_sanitized() -> None:
+    with TestClient(
+        create_app(DocumentAPISettings(enabled=True)), client=("127.0.0.1", 50000)
+    ) as client:
+        response = client.post(
+            f"/api/tenders/{_TENDER}/verification-executions",
+            headers={"host": "localhost:8000"},
+            json={},
+        )
+    assert response.status_code == 422
+    assert response.json() == {
+        "error": {"code": "validation_error", "message": "Request is invalid"}
+    }
+
+
+def test_reconciliation_request_body_limit_rejects_before_route_work(monkeypatch) -> None:
+    def route_work_must_not_start(*args, **kwargs):
+        raise AssertionError("oversized request reached route service work")
+
+    monkeypatch.setattr(reconciliation_api, "get_session_factory", route_work_must_not_start)
+    settings = DocumentAPISettings(enabled=True, request_body_limit_bytes=32)
+    with TestClient(
+        create_app(settings), client=("127.0.0.1", 50000), raise_server_exceptions=False
+    ) as client:
+        response = client.post(
+            f"/api/tenders/{_TENDER}/verification-executions",
+            headers={"host": "localhost:8000", "content-type": "application/json"},
+            content=b"x" * 33,
+        )
+
+    assert response.status_code == 413
+    assert response.json() == {
+        "error": {
+            "code": "request_too_large",
+            "message": "Request body exceeds the configured limit",
+        }
+    }
+
+
+def test_read_routes_map_database_failures_to_sanitized_503(monkeypatch) -> None:
+    def unavailable_factory():
+        raise SQLAlchemyError("private database detail")
+
+    monkeypatch.setattr(reconciliation_api, "get_session_factory", unavailable_factory)
+    paths = (
+        f"/api/tenders/{_TENDER}/verification-executions/{_TENDER}/decisions",
+        f"/api/tenders/{_TENDER}/state",
+        f"/api/tenders/{_TENDER}/history",
+        f"/api/tenders/{_TENDER}/conflicts",
+        f"/api/tenders/{_TENDER}/issues",
+        f"/api/tenders/{_TENDER}/coverage",
+    )
+    with TestClient(
+        create_app(DocumentAPISettings(enabled=True)), client=("127.0.0.1", 50000)
+    ) as client:
+        responses = [client.get(path, headers={"host": "localhost:8000"}) for path in paths]
+
+    assert all(response.status_code == 503 for response in responses)
+    assert all(
+        response.json()["error"]["code"] == "persistence_unavailable" for response in responses
+    )
+    assert all("private database detail" not in response.text for response in responses)
