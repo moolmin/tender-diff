@@ -53,6 +53,16 @@ from app.reconciliation.operations import (
     proposal_fingerprint,
     resolve_amendment_operation,
 )
+from app.reconciliation.reconstruction import (
+    DocumentProcessingEvidence,
+    ReconstructionInputs,
+    ReconstructionIntegrityError,
+    ReconstructionResult,
+    RequirementRevision,
+    RevisionMembership,
+    UnresolvedOperation,
+    reconstruct_state,
+)
 
 __all__ = [
     "AmendmentConflict",
@@ -102,4 +112,12 @@ __all__ = [
     "OperationResolutionStatus",
     "proposal_fingerprint",
     "resolve_amendment_operation",
+    "DocumentProcessingEvidence",
+    "ReconstructionInputs",
+    "ReconstructionIntegrityError",
+    "ReconstructionResult",
+    "RequirementRevision",
+    "RevisionMembership",
+    "UnresolvedOperation",
+    "reconstruct_state",
 ]
