@@ -102,7 +102,7 @@ Reconstruct tender state from accepted baseline requirements and explicitly orde
 - [x] Detect reconciliation conflicts and support explicit human review and resolution
 - [x] Reconstruct current tender state with traceable revision history, evidence lineage, unresolved changes, and explicit document coverage limitations
 - [x] Integrate reconciliation persistence and trusted-local verification and reconciliation APIs
-- [ ] Validate the integrated workflow using reproducible sequential amendment fixtures and critical failure cases
+- [x] Validate the integrated workflow using reproducible sequential amendment fixtures and critical failure cases
 
 Keep verification and reconciliation deterministic within supported rules and explicit review decisions. Do not introduce additional LLM-based verification, fuzzy matching, or infrastructure without a demonstrated requirement.
 
