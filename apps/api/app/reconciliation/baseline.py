@@ -139,6 +139,10 @@ def build_baseline(
     session: Session, request: BaselineRequest, *, existing: BaselineResult | None = None
 ) -> BaselineResult:
     """Read exact immutable inputs; caller owns any transaction and persistence."""
+    if session is not None:
+        session.scalar(
+            select(TenderRecord.id).where(TenderRecord.id == request.tender_id).with_for_update()
+        )
     source = SourceDocumentRepository(session).get(request.tender_id, request.source_document_id)
     if (
         source is None
@@ -216,7 +220,12 @@ def build_baseline(
         execution = VerificationExecutionRepository(session).get(
             request.tender_id, accepted.verification_id
         )
-        decision = ReviewDecisionRepository(session).get(request.tender_id, accepted.decision_id)
+        try:
+            decision = ReviewDecisionRepository(session).require_effective_acceptance(
+                request.tender_id, accepted.verification_id, accepted.decision_id
+            )
+        except ValueError as exc:
+            raise BaselineError("acceptance_invalid") from exc
         if execution is None or decision is None:
             raise BaselineError("acceptance_missing")
         verification = execution.verification

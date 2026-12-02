@@ -1,10 +1,13 @@
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 from decimal import Decimal
+from threading import Event
 from uuid import UUID, uuid4
 
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import func, select
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session, sessionmaker
 from test_persistence_integration import _create_verification_case
 from test_reconciliation_baseline import case as baseline_case
@@ -13,12 +16,18 @@ from test_reconciliation_operations import case as amendment_case
 
 from app.api import reconciliation as reconciliation_api
 from app.api.config import DocumentAPISettings
-from app.db.models import VerificationExecutionRecord
+from app.db.models import (
+    EvidenceSpanRecord,
+    RequirementRevision,
+    TenderStateRecord,
+    VerificationExecutionRecord,
+)
 from app.db.repositories import (
     AmendmentRepository,
     DocumentParseRunRepository,
     EvidenceRepository,
     ExtractionRunRepository,
+    ReviewDecisionRepository,
     SourceDocumentRepository,
     TenderRepository,
     TenderStateRepository,
@@ -29,7 +38,14 @@ from app.main import create_app
 from app.parsing.config import ParsingConfig
 from app.parsing.models import ParsingStatus
 from app.parsing.pdfplumber_adapter import parser_metadata
-from app.reconciliation import ApplicationPreconditions, StateReference, TargetExpectation
+from app.reconciliation import (
+    ApplicationPreconditions,
+    BaselineError,
+    StateReference,
+    TargetExpectation,
+    build_baseline,
+)
+from app.verification.policy import HumanDecisionKind
 
 pytest_plugins = ("test_persistence_integration",)
 
@@ -208,6 +224,150 @@ def test_baseline_api_persists_accepted_lineage_and_retrieves_state(migrated_sch
         assert precise_response.status_code == 200
         encoded_decimal = precise_response.json()["requirements"][0]["value"]["value"]
         assert Decimal(encoded_decimal) == precise_value
+
+
+@pytest.mark.integration
+def test_baseline_rejects_superseded_acceptance_without_authoritative_writes(
+    migrated_schema, monkeypatch
+):
+    engine, _ = migrated_schema
+    request, source, run, executions, decisions = baseline_case(monkeypatch, second=False)
+    monkeypatch.undo()
+    persist_case(engine, request, source, run, executions, decisions)
+    selected = request.acceptances[0]
+    with Session(engine) as session, session.begin():
+        accepted = ReviewDecisionRepository(session).get(request.tender_id, selected.decision_id)
+        ReviewDecisionRepository(session).append(
+            request.tender_id,
+            selected.verification_id,
+            accepted.decision.model_copy(update={"decision": HumanDecisionKind.REJECT}),
+        )
+    with _client(monkeypatch, engine) as client:
+        response = client.post(
+            f"/api/tenders/{request.tender_id}/baseline",
+            headers={"host": "localhost:8000"},
+            json={"request": request.model_dump(mode="json")},
+        )
+    assert response.status_code == 409
+    with Session(engine) as session:
+        assert (
+            session.scalar(
+                select(func.count())
+                .select_from(TenderStateRecord)
+                .where(TenderStateRecord.tender_id == request.tender_id)
+            )
+            == 0
+        )
+        assert (
+            session.scalar(
+                select(func.count())
+                .select_from(RequirementRevision)
+                .where(RequirementRevision.tender_id == request.tender_id)
+            )
+            == 0
+        )
+        assert (
+            session.scalar(
+                select(func.count())
+                .select_from(EvidenceSpanRecord)
+                .where(EvidenceSpanRecord.tender_id == request.tender_id)
+            )
+            == 0
+        )
+        assert (
+            len(
+                ReviewDecisionRepository(session).history(
+                    request.tender_id, selected.verification_id
+                )
+            )
+            == 2
+        )
+
+
+@pytest.mark.integration
+def test_later_rejection_preserves_existing_baseline_replay(migrated_schema, monkeypatch):
+    engine, _ = migrated_schema
+    request, source, run, executions, decisions = baseline_case(monkeypatch, second=False)
+    monkeypatch.undo()
+    persist_case(engine, request, source, run, executions, decisions)
+    selected = request.acceptances[0]
+
+    with _client(monkeypatch, engine) as client:
+        headers = {"host": "localhost:8000"}
+        path = f"/api/tenders/{request.tender_id}/baseline"
+        initialized = client.post(
+            path, headers=headers, json={"request": request.model_dump(mode="json")}
+        )
+        assert initialized.status_code == 201
+        original_state = client.get(f"/api/tenders/{request.tender_id}/state", headers=headers)
+        original_history = client.get(f"/api/tenders/{request.tender_id}/history", headers=headers)
+        assert original_state.status_code == original_history.status_code == 200
+
+        with Session(engine) as session, session.begin():
+            accepted = ReviewDecisionRepository(session).get(
+                request.tender_id, selected.decision_id
+            )
+            ReviewDecisionRepository(session).append(
+                request.tender_id,
+                selected.verification_id,
+                accepted.decision.model_copy(update={"decision": HumanDecisionKind.REJECT}),
+            )
+
+        replayed_state = client.get(f"/api/tenders/{request.tender_id}/state", headers=headers)
+        replayed_history = client.get(f"/api/tenders/{request.tender_id}/history", headers=headers)
+        assert replayed_state.status_code == replayed_history.status_code == 200
+        assert replayed_state.json() == original_state.json()
+        assert replayed_history.json() == original_history.json()
+
+        retry = client.post(
+            path, headers=headers, json={"request": request.model_dump(mode="json")}
+        )
+        assert retry.status_code == 409
+        assert client.get(f"/api/tenders/{request.tender_id}/state", headers=headers).json() == (
+            original_state.json()
+        )
+        assert (
+            client.get(f"/api/tenders/{request.tender_id}/history", headers=headers).json()
+            == original_history.json()
+        )
+
+
+@pytest.mark.integration
+def test_decision_append_serializes_with_baseline_authorization(migrated_schema, monkeypatch):
+    engine, _ = migrated_schema
+    request, source, run, executions, decisions = baseline_case(monkeypatch, second=False)
+    monkeypatch.undo()
+    persist_case(engine, request, source, run, executions, decisions)
+    selected = request.acceptances[0]
+    accepted = decisions[selected.decision_id]
+    locked = Event()
+    release = Event()
+
+    def append_rejection():
+        with Session(engine) as session, session.begin():
+            ReviewDecisionRepository(session).append(
+                request.tender_id,
+                selected.verification_id,
+                accepted.decision.model_copy(update={"decision": HumanDecisionKind.REJECT}),
+            )
+            locked.set()
+            assert release.wait(timeout=5)
+
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        writer = executor.submit(append_rejection)
+        assert locked.wait(timeout=5)
+        try:
+            with Session(engine) as session, session.begin():
+                session.execute(select(func.set_config("lock_timeout", "200ms", True)))
+                with pytest.raises(OperationalError):
+                    build_baseline(session, request)
+        finally:
+            release.set()
+        writer.result(timeout=5)
+
+    with Session(engine) as session:
+        with pytest.raises(BaselineError, match="acceptance_invalid"):
+            build_baseline(session, request)
 
 
 @pytest.mark.integration

@@ -14,7 +14,7 @@ from typing import TYPE_CHECKING, Any
 from uuid import UUID, uuid4
 
 from pydantic import TypeAdapter, ValidationError
-from sqlalchemy import case, select
+from sqlalchemy import case, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -1364,6 +1364,13 @@ class ReviewDecisionRepository:
     ) -> UUID:
         from app.verification.policy import HumanReviewDecision
 
+        if (
+            self.session.scalar(
+                select(TenderRecord.id).where(TenderRecord.id == tender_id).with_for_update()
+            )
+            is None
+        ):
+            raise RepositoryIntegrityError("Review decision requires a stored tender")
         execution = VerificationExecutionRepository(self.session).get(
             tender_id, verification_execution_id
         )
@@ -1375,11 +1382,17 @@ class ReviewDecisionRepository:
             raise RepositoryIntegrityError("Review decision is invalid") from exc
         if decision.verification != execution.verification or decision.policy != execution.policy:
             raise RepositoryIntegrityError("Review decision does not match stored verification")
+        last_order = self.session.scalar(
+            select(func.max(ReviewDecisionRecord.decision_order)).where(
+                ReviewDecisionRecord.verification_execution_id == verification_execution_id
+            )
+        )
         row = ReviewDecisionRecord(
             id=decision_id or uuid4(),
             tender_id=tender_id,
             source_document_id=execution.verification.inputs.source_document_id,
             verification_execution_id=verification_execution_id,
+            decision_order=(last_order or 0) + 1,
             decision=decision.model_dump(mode="json"),
         )
         try:
@@ -1421,7 +1434,7 @@ class ReviewDecisionRepository:
                 ReviewDecisionRecord.tender_id == tender_id,
                 ReviewDecisionRecord.verification_execution_id == verification_execution_id,
             )
-            .order_by(ReviewDecisionRecord.id)
+            .order_by(ReviewDecisionRecord.decision_order.nulls_first(), ReviewDecisionRecord.id)
         )
         return tuple(self._domain(row) for row in rows)
 
@@ -1449,3 +1462,41 @@ class ReviewDecisionRepository:
             row.verification_execution_id,
             decision,
         )
+
+    def require_effective_acceptance(
+        self, tender_id: UUID, verification_execution_id: UUID, decision_id: UUID
+    ) -> PersistedReviewDecision:
+        selected = self.get(tender_id, decision_id)
+        order = self.session.scalar(
+            select(ReviewDecisionRecord.decision_order).where(
+                ReviewDecisionRecord.tender_id == tender_id,
+                ReviewDecisionRecord.id == decision_id,
+            )
+        )
+        if (
+            selected is None
+            or selected.verification_execution_id != verification_execution_id
+            or order is None
+            or selected.decision.decision.value != "accept"
+        ):
+            raise RepositoryIntegrityError(
+                "Selected review decision is not an effective acceptance"
+            )
+        history = self.session.scalars(
+            select(ReviewDecisionRecord)
+            .where(
+                ReviewDecisionRecord.tender_id == tender_id,
+                ReviewDecisionRecord.verification_execution_id == verification_execution_id,
+            )
+            .order_by(ReviewDecisionRecord.decision_order.desc().nulls_last())
+        ).all()
+        greatest = [row for row in history if row.decision_order == order]
+        if len(greatest) != 1 or greatest[0].id != decision_id:
+            raise RepositoryIntegrityError(
+                "Review decision history does not authorize this acceptance"
+            )
+        if any(row.decision_order is not None and row.decision_order > order for row in history):
+            raise RepositoryIntegrityError(
+                "Review decision history does not authorize this acceptance"
+            )
+        return selected

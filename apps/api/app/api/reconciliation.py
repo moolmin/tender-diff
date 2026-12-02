@@ -13,7 +13,7 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from app.api.router import APIError, _service_settings, _storage
 from app.api.schemas import ErrorResponse
-from app.db.models import ReconciliationConflictRecord
+from app.db.models import ReconciliationConflictRecord, TenderRecord
 from app.db.repositories import (
     EvidenceRepository,
     PersistedVerificationExecution,
@@ -315,6 +315,15 @@ def create_reconciliation_router(settings) -> APIRouter:
                             ],
                         }
             with factory()() as session, session.begin():
+                if (
+                    session.scalar(
+                        select(TenderRecord.id)
+                        .where(TenderRecord.id == tender_id)
+                        .with_for_update()
+                    )
+                    is None
+                ):
+                    raise APIError(404, "tender_not_found", "Tender does not exist")
                 result = (
                     build_baseline_from_conflicts(session, request, conflict_ids=body.conflict_ids)
                     if body.conflict_ids

@@ -236,6 +236,11 @@ def case(monkeypatch, *, second=True, conflict=False, two_conflicts=False):
         "get",
         lambda self, tender, selected: decisions.get(selected) if tender == tender_id else None,
     )
+    monkeypatch.setattr(
+        ReviewDecisionRepository,
+        "require_effective_acceptance",
+        lambda self, tender, execution_id, selected: decisions.get(selected),
+    )
     request = BaselineRequest(
         tender_id=tender_id,
         source_document_id=source_id,

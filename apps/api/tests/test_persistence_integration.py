@@ -35,6 +35,7 @@ from app.db.models import (
     RequirementIdentity,
     RequirementRevision,
     RequirementRevisionEvidence,
+    ReviewDecisionRecord,
     ReviewIssueEvidence,
     ReviewIssueRecord,
     ReviewIssueSourceDocument,
@@ -113,12 +114,14 @@ from app.verification.models import (
     EvidenceResolution,
     EvidenceResolutionStatus,
     EvidenceVerification,
+    GeometryMapping,
     ParseArtifactReference,
     SemanticAssessment,
     SemanticStatus,
     SourceMatch,
     SourceMatchStatus,
     VerificationInputs,
+    VerifiedLocation,
 )
 from app.verification.policy import (
     AcceptancePolicyResult,
@@ -360,6 +363,135 @@ def test_verification_and_policy_decisions_round_trip_as_append_only_history(
         assert all(item.decision == deferred for item in history)
         assert session.scalar(select(AcceptedFactRecord.id)) is None
         assert session.scalar(select(EvidenceSpanRecord.id)) is None
+
+
+def _eligible_verification_execution(execution, tender_id):
+    verification = execution.verification.model_copy(
+        update={
+            "resolution": EvidenceResolution(status=EvidenceResolutionStatus.RESOLVED),
+            "source_match": SourceMatch(
+                status=SourceMatchStatus.UNIQUE,
+                locations=(
+                    VerifiedLocation(
+                        source_document_id=execution.verification.inputs.source_document_id,
+                        parse_run_id=execution.verification.inputs.parse_artifact.run_id,
+                        parse_artifact_sha256=execution.verification.inputs.parse_artifact.artifact_sha256,
+                        location=EvidenceLocation(page=1, start_offset=0, end_offset=8),
+                        geometry_mapping=GeometryMapping.UNAVAILABLE,
+                    ),
+                ),
+            ),
+            "semantic": SemanticAssessment(status=SemanticStatus.SUPPORTED, rule_id="test-v1"),
+        }
+    )
+    policy = AcceptancePolicyResult(
+        status=AcceptancePolicyStatus.ELIGIBLE_FOR_HUMAN_DECISION,
+        reason="supported_unique_evidence",
+        inputs=verification.inputs,
+        verification_schema_version=verification.schema_version,
+        verification_policy_version=verification.policy_version,
+        verification_implementation_version=verification.implementation_version,
+    )
+    return PersistedVerificationExecution(uuid4(), tender_id, verification, policy)
+
+
+@pytest.mark.parametrize(
+    "conflicting_decision", [HumanDecisionKind.REJECT, HumanDecisionKind.DEFER]
+)
+def test_review_decision_order_controls_effective_acceptance(
+    migrated_schema, conflicting_decision
+) -> None:
+    engine, _ = migrated_schema
+    tender_id, _, _, _, execution = _create_verification_case(engine)
+    with Session(engine) as session, session.begin():
+        execution = _eligible_verification_execution(execution, tender_id)
+        VerificationExecutionRepository(session).add(execution)
+        repository = ReviewDecisionRepository(session)
+        accept = HumanReviewDecision(
+            decision=HumanDecisionKind.ACCEPT,
+            rationale="Evidence reviewed and accepted.",
+            decided_at=datetime.now(UTC),
+            policy=execution.policy,
+            verification=execution.verification,
+        )
+        reject = accept.model_copy(
+            update={
+                "decision": conflicting_decision,
+                "decided_at": datetime(2000, 1, 1, tzinfo=UTC),
+            }
+        )
+        first_id = repository.append(tender_id, execution.id, accept)
+        assert (
+            repository.require_effective_acceptance(tender_id, execution.id, first_id).id
+            == first_id
+        )
+        second_id = repository.append(tender_id, execution.id, reject)
+        with pytest.raises(RepositoryIntegrityError, match="does not authorize"):
+            repository.require_effective_acceptance(tender_id, execution.id, first_id)
+        later_accept = accept.model_copy(update={"decided_at": datetime(1990, 1, 1, tzinfo=UTC)})
+        third_id = repository.append(tender_id, execution.id, later_accept)
+        assert (
+            repository.require_effective_acceptance(tender_id, execution.id, third_id).id
+            == third_id
+        )
+        with pytest.raises(RepositoryIntegrityError, match="does not authorize"):
+            repository.require_effective_acceptance(tender_id, execution.id, first_id)
+        assert tuple(item.id for item in repository.history(tender_id, execution.id)) == (
+            first_id,
+            second_id,
+            third_id,
+        )
+
+
+def test_review_order_migration_backfills_only_singleton_histories(migrated_schema) -> None:
+    engine, _ = migrated_schema
+    singleton = _create_verification_case(engine)
+    multiple = _create_verification_case(engine)
+    singleton_id, singleton_execution = singleton[0], singleton[4]
+    multiple_id = multiple[0]
+    with Session(engine) as session, session.begin():
+        executions = VerificationExecutionRepository(session)
+        executions.add(singleton_execution)
+        multiple_execution = _eligible_verification_execution(multiple[4], multiple_id)
+        executions.add(multiple_execution)
+        singleton_decision = HumanReviewDecision(
+            decision=HumanDecisionKind.DEFER,
+            rationale="Legacy decision.",
+            decided_at=datetime.now(UTC),
+            policy=singleton_execution.policy,
+            verification=singleton_execution.verification,
+        )
+        multiple_decision = HumanReviewDecision(
+            decision=HumanDecisionKind.ACCEPT,
+            rationale="Legacy acceptance.",
+            decided_at=datetime.now(UTC),
+            policy=multiple_execution.policy,
+            verification=multiple_execution.verification,
+        )
+        repo = ReviewDecisionRepository(session)
+        only_id = repo.append(singleton_id, singleton_execution.id, singleton_decision)
+        multiple_ids = (
+            repo.append(multiple_id, multiple_execution.id, multiple_decision),
+            repo.append(multiple_id, multiple_execution.id, multiple_decision),
+        )
+
+    alembic = Config("alembic.ini")
+    command.downgrade(alembic, "a7c91d4e2f60")
+    command.upgrade(alembic, "head")
+    with Session(engine) as session:
+        orders = {
+            row.id: row.decision_order
+            for row in session.scalars(
+                select(ReviewDecisionRecord).where(
+                    ReviewDecisionRecord.id.in_((only_id, *multiple_ids))
+                )
+            )
+        }
+        with pytest.raises(RepositoryIntegrityError, match="effective acceptance"):
+            ReviewDecisionRepository(session).require_effective_acceptance(
+                multiple_id, multiple_execution.id, multiple_ids[0]
+            )
+    assert orders == {only_id: 1, multiple_ids[0]: None, multiple_ids[1]: None}
 
 
 def test_verification_repository_rejects_tender_run_and_digest_mismatches(
@@ -1600,7 +1732,7 @@ def test_procurement_schema_migration_constraints_and_history(migrated_schema) -
     alembic = Config("alembic.ini")
 
     with engine.connect() as connection:
-        assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "a7c91d4e2f60"
+        assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "7c2a91d4e6b8"
     command.check(alembic)
 
     with engine.connect() as connection:
@@ -2232,7 +2364,7 @@ def test_procurement_schema_migration_constraints_and_history(migrated_schema) -
         assert connection.scalar(text("SELECT count(*) FROM tenders")) == tender_count
     command.upgrade(alembic, "head")
     with engine.connect() as connection:
-        assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "a7c91d4e2f60"
+        assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "7c2a91d4e6b8"
         assert connection.scalar(text("SELECT count(*) FROM tenders")) == tender_count
     command.check(alembic)
 
@@ -2241,7 +2373,7 @@ def test_procurement_schema_migration_constraints_and_history(migrated_schema) -
         assert connection.scalar(text("SELECT version_num FROM alembic_version")) is None
     command.upgrade(alembic, "head")
     with engine.connect() as connection:
-        assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "a7c91d4e2f60"
+        assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "7c2a91d4e6b8"
     command.check(alembic)
 
 

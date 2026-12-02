@@ -922,10 +922,14 @@ class ReviewDecisionRecord(Base):
             "verification_execution_id",
             "id",
         ),
+        UniqueConstraint(
+            "verification_execution_id", "decision_order", name="uq_review_decision_execution_order"
+        ),
     )
 
     id: Mapped[UUID] = mapped_column(Uuid, primary_key=True)
     tender_id: Mapped[UUID] = mapped_column(Uuid, nullable=False)
     source_document_id: Mapped[UUID] = mapped_column(Uuid, nullable=False)
     verification_execution_id: Mapped[UUID] = mapped_column(Uuid, nullable=False)
+    decision_order: Mapped[int | None] = mapped_column(Integer)
     decision: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
