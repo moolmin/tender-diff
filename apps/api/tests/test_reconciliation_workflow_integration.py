@@ -74,6 +74,7 @@ from app.verification.models import (
     VerificationInputs,
 )
 
+pytest_plugins = ("test_persistence_integration",)
 pytestmark = pytest.mark.integration
 
 

@@ -2,6 +2,7 @@
 
 import logging
 from datetime import datetime
+from typing import Literal
 from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, Request
@@ -11,6 +12,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.api.router import APIError, _service_settings, _storage
+from app.api.schemas import ErrorResponse
 from app.db.models import ReconciliationConflictRecord
 from app.db.repositories import (
     EvidenceRepository,
@@ -28,8 +30,11 @@ from app.extraction.service import ProcurementExtractionService
 from app.parsing.service import DocumentParsingService
 from app.reconciliation import (
     AmendmentReviewDecision,
+    ApplicationBatchResult,
     ApplicationPreconditions,
+    BaselineConflictInput,
     BaselineRequest,
+    BaselineResult,
     BatchStatus,
     ConflictReview,
     CoverageStatus,
@@ -94,6 +99,29 @@ class ConflictDecisionRequest(BaseModel):
     review: ConflictReview
 
 
+class BaselineConflictResponseItem(BaseModel):
+    version: Literal["baseline-conflict-v1"]
+    tender_id: UUID
+    original_source_document_id: UUID
+    request_sha256: str
+    field_key: str
+    inputs: tuple[BaselineConflictInput, ...]
+    identity: str
+
+
+class BaselineConflictResponse(BaseModel):
+    status: Literal["conflict"]
+    conflicts: tuple[BaselineConflictResponseItem, ...]
+
+
+class InitializedBaselineResponse(BaseModel):
+    status: Literal["initialized"]
+    result: BaselineResult
+
+
+BaselineResponse = BaselineConflictResponse | InitializedBaselineResponse
+
+
 def _json_body(model: type[BaseModel]):
     async def validate(request: Request):
         content = await request.body()
@@ -128,6 +156,10 @@ def create_reconciliation_router(settings) -> APIRouter:
         prefix="/api/tenders/{tender_id}",
         tags=["verification and reconciliation"],
         max_body_size=settings.request_body_limit_bytes,
+        responses={
+            status: {"model": ErrorResponse}
+            for status in (400, 403, 404, 409, 413, 415, 422, 500, 503)
+        },
     )
     factory = get_session_factory
 
@@ -260,7 +292,10 @@ def create_reconciliation_router(settings) -> APIRouter:
             ) from exc
 
     @router.post(
-        "/baseline", status_code=201, openapi_extra=_request_body_schema(BaselineAPIRequest)
+        "/baseline",
+        status_code=201,
+        responses={201: {"model": BaselineResponse}},
+        openapi_extra=_request_body_schema(BaselineAPIRequest),
     )
     def initialize_baseline(tender_id: UUID, body: BaselineAPIRequest = _BASELINE_BODY):
         request = body.request
@@ -304,7 +339,14 @@ def create_reconciliation_router(settings) -> APIRouter:
             logger.exception("Baseline persistence failed")
             raise APIError(503, "persistence_unavailable", "Could not initialize baseline") from exc
 
-    @router.post("/amendments/apply", openapi_extra=_request_body_schema(ApplyRequest))
+    @router.post(
+        "/amendments/apply",
+        responses={
+            200: {"model": ApplicationBatchResult},
+            409: {"model": ApplicationBatchResult | ErrorResponse},
+        },
+        openapi_extra=_request_body_schema(ApplyRequest),
+    )
     def apply(tender_id: UUID, body: ApplyRequest = _APPLY_BODY):
         try:
             with factory()() as session:

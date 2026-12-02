@@ -27,6 +27,45 @@ def test_reconciliation_routes_are_opt_in_and_registered() -> None:
     assert "422" in verification["responses"]
 
 
+def test_reconciliation_openapi_matches_runtime_response_contracts() -> None:
+    schema = create_app(DocumentAPISettings(enabled=True)).openapi()
+    paths = schema["paths"]
+    components = schema["components"]["schemas"]
+
+    for path, path_item in paths.items():
+        if not path.startswith("/api/tenders/{tender_id}/") or path.endswith("/documents"):
+            continue
+        for operation in path_item.values():
+            if not isinstance(operation, dict) or "responses" not in operation:
+                continue
+            response_422 = operation["responses"]["422"]
+            error_schema = response_422["content"]["application/json"]["schema"]
+            assert error_schema["$ref"].endswith("/ErrorResponse")
+    assert components["ErrorResponse"]["properties"].keys() == {"error"}
+    assert components["ErrorResponse"]["properties"]["error"]["$ref"].endswith("/ErrorDetail")
+
+    baseline = paths["/api/tenders/{tender_id}/baseline"]["post"]["responses"]["201"]
+    baseline_schema = baseline["content"]["application/json"]["schema"]
+    assert {item["$ref"].rsplit("/", 1)[-1] for item in baseline_schema["anyOf"]} == {
+        "BaselineConflictResponse",
+        "InitializedBaselineResponse",
+    }
+    assert components["BaselineConflictResponse"]["properties"]["status"]["const"] == "conflict"
+    assert components["InitializedBaselineResponse"]["properties"]["result"]["$ref"].endswith(
+        "/BaselineResult"
+    )
+
+    apply_responses = paths["/api/tenders/{tender_id}/amendments/apply"]["post"]["responses"]
+    assert apply_responses["200"]["content"]["application/json"]["schema"]["$ref"].endswith(
+        "/ApplicationBatchResult"
+    )
+    conflict_schema = apply_responses["409"]["content"]["application/json"]["schema"]
+    assert {item["$ref"].rsplit("/", 1)[-1] for item in conflict_schema["anyOf"]} == {
+        "ApplicationBatchResult",
+        "ErrorResponse",
+    }
+
+
 def test_strict_json_boundary_rejects_bad_nested_values_before_route_work(monkeypatch) -> None:
     def route_work_must_not_start(*args, **kwargs):
         raise AssertionError("invalid request reached route service work")
