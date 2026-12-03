@@ -12,6 +12,9 @@ from uuid import UUID
 
 from pydantic import Field, model_validator
 
+from app.domain.metadata import (
+    RequirementMetadata,
+)
 from app.domain.models import (
     AddRequirement,
     AmendmentOperation,
@@ -28,6 +31,24 @@ from app.verification.models import VerificationInputs
 def operation_fingerprint(operation: AmendmentOperation) -> str:
     """Bind a proposed operation to its exact canonical JSON representation."""
     payload = json.dumps(operation.model_dump(mode="json"), sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
+def metadata_operation_fingerprint(
+    operation: AmendmentOperation,
+    metadata: RequirementMetadata,
+    authorization: "AmendmentAuthorization",
+) -> str:
+    payload = json.dumps(
+        {
+            "version": "2",
+            "operation": operation.model_dump(mode="json"),
+            "metadata": metadata.model_dump(mode="json"),
+            "authorization": authorization.model_dump(mode="json"),
+        },
+        sort_keys=True,
+        separators=(",", ":"),
+    )
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
@@ -69,13 +90,21 @@ class AmendmentAuthorization(DomainModel):
 class AcceptedAmendmentOperation(DomainModel):
     operation: AmendmentOperation
     source_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
-    operation_version: Literal["1"] = "1"
+    operation_version: Literal["1", "2"] = "1"
     operation_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
     authorization: AmendmentAuthorization
+    metadata: RequirementMetadata | None = None
 
     @model_validator(mode="after")
     def exact_operation(self) -> "AcceptedAmendmentOperation":
-        if self.operation_sha256 != operation_fingerprint(self.operation):
+        expected_fingerprint = (
+            metadata_operation_fingerprint(self.operation, self.metadata, self.authorization)
+            if self.operation_version == "2" and self.metadata is not None
+            else operation_fingerprint(self.operation)
+        )
+        if (self.operation_version == "2") != (self.metadata is not None):
+            raise ValueError("Metadata-bearing operations require fingerprint version 2")
+        if self.operation_sha256 != expected_fingerprint:
             raise ValueError("Operation fingerprint does not match its payload")
         if (
             self.authorization.verification.source_document_id != self.operation.source_document_id
@@ -102,7 +131,7 @@ class ApplicationPreconditions(DomainModel):
     operation_id: UUID
     source_document_id: UUID
     source_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
-    operation_version: Literal["1"] = "1"
+    operation_version: Literal["1", "2"] = "1"
     operation_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
     target: TargetExpectation | None = None
 
@@ -386,7 +415,7 @@ class ConflictInputReference(DomainModel):
 class ConflictReference(DomainModel):
     prior_state: StateReference
     operation_id: UUID
-    operation_version: Literal["1"] = "1"
+    operation_version: Literal["1", "2"] = "1"
     operation_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
     target_requirement_id: UUID | None = None
     conflict_code: str = Field(min_length=1)

@@ -844,6 +844,7 @@ class TenderStateRepository:
         state: TenderState,
         revision_ids: Mapping[UUID, UUID],
         revision_sources: Mapping[UUID, UUID] | None = None,
+        revision_metadata: Mapping[UUID, Any] | None = None,
         *,
         changes: tuple[ChangeRecord, ...] = (),
     ) -> None:
@@ -852,6 +853,7 @@ class TenderStateRepository:
         revision_sources identifies newly introduced revisions and their source documents.
         """
         revision_sources = revision_sources or {}
+        revision_metadata = revision_metadata or {}
         change_ids = tuple(change.id for change in changes)
         if (
             len(change_ids) != len(set(change_ids))
@@ -937,6 +939,11 @@ class TenderStateRepository:
                         source_document_id=source_id,
                         name=requirement.name,
                         value=_value_json(requirement.value),
+                        approved_metadata=(
+                            revision_metadata[requirement.id].model_dump(mode="json")
+                            if requirement.id in revision_metadata
+                            else None
+                        ),
                     )
                     self.session.add(revision)
                     self.session.flush()
@@ -960,6 +967,13 @@ class TenderStateRepository:
                     raise RepositoryIntegrityError(
                         "Selected revision does not match the domain requirement"
                     )
+                expected_metadata = revision_metadata.get(requirement.id)
+                if (
+                    source_id is None
+                    and expected_metadata is not None
+                    and (revision.approved_metadata != expected_metadata.model_dump(mode="json"))
+                ):
+                    raise RepositoryIntegrityError("Selected revision metadata does not match")
                 revision_evidence = set(
                     self.session.scalars(
                         select(RequirementRevisionEvidence.evidence_id).where(
@@ -1117,6 +1131,31 @@ class TenderStateRepository:
                 )
             ).all()
         )
+
+    def revision_metadata_map(self, tender_id: UUID, state_id: UUID) -> dict[UUID, Any]:
+        """Read metadata from the exact immutable revisions selected by a snapshot."""
+        from app.domain.metadata import RequirementMetadata
+
+        rows = self.session.execute(
+            select(TenderStateRequirement.requirement_id, RequirementRevision.approved_metadata)
+            .join(RequirementRevision, TenderStateRequirement.revision_id == RequirementRevision.id)
+            .where(
+                TenderStateRequirement.tender_id == tender_id,
+                TenderStateRequirement.state_id == state_id,
+            )
+        )
+        result = {}
+        for requirement_id, raw in rows:
+            if raw is not None:
+                try:
+                    result[requirement_id] = RequirementMetadata.model_validate_json(
+                        json.dumps(raw)
+                    )
+                except ValidationError as exc:
+                    raise RepositoryIntegrityError(
+                        "Persisted requirement metadata is invalid"
+                    ) from exc
+        return result
 
 
 @dataclass(frozen=True, slots=True)

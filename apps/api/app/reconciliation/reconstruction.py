@@ -5,6 +5,7 @@ from uuid import NAMESPACE_URL, UUID, uuid5
 
 from pydantic import Field, model_validator
 
+from app.domain.metadata import RequirementMetadata
 from app.domain.models import (
     AcceptedFact,
     AddRequirement,
@@ -38,6 +39,7 @@ class RequirementRevision(DomainModel):
     requirement: Requirement
     introduced_in_state_id: UUID
     source_document_id: UUID
+    metadata: RequirementMetadata | None = None
 
 
 class RevisionMembership(DomainModel):
@@ -197,6 +199,11 @@ def reconstruct_state(inputs: ReconstructionInputs) -> ReconstructionResult:
     active = {item.id: item for item in baseline.requirements}
     accepted_facts = baseline.accepted_facts
     active_revisions = dict(memberships.get(baseline.id, {}))
+    active_metadata = {
+        requirement_id: revision.metadata
+        for requirement_id, revision_id in active_revisions.items()
+        if (revision := revisions.get(revision_id)) is not None
+    }
     if set(active) != set(active_revisions):
         raise ReconstructionIntegrityError("baseline_revision_membership_mismatch", (baseline.id,))
     for requirement in baseline.requirements:
@@ -286,6 +293,9 @@ def reconstruct_state(inputs: ReconstructionInputs) -> ReconstructionResult:
                         "invalid_add_replay", (op.id, requirement_id)
                     )
                 active[requirement_id] = op.requirement
+                active_metadata[requirement_id] = (
+                    accepted.metadata if accepted.operation_version == "2" else None
+                )
             elif isinstance(op, UpdateRequirement):
                 if old is None or change.new_value != op.new_value:
                     raise ReconstructionIntegrityError(
@@ -298,12 +308,16 @@ def reconstruct_state(inputs: ReconstructionInputs) -> ReconstructionResult:
                     value=op.new_value,
                     evidence_ids=op.evidence_ids,
                 )
+                active_metadata[requirement_id] = (
+                    accepted.metadata if accepted.operation_version == "2" else None
+                )
             elif isinstance(op, RemoveRequirement):
                 if old is None or change.new_value is not None:
                     raise ReconstructionIntegrityError(
                         "invalid_remove_replay", (op.id, requirement_id)
                     )
                 del active[requirement_id]
+                active_metadata.pop(requirement_id, None)
                 active_revisions.pop(requirement_id, None)
             ordered_changes.append(change)
             all_applied_ids.append(op.id)
@@ -318,6 +332,10 @@ def reconstruct_state(inputs: ReconstructionInputs) -> ReconstructionResult:
             if revision is None or revision.requirement != req:
                 raise ReconstructionIntegrityError(
                     "revision_mismatch", (state.id, req_id, revision_id)
+                )
+            if revision.metadata != active_metadata.get(req_id):
+                raise ReconstructionIntegrityError(
+                    "revision_metadata_mismatch", (state.id, req_id, revision_id)
                 )
             if (
                 req_id in active_revisions

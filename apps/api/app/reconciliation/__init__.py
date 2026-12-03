@@ -1,5 +1,12 @@
 """Deterministic reconciliation contracts and services."""
 
+from app.domain.metadata import (
+    MetadataApproval,
+    MetadataChoice,
+    NormalizationChoice,
+    NormalizedSemantics,
+    RequirementMetadata,
+)
 from app.reconciliation.application import ApplicationBatchResult, BatchStatus, apply_amendment
 from app.reconciliation.baseline import (
     BaselineConflictError,
@@ -99,6 +106,11 @@ __all__ = [
     "ConflictResolution",
     "CoverageStatus",
     "DocumentCoverage",
+    "MetadataApproval",
+    "MetadataChoice",
+    "NormalizationChoice",
+    "NormalizedSemantics",
+    "RequirementMetadata",
     "OriginalCandidateAcceptance",
     "ReconciliationInputs",
     "ReconciliationIssueReference",

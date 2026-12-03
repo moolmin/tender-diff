@@ -17,9 +17,23 @@ from test_reconciliation_operations import case as amendment_case
 from app.api import reconciliation as reconciliation_api
 from app.api.config import DocumentAPISettings
 from app.db.models import (
+    AcceptedFactEvidence,
+    AcceptedFactRecord,
+    AmendmentAcceptanceRecord,
+    AmendmentOperationEvidence,
+    AmendmentOperationRecord,
+    ChangeEvidence,
+    ChangeRecordORM,
     EvidenceSpanRecord,
+    ExtractionRunRecord,
+    RequirementIdentity,
     RequirementRevision,
+    RequirementRevisionEvidence,
+    ReviewDecisionRecord,
+    SourceDocumentRecord,
+    TenderStateChange,
     TenderStateRecord,
+    TenderStateRequirement,
     VerificationExecutionRecord,
 )
 from app.db.repositories import (
@@ -27,13 +41,16 @@ from app.db.repositories import (
     DocumentParseRunRepository,
     EvidenceRepository,
     ExtractionRunRepository,
+    PersistedReviewDecision,
     ReviewDecisionRepository,
     SourceDocumentRepository,
     TenderRepository,
     TenderStateRepository,
     VerificationExecutionRepository,
 )
+from app.domain.metadata import MetadataApproval, MetadataChoice, NormalizationChoice
 from app.domain.models import DecimalValue, EvidenceLocation, EvidenceSpan, ParseRun, Tender
+from app.extraction.models import ProcurementCategory
 from app.main import create_app
 from app.parsing.config import ParsingConfig
 from app.parsing.models import ParsingStatus
@@ -58,6 +75,48 @@ def _client(monkeypatch, engine, *, raise_server_exceptions=True):
         client=("127.0.0.1", 50000),
         raise_server_exceptions=raise_server_exceptions,
     )
+
+
+def _baseline_write_inventory(session: Session, tender_id: UUID) -> dict[str, tuple[tuple, ...]]:
+    models = (
+        TenderStateRecord,
+        TenderStateRequirement,
+        TenderStateChange,
+        RequirementIdentity,
+        RequirementRevision,
+        RequirementRevisionEvidence,
+        AmendmentOperationRecord,
+        AmendmentOperationEvidence,
+        AmendmentAcceptanceRecord,
+        ChangeRecordORM,
+        ChangeEvidence,
+        EvidenceSpanRecord,
+        AcceptedFactRecord,
+        AcceptedFactEvidence,
+        SourceDocumentRecord,
+        ExtractionRunRecord,
+        VerificationExecutionRecord,
+        ReviewDecisionRecord,
+    )
+    return {
+        model.__tablename__: tuple(
+            tuple(row)
+            for row in session.execute(
+                select(*tuple(model.__table__.columns))
+                .where(
+                    model.tender_id == tender_id
+                    if hasattr(model, "tender_id")
+                    else model.source_document_id.in_(
+                        select(SourceDocumentRecord.id).where(
+                            SourceDocumentRecord.tender_id == tender_id
+                        )
+                    )
+                )
+                .order_by(*model.__table__.primary_key.columns)
+            ).all()
+        )
+        for model in models
+    }
 
 
 @pytest.mark.integration
@@ -233,15 +292,44 @@ def test_baseline_rejects_superseded_acceptance_without_authoritative_writes(
     engine, _ = migrated_schema
     request, source, run, executions, decisions = baseline_case(monkeypatch, second=False)
     monkeypatch.undo()
-    persist_case(engine, request, source, run, executions, decisions)
     selected = request.acceptances[0]
+    original_decision = decisions[selected.decision_id]
+    decisions[selected.decision_id] = PersistedReviewDecision(
+        id=original_decision.id,
+        tender_id=original_decision.tender_id,
+        source_document_id=original_decision.source_document_id,
+        verification_execution_id=original_decision.verification_execution_id,
+        decision=original_decision.decision.model_copy(
+            update={
+                "metadata_approval": MetadataApproval(
+                    category=MetadataChoice(
+                        action="approved",
+                        value=ProcurementCategory.MANDATORY_REQUIREMENT,
+                    ),
+                    normalized=NormalizationChoice(action="unknown"),
+                )
+            }
+        ),
+    )
+    persist_case(engine, request, source, run, executions, decisions)
     with Session(engine) as session, session.begin():
         accepted = ReviewDecisionRepository(session).get(request.tender_id, selected.decision_id)
+        assert accepted.decision.metadata_approval is not None
+        assert accepted.decision.metadata_approval.category.value == (
+            ProcurementCategory.MANDATORY_REQUIREMENT
+        )
         ReviewDecisionRepository(session).append(
             request.tender_id,
             selected.verification_id,
-            accepted.decision.model_copy(update={"decision": HumanDecisionKind.REJECT}),
+            accepted.decision.model_copy(
+                update={
+                    "decision": HumanDecisionKind.REJECT,
+                    "metadata_approval": None,
+                }
+            ),
         )
+    with Session(engine) as session:
+        before_request_inventory = _baseline_write_inventory(session, request.tender_id)
     with _client(monkeypatch, engine) as client:
         response = client.post(
             f"/api/tenders/{request.tender_id}/baseline",
@@ -250,6 +338,7 @@ def test_baseline_rejects_superseded_acceptance_without_authoritative_writes(
         )
     assert response.status_code == 409
     with Session(engine) as session:
+        assert _baseline_write_inventory(session, request.tender_id) == before_request_inventory
         assert (
             session.scalar(
                 select(func.count())

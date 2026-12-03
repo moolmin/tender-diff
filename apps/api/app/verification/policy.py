@@ -7,6 +7,7 @@ from typing import Literal
 
 from pydantic import Field, model_validator
 
+from app.domain.metadata import MetadataApproval
 from app.domain.models import DomainModel
 from app.extraction.models import CandidateStatus, InformationCandidate
 from app.extraction.normalization import NORMALIZATION_VERSION, NormalizationStatus
@@ -139,6 +140,7 @@ class HumanReviewDecision(DomainModel):
     reviewer: Literal["local_unattributed"] = "local_unattributed"
     policy: AcceptancePolicyResult
     verification: EvidenceVerification
+    metadata_approval: MetadataApproval | None = None
 
     @model_validator(mode="after")
     def validate_provenance(self) -> "HumanReviewDecision":
@@ -146,6 +148,8 @@ class HumanReviewDecision(DomainModel):
             raise ValueError("Review rationale cannot be blank")
         if self.decided_at.tzinfo is None or self.decided_at.utcoffset() is None:
             raise ValueError("Review timestamp must be timezone-aware")
+        if self.metadata_approval is not None and self.decision != HumanDecisionKind.ACCEPT:
+            raise ValueError("Metadata approval requires an accepted requirement review")
         if (
             self.policy.inputs != self.verification.inputs
             or self.policy.verification_schema_version != self.verification.schema_version

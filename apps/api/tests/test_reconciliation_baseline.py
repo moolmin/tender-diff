@@ -18,6 +18,7 @@ from app.db.repositories import (
     TenderStateRepository,
     VerificationExecutionRepository,
 )
+from app.domain.metadata import MetadataApproval, MetadataChoice, NormalizationChoice
 from app.domain.models import (
     DocumentKind,
     EvidenceLocation,
@@ -603,6 +604,12 @@ def test_baseline_reads_exact_persisted_review_and_owner(migrated_schema):
         decided_at=datetime.now(UTC),
         verification=verification,
         policy=policy,
+        metadata_approval=MetadataApproval(
+            category=MetadataChoice(
+                action="approved", value=ProcurementCategory.MANDATORY_REQUIREMENT
+            ),
+            normalized=NormalizationChoice(action="unknown"),
+        ),
     )
     with Session(engine) as session, session.begin():
         ExtractionRunRepository(session).add(run)
@@ -625,6 +632,11 @@ def test_baseline_reads_exact_persisted_review_and_owner(migrated_schema):
     with Session(engine) as session:
         result = build_baseline(session, request)
         assert result.state.requirements[0].value == TextValue(value="10 units")
+        approved = result.revision_metadata[result.state.requirements[0].id]
+        assert approved.category == ProcurementCategory.MANDATORY_REQUIREMENT
+        assert approved.category_decision_id == decision_id
+        assert approved.normalized.status == "unknown"
+        assert approved.normalized_decision_id == decision_id
         assert result.coverage == BaselineCoverage.UNKNOWN
         with pytest.raises(BaselineError, match="original_source_mismatch"):
             build_baseline(session, request.model_copy(update={"tender_id": uuid4()}))
@@ -632,6 +644,13 @@ def test_baseline_reads_exact_persisted_review_and_owner(migrated_schema):
         for item in result.evidence:
             EvidenceRepository(session).add(item)
         TenderStateRepository(session).append(
-            result.state, result.revision_ids, result.revision_sources
+            result.state,
+            result.revision_ids,
+            result.revision_sources,
+            revision_metadata=result.revision_metadata,
         )
         assert TenderStateRepository(session).get(tender_id, 1) == result.state
+        assert (
+            TenderStateRepository(session).revision_metadata_map(tender_id, result.state.id)
+            == result.revision_metadata
+        )
