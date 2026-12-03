@@ -229,8 +229,8 @@ def build_canonical_findings(context: AnalysisContext) -> tuple[CanonicalFinding
             membership.revision_id
         )
     evidence_by_id = {item.id: item for item in context.evidence}
-    findings = []
-    for change in context.applied_events:
+    findings_by_event: list[tuple[int, CanonicalFinding]] = []
+    for event_index, change in enumerate(context.applied_events):
         before_id = memberships.get(change.from_state_id, {}).get(change.requirement_id)
         after_id = memberships.get(change.to_state_id, {}).get(change.requirement_id)
         before_revision = revisions.get(before_id) if before_id else None
@@ -265,19 +265,40 @@ def build_canonical_findings(context: AnalysisContext) -> tuple[CanonicalFinding
             ),
         )
         revision_ids = tuple(dict.fromkeys(item for item in (before_id, after_id) if item))
+        findings_by_event.append(
+            (
+                event_index,
+                CanonicalFinding(
+                    finding_id=change.id,
+                    requirement_id=change.requirement_id,
+                    operation=change.kind,
+                    category=category,
+                    application_status=ApplicationStatus.APPLIED,
+                    semantic_status=semantic_status,
+                    comparison_reason=comparison_reason,
+                    materiality=outcome,
+                    materiality_reason=reason,
+                    evidence_ids=change.evidence_ids,
+                    revision_ids=revision_ids,
+                ),
+            )
+        )
+    findings = []
+    for index, finding in findings_by_event:
+        successor = next(
+            (
+                later
+                for later_index, later in findings_by_event
+                if later_index > index
+                and later.requirement_id == finding.requirement_id
+                and later.materiality
+                in {MaterialityOutcome.MATERIAL, MaterialityOutcome.UNDETERMINED}
+            ),
+            None,
+        )
         findings.append(
-            CanonicalFinding(
-                finding_id=change.id,
-                requirement_id=change.requirement_id,
-                operation=change.kind,
-                category=category,
-                application_status=ApplicationStatus.APPLIED,
-                semantic_status=semantic_status,
-                comparison_reason=comparison_reason,
-                materiality=outcome,
-                materiality_reason=reason,
-                evidence_ids=change.evidence_ids,
-                revision_ids=revision_ids,
+            finding.model_copy(
+                update={"superseded_by_finding_id": successor.finding_id if successor else None}
             )
         )
     return canonical_findings(tuple(findings))

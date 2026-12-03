@@ -146,6 +146,7 @@ class CanonicalFinding(DomainModel):
     materiality_reason: MaterialityReason
     evidence_ids: tuple[UUID, ...] = ()
     revision_ids: tuple[UUID, ...] = ()
+    superseded_by_finding_id: UUID | None = None
 
 
 class FindingReference(DomainModel):
@@ -161,12 +162,32 @@ class FindingReference(DomainModel):
 
 class ActionReference(DomainModel):
     action_id: UUID
-    findings: FindingReference
+    findings: FindingReference | None = None
+    issue_ids: tuple[UUID, ...] = ()
+
+    @model_validator(mode="after")
+    def require_unique_source_references(self) -> "ActionReference":
+        if len(set(self.issue_ids)) != len(self.issue_ids):
+            raise ValueError("Action issue references must be unique")
+        if self.findings is None and not self.issue_ids:
+            raise ValueError("An action must reference at least one finding or issue")
+        object.__setattr__(self, "issue_ids", tuple(sorted(self.issue_ids, key=str)))
+        return self
 
 
 class SummaryReference(DomainModel):
     summary_id: UUID
-    findings: FindingReference
+    findings: FindingReference | None = None
+
+    @model_validator(mode="after")
+    def canonical_finding_reference(self) -> "SummaryReference":
+        if self.findings is not None:
+            object.__setattr__(
+                self,
+                "findings",
+                FindingReference(finding_ids=self.findings.finding_ids),
+            )
+        return self
 
 
 class Coverage(DomainModel):

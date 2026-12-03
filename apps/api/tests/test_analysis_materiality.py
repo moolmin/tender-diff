@@ -5,6 +5,7 @@ from uuid import uuid4
 
 import pytest
 
+from app.analysis.actions import ActionScope, derive_actions
 from app.analysis.comparison import compare_values
 from app.analysis.contracts import (
     ComparisonReason,
@@ -548,3 +549,202 @@ def test_metadata_only_revision_is_not_an_obligation_finding():
         reconstruction=SimpleNamespace(prior_revisions=(before_revision, after_revision)),
     )
     assert build_canonical_findings(context) == ()
+
+
+@pytest.mark.parametrize("intermediate_kind", ("metadata_only", "identical_noop"))
+def test_later_finding_supersedes_across_omitted_intermediate_revision(intermediate_kind):
+    tender_id, source_id, requirement_id, evidence_id = uuid4(), uuid4(), uuid4(), uuid4()
+    state_ids = tuple(uuid4() for _ in range(4))
+    date_values = tuple(
+        date.fromisoformat(value)
+        for value in (
+            "2027-01-01",
+            "2027-02-01",
+            "2027-02-01",
+            "2027-03-01",
+        )
+    )
+    values = tuple(DateValue(value=value) for value in date_values)
+    before_metadata = _metadata(ProcurementCategory.DATE, kind="date", value="2027-02-01")
+    after_metadata = (
+        _metadata(ProcurementCategory.DATE, kind="date", value="2027-02-01")
+        if intermediate_kind == "metadata_only"
+        else before_metadata
+    )
+    metadata_by_state = (before_metadata, before_metadata, after_metadata, after_metadata)
+    revisions = tuple(
+        RequirementRevision(
+            id=uuid4(),
+            requirement=Requirement(
+                id=requirement_id,
+                tender_id=tender_id,
+                name="submission date",
+                value=values[index],
+                evidence_ids=(evidence_id,),
+            ),
+            introduced_in_state_id=state_ids[index],
+            source_document_id=source_id,
+            metadata=metadata_by_state[index],
+        )
+        for index in range(4)
+    )
+    events = tuple(
+        ChangeRecord(
+            tender_id=tender_id,
+            source_document_id=source_id,
+            operation_id=uuid4(),
+            requirement_id=requirement_id,
+            kind=OperationKind.UPDATE,
+            previous_value=values[index],
+            new_value=values[index + 1],
+            evidence_ids=(evidence_id,),
+            from_state_id=state_ids[index],
+            to_state_id=state_ids[index + 1],
+        )
+        for index in range(3)
+    )
+    context = SimpleNamespace(
+        tender_id=tender_id,
+        applied_events=events,
+        revision_memberships=tuple(
+            RevisionMembership(
+                state_id=state_ids[index],
+                requirement_id=requirement_id,
+                revision_id=revisions[index].id,
+            )
+            for index in range(4)
+        ),
+        evidence=(
+            SimpleNamespace(id=evidence_id, tender_id=tender_id, source_document_id=source_id),
+        ),
+        reconstruction=SimpleNamespace(prior_revisions=revisions),
+    )
+
+    findings = build_canonical_findings(context)
+    by_id = {item.finding_id: item for item in findings}
+
+    assert context.applied_events == events
+    assert events[1].id not in by_id
+    assert set(by_id) == {events[0].id, events[2].id}
+    assert by_id[events[0].id].superseded_by_finding_id == events[2].id
+    assert by_id[events[2].id].superseded_by_finding_id is None
+    assert all(item.materiality == MaterialityOutcome.MATERIAL for item in findings)
+    actions = derive_actions(
+        findings,
+        finding_scope=ActionScope.CURRENT,
+        issue_scope=ActionScope.CURRENT,
+    )
+    action_by_finding = {
+        action.reference.findings.finding_ids[0]: action
+        for action in actions.actions
+        if action.reference.findings is not None
+    }
+    assert action_by_finding[events[0].id].scope == ActionScope.HISTORICAL
+    assert action_by_finding[events[2].id].scope == ActionScope.CURRENT
+
+
+def test_add_remove_readd_event_sequence_links_each_eligible_successor():
+    tender_id, source_id, requirement_id, evidence_id = uuid4(), uuid4(), uuid4(), uuid4()
+    state_before, state_added, state_removed, state_readded = (uuid4() for _ in range(4))
+    value = DateValue(value=date(2027, 6, 1))
+    metadata = _metadata(ProcurementCategory.DATE, kind="date", value="2027-06-01")
+    requirement = Requirement(
+        id=requirement_id,
+        tender_id=tender_id,
+        name="submission date",
+        value=value,
+        evidence_ids=(evidence_id,),
+    )
+    revision_added = RequirementRevision(
+        id=uuid4(),
+        requirement=requirement,
+        introduced_in_state_id=state_added,
+        source_document_id=source_id,
+        metadata=metadata,
+    )
+    revision_readded = RequirementRevision(
+        id=uuid4(),
+        requirement=requirement,
+        introduced_in_state_id=state_readded,
+        source_document_id=source_id,
+        metadata=metadata,
+    )
+    events = (
+        ChangeRecord(
+            tender_id=tender_id,
+            source_document_id=source_id,
+            operation_id=uuid4(),
+            requirement_id=requirement_id,
+            kind=OperationKind.ADD,
+            previous_value=None,
+            new_value=value,
+            evidence_ids=(evidence_id,),
+            from_state_id=state_before,
+            to_state_id=state_added,
+        ),
+        ChangeRecord(
+            tender_id=tender_id,
+            source_document_id=source_id,
+            operation_id=uuid4(),
+            requirement_id=requirement_id,
+            kind=OperationKind.REMOVE,
+            previous_value=value,
+            new_value=None,
+            evidence_ids=(evidence_id,),
+            from_state_id=state_added,
+            to_state_id=state_removed,
+        ),
+        ChangeRecord(
+            tender_id=tender_id,
+            source_document_id=source_id,
+            operation_id=uuid4(),
+            requirement_id=requirement_id,
+            kind=OperationKind.ADD,
+            previous_value=None,
+            new_value=value,
+            evidence_ids=(evidence_id,),
+            from_state_id=state_removed,
+            to_state_id=state_readded,
+        ),
+    )
+    context = SimpleNamespace(
+        tender_id=tender_id,
+        applied_events=events,
+        revision_memberships=(
+            RevisionMembership(
+                state_id=state_added,
+                requirement_id=requirement_id,
+                revision_id=revision_added.id,
+            ),
+            RevisionMembership(
+                state_id=state_readded,
+                requirement_id=requirement_id,
+                revision_id=revision_readded.id,
+            ),
+        ),
+        evidence=(
+            SimpleNamespace(id=evidence_id, tender_id=tender_id, source_document_id=source_id),
+        ),
+        reconstruction=SimpleNamespace(prior_revisions=(revision_added, revision_readded)),
+    )
+
+    findings = build_canonical_findings(context)
+    by_id = {item.finding_id: item for item in findings}
+    assert tuple(item.id for item in context.applied_events) == tuple(item.id for item in events)
+    assert by_id[events[0].id].superseded_by_finding_id == events[1].id
+    assert by_id[events[1].id].superseded_by_finding_id == events[2].id
+    assert by_id[events[2].id].superseded_by_finding_id is None
+
+    actions = derive_actions(
+        findings,
+        finding_scope=ActionScope.CURRENT,
+        issue_scope=ActionScope.CURRENT,
+    )
+    action_by_finding = {
+        action.reference.findings.finding_ids[0]: action
+        for action in actions.actions
+        if action.reference.findings is not None
+    }
+    assert action_by_finding[events[0].id].scope == ActionScope.HISTORICAL
+    assert action_by_finding[events[1].id].scope == ActionScope.HISTORICAL
+    assert action_by_finding[events[2].id].scope == ActionScope.CURRENT
