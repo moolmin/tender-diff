@@ -1,0 +1,47 @@
+"""Contracts and deterministic comparisons for tender analysis."""
+
+from app.analysis.comparison import compare_values
+from app.analysis.contracts import (
+    ANALYSIS_SCHEMA_VERSION,
+    COMPARISON_POLICY_VERSION,
+    MATERIALITY_POLICY_VERSION,
+    ActionReference,
+    AnalysisInput,
+    AnalysisSelector,
+    ApplicationStatus,
+    CanonicalFinding,
+    ComparisonReason,
+    ComparisonResult,
+    Coverage,
+    CoverageStatus,
+    FindingReference,
+    MaterialityOutcome,
+    MaterialityReason,
+    SemanticStatus,
+    SummaryReference,
+    canonical_analysis_fingerprint,
+    canonical_findings,
+)
+
+__all__ = [
+    "ANALYSIS_SCHEMA_VERSION",
+    "COMPARISON_POLICY_VERSION",
+    "MATERIALITY_POLICY_VERSION",
+    "AnalysisInput",
+    "AnalysisSelector",
+    "ActionReference",
+    "ApplicationStatus",
+    "CanonicalFinding",
+    "ComparisonReason",
+    "ComparisonResult",
+    "Coverage",
+    "CoverageStatus",
+    "FindingReference",
+    "MaterialityOutcome",
+    "MaterialityReason",
+    "SemanticStatus",
+    "SummaryReference",
+    "canonical_analysis_fingerprint",
+    "canonical_findings",
+    "compare_values",
+]
