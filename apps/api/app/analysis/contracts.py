@@ -153,6 +153,22 @@ class CanonicalFinding(DomainModel):
     superseded_by_finding_id: UUID | None = None
 
 
+class AppliedRevisionEvent(DomainModel):
+    """An applied change that selected a new immutable requirement revision."""
+
+    change_id: UUID
+    operation_id: UUID
+    source_document_id: UUID
+    requirement_id: UUID
+    from_state_id: UUID
+    to_state_id: UUID
+    operation: OperationKind
+    previous_revision_id: UUID | None = None
+    revision_id: UUID
+    evidence_ids: tuple[UUID, ...]
+    comparison_reason: ComparisonReason | None = None
+
+
 class FindingReference(DomainModel):
     finding_ids: tuple[UUID, ...] = Field(min_length=1)
 

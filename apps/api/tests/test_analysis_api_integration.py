@@ -15,6 +15,7 @@ from app.api import analysis as analysis_api
 from app.api.config import DocumentAPISettings
 from app.db.models import ChangeRecordORM, TenderStateRecord
 from app.db.repositories import (
+    AmendmentRepository,
     DocumentParseRunRepository,
     EvidenceRepository,
     ExtractionRunRepository,
@@ -293,6 +294,7 @@ def test_analysis_api_uses_explicit_snapshots_and_proposal_unknown_statuses(
         assert response.status_code == 200, response.text
         result = response.json()
         assert len(result["findings"]) == 1
+        assert len(result["applied_revision_events"]) == 1
         assert len(result["actions"]) == 2
         assert len(result["current_issues"]) == 1
         assert result["current_coverage"][0]["status"] == "unknown"
@@ -320,6 +322,20 @@ def test_analysis_api_uses_explicit_snapshots_and_proposal_unknown_statuses(
             change.id for change in in_range_changes
         }
         _assert_finding_lineage(result["findings"], in_range_changes)
+        event = result["applied_revision_events"][0]
+        assert UUID(event["change_id"]) == in_range_changes[0].id
+        assert UUID(event["operation_id"]) == in_range_changes[0].operation_id
+        assert UUID(event["source_document_id"]) == in_range_changes[0].source_document_id
+        assert UUID(event["requirement_id"]) == in_range_changes[0].requirement_id
+        assert UUID(event["from_state_id"]) == in_range_changes[0].from_state_id
+        assert UUID(event["to_state_id"]) == in_range_changes[0].to_state_id
+        with Session(engine) as session:
+            persisted_change = AmendmentRepository(session).get_change(
+                data["tender_id"], in_range_changes[0].id
+            )
+        assert tuple(UUID(item) for item in event["evidence_ids"]) == (
+            persisted_change.evidence_ids
+        )
 
         empty = client.post(
             url,
@@ -414,6 +430,11 @@ def test_analysis_api_distinguishes_valid_no_finding_range_from_missing_baseline
         )
         assert valid.status_code == 200, valid.text
         assert valid.json()["findings"] == []
+        assert len(valid.json()["applied_revision_events"]) == 1
+        assert valid.json()["applied_revision_events"][0]["comparison_reason"] == "identical"
+        assert valid.json()["actions"] == [
+            action for action in valid.json()["actions"] if action["reference"]["issue_ids"]
+        ]
         assert valid.json()["summary"]["finding_count"] == 0
         assert valid.json()["summary"]["coverage"]["status"] == "unknown"
         with Session(engine) as session:

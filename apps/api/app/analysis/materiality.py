@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 from app.analysis.context import AnalysisContext, AnalysisContextError
 from app.analysis.contracts import (
     ApplicationStatus,
+    AppliedRevisionEvent,
     CanonicalFinding,
     ComparisonReason,
     MaterialityOutcome,
@@ -306,6 +307,50 @@ def build_canonical_findings(context: AnalysisContext) -> tuple[CanonicalFinding
             )
         )
     return canonical_findings(tuple(findings))
+
+
+def build_applied_revision_events(context: AnalysisContext) -> tuple[AppliedRevisionEvent, ...]:
+    """Expose in-range applied revisions in persisted change order."""
+    from app.analysis.comparison import compare_values
+
+    memberships = {
+        (item.state_id, item.requirement_id): item.revision_id
+        for item in context.revision_memberships
+    }
+    revisions = {item.id: item for item in context.reconstruction.prior_revisions}
+    events = []
+    for change in context.applied_events:
+        revision_id = memberships.get((change.to_state_id, change.requirement_id))
+        if revision_id is None:
+            continue  # A removal has an applied change but no successor revision.
+        previous_id = memberships.get((change.from_state_id, change.requirement_id))
+        before = revisions.get(previous_id) if previous_id else None
+        after = revisions[revision_id]
+        comparison_reason = (
+            compare_values(
+                change.previous_value, change.new_value, before.metadata, after.metadata
+            ).reason
+            if before is not None
+            and change.previous_value is not None
+            and change.new_value is not None
+            else None
+        )
+        events.append(
+            AppliedRevisionEvent(
+                change_id=change.id,
+                operation_id=change.operation_id,
+                source_document_id=change.source_document_id,
+                requirement_id=change.requirement_id,
+                from_state_id=change.from_state_id,
+                to_state_id=change.to_state_id,
+                operation=change.kind,
+                previous_revision_id=previous_id,
+                revision_id=revision_id,
+                evidence_ids=change.evidence_ids,
+                comparison_reason=comparison_reason,
+            )
+        )
+    return tuple(events)
 
 
 def aggregate_coverage(coverage: tuple[DocumentCoverage, ...]) -> AnalysisCoverage:

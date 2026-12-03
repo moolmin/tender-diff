@@ -15,6 +15,7 @@ from app.analysis.contracts import (
 )
 from app.analysis.materiality import (
     aggregate_coverage,
+    build_applied_revision_events,
     build_canonical_findings,
     classify_materiality,
 )
@@ -78,6 +79,16 @@ _SUPPORTED = {
         MaterialityReason.BONDING_CHANGED,
     ),
 }
+
+
+def test_no_applied_changes_produce_no_revision_events():
+    context = SimpleNamespace(
+        applied_events=(),
+        revision_memberships=(),
+        reconstruction=SimpleNamespace(prior_revisions=()),
+    )
+    assert build_applied_revision_events(context) == ()
+
 
 _UNSUPPORTED = {
     ProcurementCategory.TENDER_METADATA: MaterialityReason.TENDER_METADATA_UNSUPPORTED,
@@ -560,6 +571,19 @@ def test_metadata_only_revision_is_not_an_obligation_finding():
         reconstruction=SimpleNamespace(prior_revisions=(before_revision, after_revision)),
     )
     assert build_canonical_findings(context) == ()
+    assert build_applied_revision_events(context)[0].model_dump(mode="json") == {
+        "change_id": str(change.id),
+        "operation_id": str(change.operation_id),
+        "source_document_id": str(source_id),
+        "requirement_id": str(requirement_id),
+        "from_state_id": str(state_before),
+        "to_state_id": str(state_after),
+        "operation": "update",
+        "previous_revision_id": str(before_revision.id),
+        "revision_id": str(after_revision.id),
+        "evidence_ids": [str(evidence_id)],
+        "comparison_reason": "metadata_only",
+    }
 
 
 @pytest.mark.parametrize("intermediate_kind", ("metadata_only", "identical_noop"))
@@ -635,6 +659,9 @@ def test_later_finding_supersedes_across_omitted_intermediate_revision(intermedi
     by_id = {item.finding_id: item for item in findings}
 
     assert context.applied_events == events
+    assert tuple(item.change_id for item in build_applied_revision_events(context)) == tuple(
+        item.id for item in events
+    )
     assert events[1].id not in by_id
     assert set(by_id) == {events[0].id, events[2].id}
     _assert_finding_lineage_matches_events(findings, events)
@@ -743,6 +770,16 @@ def test_add_remove_readd_event_sequence_links_each_eligible_successor():
     findings = build_canonical_findings(context)
     by_id = {item.finding_id: item for item in findings}
     assert tuple(item.id for item in context.applied_events) == tuple(item.id for item in events)
+    assert tuple(item.change_id for item in build_applied_revision_events(context)) == (
+        events[0].id,
+        events[2].id,
+    )
+    removal_only = SimpleNamespace(
+        applied_events=(events[1],),
+        revision_memberships=context.revision_memberships,
+        reconstruction=context.reconstruction,
+    )
+    assert build_applied_revision_events(removal_only) == ()
     _assert_finding_lineage_matches_events(findings, events)
     assert by_id[events[0].id].superseded_by_finding_id == events[1].id
     assert by_id[events[1].id].superseded_by_finding_id == events[2].id

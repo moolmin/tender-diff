@@ -22,7 +22,12 @@ from app.analysis.context import (
     begin_analysis_read,
     load_analysis_context,
 )
-from app.analysis.materiality import assemble_observations, build_canonical_findings
+from app.analysis.materiality import (
+    assemble_observations,
+    build_applied_revision_events,
+    build_canonical_findings,
+)
+from app.api import analysis as analysis_api
 from app.api import reconciliation as reconciliation_api
 from app.api import router as document_api
 from app.api.config import DocumentAPISettings
@@ -364,6 +369,7 @@ def test_sequential_amendments_are_atomic_idempotent_and_reconstructable(
     monkeypatch.setattr(reconciliation_api, "_storage", lambda: storage)
     factory = sessionmaker(engine, class_=Session, expire_on_commit=False)
     monkeypatch.setattr(reconciliation_api, "get_session_factory", lambda: factory)
+    monkeypatch.setattr(analysis_api, "get_session_factory", lambda: factory)
     client = TestClient(
         create_app(DocumentAPISettings(enabled=True)),
         client=("127.0.0.1", 50000),
@@ -1990,6 +1996,21 @@ def test_sequential_amendments_are_atomic_idempotent_and_reconstructable(
     correction_state_response = client.get(f"/api/tenders/{tender_id}/state", headers=headers)
     assert correction_state_response.status_code == 200
     baseline = TenderState.model_validate_json(correction_state_response.content)
+    correction_analysis = client.post(
+        f"/api/tenders/{tender_id}/analysis",
+        headers=headers,
+        json={
+            "baseline_state_id": str(correction_prior_state.id),
+            "target_state_id": str(baseline.id),
+        },
+    )
+    assert correction_analysis.status_code == 200, correction_analysis.text
+    assert correction_analysis.json()["findings"] == []
+    assert correction_analysis.json()["summary"]["finding_count"] == 0
+    assert len(correction_analysis.json()["applied_revision_events"]) == 1
+    assert correction_analysis.json()["applied_revision_events"][0]["comparison_reason"] == (
+        "metadata_only"
+    )
     prior_state = StateReference(id=baseline.id, version=baseline.version, as_of_order=5)
     accepted_history.append(correction_accepted)
     evidence_history.append(
@@ -2328,6 +2349,33 @@ def test_sequential_amendments_are_atomic_idempotent_and_reconstructable(
             event.id for event in replay.applied_changes
         ]
         findings = build_canonical_findings(context)
+        revision_events = build_applied_revision_events(context)
+        memberships_by_state = {
+            (item.state_id, item.requirement_id): item.revision_id
+            for item in context.revision_memberships
+        }
+        expected_revision_changes = tuple(
+            event
+            for event in context.applied_events
+            if (event.to_state_id, event.requirement_id) in memberships_by_state
+        )
+        assert tuple(item.change_id for item in revision_events) == tuple(
+            item.id for item in expected_revision_changes
+        )
+        assert any(
+            item.comparison_reason is not None
+            and item.comparison_reason.value == "metadata_only"
+            and item.change_id not in {finding.finding_id for finding in findings}
+            for item in revision_events
+        )
+        for item, change in zip(revision_events, expected_revision_changes, strict=True):
+            assert item.operation_id == change.operation_id
+            assert item.source_document_id == change.source_document_id
+            assert item.evidence_ids == change.evidence_ids
+            assert (
+                item.revision_id
+                == memberships_by_state[(change.to_state_id, change.requirement_id)]
+            )
         event_by_id = {item.id: item for item in context.applied_events}
         revision_by_id = {item.id: item for item in context.reconstruction.prior_revisions}
         evidence_by_id = {item.id: item for item in context.evidence}
@@ -2463,6 +2511,9 @@ def test_sequential_amendments_are_atomic_idempotent_and_reconstructable(
         assert [event.id for event in ranged.applied_events] == [
             event.id for event in replay.applied_changes if event.id in expected_range_ids
         ]
+        assert {
+            item.change_id for item in build_applied_revision_events(ranged)
+        } <= expected_range_ids
         assert ranged.baseline_state == snapshots[1]
         assert ranged.target_state == snapshots[-1]
         baseline_values = {item.id: item for item in snapshots[1].requirements}

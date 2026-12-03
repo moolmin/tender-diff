@@ -10,10 +10,11 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from app.analysis.actions import ActionScope, DerivedAction, derive_actions
 from app.analysis.context import AnalysisContextError, load_analysis_context
-from app.analysis.contracts import CanonicalFinding, Coverage
+from app.analysis.contracts import AppliedRevisionEvent, CanonicalFinding, Coverage
 from app.analysis.materiality import (
     aggregate_coverage,
     assemble_observations,
+    build_applied_revision_events,
     build_canonical_findings,
 )
 from app.analysis.summaries import AnalysisSummary, build_analysis_summary
@@ -65,6 +66,7 @@ class AnalysisResponse(BaseModel):
     target_state_id: UUID
     target_version: int
     finding_scope: Literal["current", "historical"]
+    applied_revision_events: tuple[AppliedRevisionEvent, ...]
     findings: tuple[CanonicalFinding, ...]
     summary: AnalysisSummary
     actions: tuple[DerivedAction, ...]
@@ -105,6 +107,7 @@ def create_analysis_router(settings: DocumentAPISettings) -> APIRouter:
                     target_state_id=body.target_state_id,
                 )
                 findings = build_canonical_findings(context)
+                applied_revision_events = build_applied_revision_events(context)
                 latest = TenderStateRepository(session).get(tender_id)
                 if latest is None:
                     raise AnalysisContextError("selected_snapshot_missing")
@@ -148,6 +151,7 @@ def create_analysis_router(settings: DocumentAPISettings) -> APIRouter:
                     target_state_id=context.target.id,
                     target_version=context.target.version,
                     finding_scope=finding_scope,
+                    applied_revision_events=applied_revision_events,
                     findings=findings,
                     summary=summary,
                     actions=actions.actions,
