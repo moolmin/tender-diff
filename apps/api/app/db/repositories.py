@@ -1421,6 +1421,11 @@ class ReviewDecisionRepository:
             raise RepositoryIntegrityError("Review decision is invalid") from exc
         if decision.verification != execution.verification or decision.policy != execution.policy:
             raise RepositoryIntegrityError("Review decision does not match stored verification")
+        if (
+            decision.metadata_approval is not None
+            and execution.verification.inputs.candidate.collection != "requirements"
+        ):
+            raise RepositoryIntegrityError("Metadata approval requires a requirement candidate")
         last_order = self.session.scalar(
             select(func.max(ReviewDecisionRecord.decision_order)).where(
                 ReviewDecisionRecord.verification_execution_id == verification_execution_id

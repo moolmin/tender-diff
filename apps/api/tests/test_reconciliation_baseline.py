@@ -1,4 +1,5 @@
 import hashlib
+from dataclasses import replace
 from datetime import UTC, datetime
 from uuid import uuid4
 
@@ -267,6 +268,28 @@ def test_baseline_materializes_reviewed_requirement_and_metadata(monkeypatch):
     reordered = request.model_copy(update={"acceptances": tuple(reversed(request.acceptances))})
     assert build_baseline(None, reordered).state == result.state
     assert build_baseline(None, reordered).evidence == result.evidence
+
+
+def test_baseline_rejects_metadata_approval_on_non_requirement_candidate(monkeypatch):
+    request, _, _, _, decisions = case(monkeypatch)
+    selected = next(
+        item for item in request.acceptances if item.verification.candidate.collection == "metadata"
+    )
+    stored = decisions[selected.decision_id]
+    decisions[selected.decision_id] = replace(
+        stored,
+        decision=stored.decision.model_copy(
+            update={
+                "metadata_approval": MetadataApproval(
+                    category=MetadataChoice(
+                        action="approved", value=ProcurementCategory.TENDER_METADATA
+                    )
+                )
+            }
+        ),
+    )
+    with pytest.raises(BaselineError, match="metadata_approval_not_applicable"):
+        build_baseline(None, request)
 
 
 def test_baseline_does_not_silently_complete_unselected_candidates(monkeypatch):

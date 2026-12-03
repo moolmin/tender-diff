@@ -256,6 +256,8 @@ def build_baseline(
             or path.evidence_index >= len(candidate.evidence)
         ):
             raise BaselineError("acceptance_invalid")
+        if decision.decision.metadata_approval is not None and path.collection != "requirements":
+            raise BaselineError("metadata_approval_not_applicable")
         location = verification.source_match.locations[0]
         clue = candidate.evidence[path.evidence_index]
         if (

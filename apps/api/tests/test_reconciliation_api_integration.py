@@ -207,7 +207,41 @@ def test_verification_review_retrieval_and_cross_tender_rejection(migrated_schem
             f"/api/tenders/{other_tender.id}/verification-executions/{created_id}",
             headers={"host": "localhost:8000"},
         )
-        assert hidden.status_code == 404
+    assert hidden.status_code == 404
+
+
+@pytest.mark.integration
+def test_non_requirement_metadata_approval_is_rejected_without_writes(migrated_schema, monkeypatch):
+    engine, _ = migrated_schema
+    request, source, run, executions, decisions = baseline_case(monkeypatch)
+    monkeypatch.undo()
+    persist_case(engine, request, source, run, executions, decisions)
+    metadata_execution = next(
+        item
+        for item in executions.values()
+        if item.verification.inputs.candidate.collection == "metadata"
+    )
+    with Session(engine) as session:
+        before = _baseline_write_inventory(session, request.tender_id)
+    with _client(monkeypatch, engine) as client:
+        response = client.post(
+            f"/api/tenders/{request.tender_id}/verification-executions/"
+            f"{metadata_execution.id}/decisions",
+            headers={"host": "localhost:8000"},
+            json={
+                "decision": "accept",
+                "rationale": "Unsupported category approval",
+                "decided_at": datetime.now(UTC).isoformat(),
+                "metadata_approval": {
+                    "category": {"action": "approved", "value": "tender_metadata"}
+                },
+            },
+        )
+    assert response.status_code == 409
+    assert response.json()["error"]["code"] == "decision_not_allowed"
+    with Session(engine) as session:
+        assert _baseline_write_inventory(session, request.tender_id) == before
+        assert ReviewDecisionRepository(session).history(request.tender_id, metadata_execution.id)
 
 
 @pytest.mark.integration
