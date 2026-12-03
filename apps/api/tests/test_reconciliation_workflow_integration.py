@@ -2,15 +2,24 @@
 
 import hashlib
 import json
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 from io import BytesIO
+from threading import Event
 from uuid import UUID, uuid4
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import func, select
+from sqlalchemy import delete, event, func, select, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, sessionmaker
 
+from app.analysis.context import (
+    AnalysisContextError,
+    _load_analysis_context,
+    begin_analysis_read,
+    load_analysis_context,
+)
 from app.api import reconciliation as reconciliation_api
 from app.api import router as document_api
 from app.api.config import DocumentAPISettings
@@ -25,10 +34,13 @@ from app.db.models import (
     DocumentParseRunRecord,
     EvidenceSpanRecord,
     ExtractionRunRecord,
+    ReconciliationConflictRecord,
     RequirementIdentity,
     RequirementRevisionEvidence,
     ReviewDecisionRecord,
+    ReviewIssueRecord,
     SourceDocumentRecord,
+    TenderRecord,
     TenderStateChange,
     TenderStateRecord,
     TenderStateRequirement,
@@ -41,6 +53,7 @@ from app.db.repositories import (
     AmendmentRepository,
     EvidenceRepository,
     ExtractionRunRepository,
+    ReviewIssueRepository,
     SourceDocumentRepository,
     TenderRepository,
     TenderStateRepository,
@@ -86,6 +99,13 @@ from app.reconciliation import (
 )
 from app.reconciliation import (
     RequirementRevision as ReplayRevision,
+)
+from app.reconciliation.conflicts import (
+    ConflictReview,
+    ResolutionAction,
+    amendment_conflict,
+    record_conflict,
+    resolve_conflict,
 )
 from app.reconciliation.operations import (
     AmendmentReviewDecision,
@@ -543,6 +563,7 @@ def test_sequential_amendments_are_atomic_idempotent_and_reconstructable(
         )
     evidence = original_evidence[0]
     prior_state = StateReference(id=baseline.id, version=1, as_of_order=0)
+    original_baseline_state_id = baseline.id
     ordered_sources = [original["id"]]
     parse_runs = {UUID(original["id"]): original_parse.json()}
     accepted_history = []
@@ -554,7 +575,7 @@ def test_sequential_amendments_are_atomic_idempotent_and_reconstructable(
             (OperationKind.ADD, None, "5 projects", "A new requirement is 5 projects."),
             (
                 OperationKind.REMOVE,
-                "14 units",
+                "10 units",
                 None,
                 "The minimum quantity requirement is removed.",
             ),
@@ -562,7 +583,7 @@ def test_sequential_amendments_are_atomic_idempotent_and_reconstructable(
         start=1,
     ):
         if order == 2:
-            page_text = "A new requirement is 5 projects. Minimum quantity is now 14 units."
+            page_text = "A new requirement is 5 projects. Minimum quantity is now 10 units."
         source_pdf = pdf_factory(text=page_text)
         upload = client.post(
             f"/api/tenders/{tender_id}/documents",
@@ -598,7 +619,7 @@ def test_sequential_amendments_are_atomic_idempotent_and_reconstructable(
                     category=ProcurementCategory.MANDATORY_REQUIREMENT,
                     target_description="minimum quantity",
                     previous_value="12 units",
-                    proposed_value="14 units",
+                    proposed_value="10 units",
                     evidence=(CandidateEvidenceReference(page_number=1, quote=quote),),
                 ),
                 AmendmentProposal(
@@ -1011,7 +1032,7 @@ def test_sequential_amendments_are_atomic_idempotent_and_reconstructable(
                                 status="normalized",
                                 version="procurement-values-v1",
                                 kind="quantity",
-                                value="14",
+                                value="10",
                                 operator="equal",
                                 unit="units",
                             ),
@@ -1201,9 +1222,257 @@ def test_sequential_amendments_are_atomic_idempotent_and_reconstructable(
                     )
                     is None
                 )
-        applied = client.post(
-            f"/api/tenders/{tender_id}/amendments/apply", headers=headers, json=apply_body
-        )
+        if order == 2:
+            snapshot_ready, writer_entered, reader_finished = Event(), Event(), Event()
+            snapshot_observed = [False]
+            original_append = TenderStateRepository.append
+
+            def coordinated_append(
+                repository,
+                *args,
+                _writer_entered=writer_entered,
+                _reader_finished=reader_finished,
+                _original_append=original_append,
+                **kwargs,
+            ):
+                _writer_entered.set()
+                assert _reader_finished.wait(timeout=10)
+                return _original_append(repository, *args, **kwargs)
+
+            def observe_reader_snapshot(
+                connection,
+                cursor,
+                statement,
+                parameters,
+                context,
+                executemany,
+                _snapshot_ready=snapshot_ready,
+                _writer_entered=writer_entered,
+                _snapshot_observed=snapshot_observed,
+            ):
+                if (
+                    not _snapshot_observed[0]
+                    and connection.info.get("analysis_snapshot_reader")
+                    and "from tender_states" in statement.lower()
+                ):
+                    _snapshot_observed[0] = True
+                    _snapshot_ready.set()
+                    assert _writer_entered.wait(timeout=10)
+
+            monkeypatch.setattr(TenderStateRepository, "append", coordinated_append)
+            event.listen(engine, "after_cursor_execute", observe_reader_snapshot)
+
+            def read_old_snapshot(
+                _baseline_id=original_baseline_state_id,
+                _target_id=prior_state.id,
+                _reader_finished=reader_finished,
+            ):
+                with Session(engine) as reader:
+                    begin_analysis_read(reader)
+                    reader.connection().info["analysis_snapshot_reader"] = True
+                    try:
+                        return _load_analysis_context(
+                            reader,
+                            tender_id=tender_id,
+                            baseline_state_id=_baseline_id,
+                            target_state_id=_target_id,
+                        )
+                    finally:
+                        _reader_finished.set()
+
+            with ThreadPoolExecutor(max_workers=1) as executor:
+                reader_future = executor.submit(read_old_snapshot)
+                assert snapshot_ready.wait(timeout=10)
+                applied = client.post(
+                    f"/api/tenders/{tender_id}/amendments/apply",
+                    headers=headers,
+                    json=apply_body,
+                )
+                prior_snapshot = reader_future.result(timeout=10)
+            event.remove(engine, "after_cursor_execute", observe_reader_snapshot)
+            monkeypatch.setattr(TenderStateRepository, "append", original_append)
+            assert prior_snapshot.target_state.id == prior_state.id
+            assert prior_snapshot.target_state.version == prior_state.version
+            assert prior_snapshot.reconstruction.current_state.id == prior_state.id
+            with Session(engine) as fresh:
+                current = TenderStateRepository(fresh).get(tender_id)
+                assert current is not None and current.version == prior_state.version + 1
+            with Session(engine) as fresh:
+                fresh_context = load_analysis_context(
+                    fresh,
+                    tender_id=tender_id,
+                    baseline_state_id=original_baseline_state_id,
+                    target_state_id=current.id,
+                )
+                assert fresh_context.target_state == current
+                assert len(fresh_context.applied_events) == (
+                    len(prior_snapshot.applied_events) + len(current.applied_change_ids)
+                )
+                fresh_change_ids = {change.id for change in fresh_context.applied_events}
+                fresh_changes = {
+                    change.id: change
+                    for change in fresh_context.reconstruction.applied_changes
+                    if change.id in fresh_change_ids
+                }
+                assert set(fresh_changes) == fresh_change_ids
+                assert all(
+                    fresh.get(ChangeRecordORM, change_id) is not None
+                    for change_id in fresh_change_ids
+                )
+                fresh_operation_ids = {change.operation_id for change in fresh_changes.values()}
+                assert all(
+                    fresh.get(AmendmentOperationRecord, operation_id) is not None
+                    for operation_id in fresh_operation_ids
+                )
+                fresh_revision_ids = {
+                    revision.id for revision in fresh_context.reconstruction.prior_revisions
+                }
+                assert all(
+                    fresh.get(RequirementRevisionRecord, revision_id) is not None
+                    for revision_id in fresh_revision_ids
+                )
+                fresh_evidence_ids = {
+                    evidence_id
+                    for change in fresh_changes.values()
+                    for evidence_id in change.evidence_ids
+                }
+                assert all(
+                    fresh.get(EvidenceSpanRecord, evidence_id) is not None
+                    for evidence_id in fresh_evidence_ids
+                )
+                fresh.rollback()
+                fresh.close()
+            # Resolve an actual in-scope ReviewIssue only after the analysis
+            # reader has established its repeatable-read snapshot.
+            conflict = amendment_conflict(
+                prior_state=baseline,
+                operations=tuple(accepted_history[:2]),
+                code="analysis-context-review-issue",
+                target_requirement_id=baseline_req.id,
+            )
+            conflict_evidence_ids = tuple(
+                sorted(
+                    {evidence_id for item in conflict.inputs for evidence_id in item.evidence_ids},
+                    key=str,
+                )
+            )
+            with Session(engine) as seed, seed.begin():
+                seed.scalar(
+                    select(TenderRecord.id).where(TenderRecord.id == tender_id).with_for_update()
+                )
+                conflict_evidence = EvidenceRepository(seed).list_by_ids(
+                    tender_id, conflict_evidence_ids
+                )
+                assert {item.id for item in conflict_evidence} == set(conflict_evidence_ids)
+                conflict_id = record_conflict(seed, conflict, conflict_evidence)
+            seeded_issue_id = None
+            with Session(engine) as issue_session:
+                conflict_row = issue_session.get(ReconciliationConflictRecord, conflict_id)
+                assert conflict_row is not None
+                seeded_issue = issue_session.get(ReviewIssueRecord, conflict_row.issue_id)
+                assert seeded_issue is not None and seeded_issue.resolved_at is None
+                seeded_issue_id = seeded_issue.id
+            assert seeded_issue_id is not None
+            conflict_review = ConflictReview(
+                conflict_id=conflict_id,
+                action=ResolutionAction.ACCEPT,
+                selected_input_id=conflict.inputs[0].input_id,
+                rationale="Resolve the explicit competing-input review.",
+                decided_at=datetime.now(UTC),
+            )
+            context_snapshot_ready, conflict_resolved = Event(), Event()
+
+            def coordinate_issue_snapshot(
+                connection,
+                cursor,
+                statement,
+                parameters,
+                context,
+                executemany,
+                _snapshot_ready=context_snapshot_ready,
+                _resolved=conflict_resolved,
+            ):
+                if not _snapshot_ready.is_set() and "from tender_states" in statement.lower():
+                    _snapshot_ready.set()
+                    assert _resolved.wait(timeout=10)
+
+            def resolve_in_scope_conflict(
+                _snapshot_ready=context_snapshot_ready,
+                _resolved=conflict_resolved,
+                _review=conflict_review,
+            ):
+                assert _snapshot_ready.wait(timeout=10)
+                with Session(engine) as writer:
+                    result = resolve_conflict(writer, tender_id=tender_id, review=_review)
+                _resolved.set()
+                return result
+
+            def read_context_and_issue(
+                _target_state_id=prior_state.id,
+                _target_order=prior_state.as_of_order,
+                _issue_id=seeded_issue_id,
+            ):
+                with Session(engine) as reader:
+                    context = load_analysis_context(
+                        reader,
+                        tender_id=tender_id,
+                        baseline_state_id=original_baseline_state_id,
+                        target_state_id=_target_state_id,
+                    )
+                    issue = reader.get(ReviewIssueRecord, _issue_id)
+                    scoped_source_ids = {
+                        source.id
+                        for source in SourceDocumentRepository(reader).list_for_tender(
+                            tender_id, limit=100
+                        )
+                        if source.kind.value == "original"
+                        or (
+                            source.amendment_order is not None
+                            and source.amendment_order <= _target_order
+                        )
+                    }
+                    expected_issues = tuple(
+                        item
+                        for item in ReviewIssueRepository(reader).list_unresolved(tender_id)
+                        if set(item.source_document_ids) <= scoped_source_ids
+                    )
+                    return context, issue, expected_issues
+
+            event.listen(engine, "after_cursor_execute", coordinate_issue_snapshot)
+            try:
+                with ThreadPoolExecutor(max_workers=2) as executor:
+                    context_future = executor.submit(read_context_and_issue)
+                    resolution_future = executor.submit(resolve_in_scope_conflict)
+                    coherent_context, snapshot_issue, expected_issues = context_future.result(
+                        timeout=20
+                    )
+                    assert resolution_future.result(timeout=20) == "recorded"
+            finally:
+                event.remove(engine, "after_cursor_execute", coordinate_issue_snapshot)
+            assert coherent_context.target_state.id == prior_state.id
+            assert coherent_context.reconstruction.current_state == coherent_context.target_state
+            assert coherent_context.reconstruction.issues == expected_issues
+            assert seeded_issue_id in {item.id for item in expected_issues}
+            assert snapshot_issue is not None and snapshot_issue.resolved_at is None
+            with Session(engine) as fresh:
+                fresh_context = load_analysis_context(
+                    fresh,
+                    tender_id=tender_id,
+                    baseline_state_id=original_baseline_state_id,
+                    target_state_id=prior_state.id,
+                )
+                fresh_issue = fresh.get(ReviewIssueRecord, seeded_issue_id)
+                assert fresh_issue is not None
+                assert fresh_issue.resolved_at == conflict_review.decided_at
+                assert seeded_issue_id not in {
+                    item.id for item in fresh_context.reconstruction.issues
+                }
+        else:
+            applied = client.post(
+                f"/api/tenders/{tender_id}/amendments/apply",
+                headers=headers,
+                json=apply_body,
+            )
         assert applied.status_code == 200 and applied.json()["status"] == "applied"
         assert accepted["operation"]["source_document_id"] == amendment["id"]
         with Session(engine) as session:
@@ -1252,7 +1521,7 @@ def test_sequential_amendments_are_atomic_idempotent_and_reconstructable(
                     status="normalized",
                     version="procurement-values-v1",
                     kind="quantity",
-                    value="14",
+                    value="10",
                     operator="equal",
                     unit="units",
                 )
@@ -1327,7 +1596,7 @@ def test_sequential_amendments_are_atomic_idempotent_and_reconstructable(
     )
     assert inheritance_parse.status_code == 201, inheritance_parse.text
     parse_runs[UUID(inheritance_source["id"])] = inheritance_parse.json()
-    from app.extraction.models import AmendmentDocumentExtraction, AmendmentProposal
+    from app.extraction.models import AmendmentDocumentExtraction
 
     inheritance_proposal = AmendmentProposal(
         intent=OperationKind.UPDATE,
@@ -2028,8 +2297,265 @@ def test_sequential_amendments_are_atomic_idempotent_and_reconstructable(
     assert replay_coverage[UUID(unprocessed_source["id"])].status == CoverageStatus.UNKNOWN
     assert replay_coverage[UUID(ordered_sources[1])].status == CoverageStatus.INCOMPLETE
     with Session(engine) as session:
+        context = load_analysis_context(
+            session,
+            tender_id=tender_id,
+            baseline_state_id=snapshots[0].id,
+            target_state_id=snapshots[-1].id,
+        )
+        assert context.baseline_state == snapshots[0]
+        assert context.target_state == snapshots[-1]
+        assert context.applied_events == replay.applied_changes
+        assert context.reconstruction.current_state == replay.current_state
+        assert [event.id for event in context.applied_events] == [
+            event.id for event in replay.applied_changes
+        ]
+        session.rollback()
+        session.close()
+        changed_state = next(state for state in snapshots[1:] if state.applied_change_ids)
+        changed_event_id = changed_state.applied_change_ids[0]
+        assert len(snapshots) >= 3
+        with Session(engine) as range_reader:
+            ranged = load_analysis_context(
+                range_reader,
+                tender_id=tender_id,
+                baseline_state_id=snapshots[1].id,
+                target_state_id=snapshots[-1].id,
+            )
+            range_reader.rollback()
+        expected_range_ids = {
+            change_id for state in snapshots[2:] for change_id in state.applied_change_ids
+        }
+        assert [event.id for event in ranged.applied_events] == [
+            event.id for event in replay.applied_changes if event.id in expected_range_ids
+        ]
+        assert ranged.baseline_state == snapshots[1]
+        assert ranged.target_state == snapshots[-1]
+        baseline_values = {item.id: item for item in snapshots[1].requirements}
+        target_values = {item.id: item for item in snapshots[-1].requirements}
+        baseline_revision_map = {
+            (item.state_id, item.requirement_id): item.revision_id for item in memberships
+        }
+        expected_net_ids = {
+            requirement_id
+            for requirement_id in baseline_values.keys() | target_values.keys()
+            if baseline_values.get(requirement_id) != target_values.get(requirement_id)
+            or baseline_revision_map.get((snapshots[1].id, requirement_id))
+            != baseline_revision_map.get((snapshots[-1].id, requirement_id))
+        }
+        assert {change.requirement_id for change in ranged.net_changes} == expected_net_ids
+
+        # Order 2 restores the original scalar after order 1 changed it. The
+        # endpoint view and the chronological event view intentionally differ.
+        restored_target = snapshots[2]
+        restored_value = next(
+            item for item in restored_target.requirements if item.id == baseline_req.id
+        )
+        original_value = next(
+            item for item in snapshots[0].requirements if item.id == baseline_req.id
+        )
+        assert restored_value.value == original_value.value
+        restored_revision_id = dict(
+            (item.requirement_id, item.revision_id)
+            for item in memberships
+            if item.state_id == restored_target.id
+        )[baseline_req.id]
+        original_revision_id = dict(
+            (item.requirement_id, item.revision_id)
+            for item in memberships
+            if item.state_id == snapshots[0].id
+        )[baseline_req.id]
+        assert restored_revision_id != original_revision_id
+        with Session(engine) as restored_range_reader:
+            restored_range = load_analysis_context(
+                restored_range_reader,
+                tender_id=tender_id,
+                baseline_state_id=snapshots[0].id,
+                target_state_id=restored_target.id,
+            )
+            restored_range_reader.rollback()
+        assert any(
+            change.requirement_id == baseline_req.id
+            and change.before.value == original_value.value
+            and change.after.value == restored_value.value
+            for change in restored_range.net_changes
+        )
+        assert [event.kind for event in restored_range.applied_events].count(
+            OperationKind.UPDATE
+        ) >= 2
+        assert [event.id for event in restored_range.applied_events] == [
+            event.id
+            for event in replay.applied_changes
+            if event.id
+            in {change_id for state in snapshots[1:3] for change_id in state.applied_change_ids}
+        ]
+
+        # Selecting the state before the reversal excludes that later event.
+        with Session(engine) as pre_reversal_reader:
+            pre_reversal = load_analysis_context(
+                pre_reversal_reader,
+                tender_id=tender_id,
+                baseline_state_id=snapshots[0].id,
+                target_state_id=snapshots[1].id,
+            )
+            pre_reversal_reader.rollback()
+        assert [event.id for event in pre_reversal.applied_events] == list(
+            snapshots[1].applied_change_ids
+        )
+
+        def assert_context_error(reason, **selectors):
+            with Session(engine) as invalid:
+                with pytest.raises(AnalysisContextError, match=reason):
+                    load_analysis_context(invalid, tender_id=tender_id, **selectors)
+                invalid.rollback()
+
+        assert_context_error(
+            "selected_snapshot_missing",
+            baseline_state_id=uuid4(),
+            target_state_id=snapshots[-1].id,
+        )
+        assert_context_error(
+            "invalid_snapshot_range",
+            baseline_state_id=snapshots[-1].id,
+            target_state_id=snapshots[0].id,
+        )
+        with Session(engine) as invalid_tender:
+            with pytest.raises(AnalysisContextError, match="selected_snapshot_tender_mismatch"):
+                load_analysis_context(
+                    invalid_tender,
+                    tender_id=uuid4(),
+                    baseline_state_id=snapshots[0].id,
+                    target_state_id=snapshots[-1].id,
+                )
+            invalid_tender.rollback()
+
+    with Session(engine) as writer, writer.begin():
+        writer.execute(
+            delete(TenderStateChange).where(
+                TenderStateChange.state_id == changed_state.id,
+                TenderStateChange.change_id == changed_event_id,
+                TenderStateChange.tender_id == tender_id,
+            )
+        )
+    with Session(engine) as corrupted:
+        with pytest.raises(
+            AnalysisContextError, match="broken_history:snapshot_change_id_mismatch"
+        ):
+            load_analysis_context(
+                corrupted,
+                tender_id=tender_id,
+                baseline_state_id=snapshots[0].id,
+                target_state_id=snapshots[-1].id,
+            )
+    with Session(engine) as writer, writer.begin():
+        writer.add(
+            TenderStateChange(
+                state_id=changed_state.id,
+                change_id=changed_event_id,
+                tender_id=tender_id,
+            )
+        )
+
+    changed_event = next(item for item in replay.applied_changes if item.id == changed_event_id)
+    with pytest.raises(IntegrityError):
+        with Session(engine) as writer, writer.begin():
+            writer.execute(delete(ChangeRecordORM).where(ChangeRecordORM.id == changed_event_id))
+
+    original_get_change = AmendmentRepository.get_change
+
+    def omit_persisted_change(repository, requested_tender_id, requested_change_id):
+        if requested_change_id == changed_event_id:
+            return None
+        return original_get_change(repository, requested_tender_id, requested_change_id)
+
+    monkeypatch.setattr(AmendmentRepository, "get_change", omit_persisted_change)
+    with Session(engine) as corrupted:
+        with pytest.raises(AnalysisContextError, match="broken_history:applied_change_missing"):
+            load_analysis_context(
+                corrupted,
+                tender_id=tender_id,
+                baseline_state_id=snapshots[0].id,
+                target_state_id=snapshots[-1].id,
+            )
+    monkeypatch.setattr(AmendmentRepository, "get_change", original_get_change)
+    with Session(engine) as restored_change:
+        assert restored_change.get(ChangeRecordORM, changed_event_id) is not None
+        assert restored_change.scalar(
+            select(func.count())
+            .select_from(ChangeEvidence)
+            .where(ChangeEvidence.change_id == changed_event_id)
+        ) == len(changed_event.evidence_ids)
+
+    last_snapshot = snapshots[-1]
+    membership = TenderStateRequirement(
+        state_id=last_snapshot.id,
+        tender_id=tender_id,
+        requirement_id=last_snapshot.requirements[0].id,
+        revision_id=next(
+            item.revision_id
+            for item in memberships
+            if item.state_id == last_snapshot.id
+            and item.requirement_id == last_snapshot.requirements[0].id
+        ),
+    )
+    membership_key = (membership.state_id, membership.tender_id, membership.requirement_id)
+    membership_revision_id = membership.revision_id
+    with Session(engine) as writer, writer.begin():
+        writer.execute(
+            delete(TenderStateRequirement).where(
+                TenderStateRequirement.state_id == membership.state_id,
+                TenderStateRequirement.tender_id == membership.tender_id,
+                TenderStateRequirement.requirement_id == membership.requirement_id,
+            )
+        )
+    with Session(engine) as corrupted:
+        with pytest.raises(
+            AnalysisContextError, match="broken_history:revision_membership_mismatch"
+        ):
+            load_analysis_context(
+                corrupted,
+                tender_id=tender_id,
+                baseline_state_id=snapshots[0].id,
+                target_state_id=snapshots[-1].id,
+            )
+    with Session(engine) as writer, writer.begin():
+        writer.add(membership)
+    with Session(engine) as verify:
+        restored = verify.get(
+            TenderStateRequirement,
+            (membership_key[0], membership_key[2]),
+        )
+        assert restored is not None and restored.revision_id == membership_revision_id
+
+    gap_state_id = snapshots[1].id
+    with Session(engine) as writer, writer.begin():
+        writer.execute(
+            update(TenderStateRecord).where(TenderStateRecord.id == gap_state_id).values(version=50)
+        )
+    with Session(engine) as corrupted:
+        with pytest.raises(AnalysisContextError, match="broken_history:snapshot_version_gap"):
+            load_analysis_context(
+                corrupted,
+                tender_id=tender_id,
+                baseline_state_id=snapshots[0].id,
+                target_state_id=snapshots[-1].id,
+            )
+    with Session(engine) as writer, writer.begin():
+        writer.execute(
+            update(TenderStateRecord)
+            .where(TenderStateRecord.id == gap_state_id)
+            .values(version=snapshots[1].version)
+        )
+    with Session(engine) as restored_history:
+        assert tuple(
+            restored_history.scalars(
+                select(TenderStateRecord.version)
+                .where(TenderStateRecord.tender_id == tender_id)
+                .order_by(TenderStateRecord.version)
+            )
+        ) == tuple(state.version for state in snapshots)
         assert all(
-            TenderStateRepository(session).revision_map(tender_id, snapshot.id)[
+            TenderStateRepository(restored_history).revision_map(tender_id, snapshot.id)[
                 unaffected_requirement.id
             ]
             == unaffected_revision_id
