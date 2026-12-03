@@ -1,0 +1,550 @@
+from datetime import date
+from decimal import Decimal
+from types import SimpleNamespace
+from uuid import uuid4
+
+import pytest
+
+from app.analysis.comparison import compare_values
+from app.analysis.contracts import (
+    ComparisonReason,
+    MaterialityOutcome,
+    MaterialityReason,
+    SemanticStatus,
+)
+from app.analysis.materiality import (
+    aggregate_coverage,
+    build_canonical_findings,
+    classify_materiality,
+)
+from app.domain.metadata import NormalizedSemantics, RequirementMetadata
+from app.domain.models import (
+    ChangeRecord,
+    DateValue,
+    DecimalValue,
+    OperationKind,
+    Requirement,
+    TextValue,
+)
+from app.extraction.models import ProcurementCategory
+from app.reconciliation.models import CoverageStatus, DocumentCoverage
+from app.reconciliation.reconstruction import RequirementRevision, RevisionMembership
+
+_SUPPORTED = {
+    ProcurementCategory.DATE: (
+        MaterialityReason.DATE_ADDED,
+        MaterialityReason.DATE_REMOVED,
+        MaterialityReason.DATE_CHANGED,
+    ),
+    ProcurementCategory.ELIGIBILITY: (
+        MaterialityReason.ELIGIBILITY_ADDED,
+        MaterialityReason.ELIGIBILITY_REMOVED,
+        MaterialityReason.ELIGIBILITY_CHANGED,
+    ),
+    ProcurementCategory.MANDATORY_REQUIREMENT: (
+        MaterialityReason.MANDATORY_ADDED,
+        MaterialityReason.MANDATORY_REMOVED,
+        MaterialityReason.MANDATORY_CHANGED,
+    ),
+    ProcurementCategory.SUBMISSION_DOCUMENT: (
+        MaterialityReason.SUBMISSION_DOCUMENT_ADDED,
+        MaterialityReason.SUBMISSION_DOCUMENT_REMOVED,
+        MaterialityReason.SUBMISSION_DOCUMENT_CHANGED,
+    ),
+    ProcurementCategory.SUBMISSION_INSTRUCTION: (
+        MaterialityReason.SUBMISSION_INSTRUCTION_ADDED,
+        MaterialityReason.SUBMISSION_INSTRUCTION_REMOVED,
+        MaterialityReason.SUBMISSION_INSTRUCTION_CHANGED,
+    ),
+    ProcurementCategory.EVALUATION_CRITERION: (
+        MaterialityReason.EVALUATION_ADDED,
+        MaterialityReason.EVALUATION_REMOVED,
+        MaterialityReason.EVALUATION_CHANGED,
+    ),
+    ProcurementCategory.FINANCIAL_REQUIREMENT: (
+        MaterialityReason.FINANCIAL_ADDED,
+        MaterialityReason.FINANCIAL_REMOVED,
+        MaterialityReason.FINANCIAL_CHANGED,
+    ),
+    ProcurementCategory.INSURANCE_REQUIREMENT: (
+        MaterialityReason.INSURANCE_ADDED,
+        MaterialityReason.INSURANCE_REMOVED,
+        MaterialityReason.INSURANCE_CHANGED,
+    ),
+    ProcurementCategory.BONDING_REQUIREMENT: (
+        MaterialityReason.BONDING_ADDED,
+        MaterialityReason.BONDING_REMOVED,
+        MaterialityReason.BONDING_CHANGED,
+    ),
+}
+
+_UNSUPPORTED = {
+    ProcurementCategory.TENDER_METADATA: MaterialityReason.TENDER_METADATA_UNSUPPORTED,
+    ProcurementCategory.AMENDMENT_INSTRUCTION: MaterialityReason.AMENDMENT_INSTRUCTION_UNSUPPORTED,
+    ProcurementCategory.OTHER_REQUIREMENT: MaterialityReason.CATEGORY_UNSUPPORTED,
+}
+
+
+def _metadata(category, *, kind=None, value=None, unit=None, currency=None, timezone=None):
+    normalized = (
+        NormalizedSemantics(
+            status="normalized",
+            version="test-v1",
+            kind=kind,
+            value=value,
+            operator="minimum",
+            unit=unit,
+            currency=currency,
+            timezone=timezone,
+        )
+        if kind
+        else NormalizedSemantics(status="unknown")
+    )
+    return RequirementMetadata(
+        category=category,
+        normalized=normalized,
+        category_decision_id=uuid4(),
+        normalized_decision_id=uuid4() if kind else None,
+    )
+
+
+def _change(kind):
+    return ChangeRecord(
+        tender_id=uuid4(),
+        source_document_id=uuid4(),
+        operation_id=uuid4(),
+        requirement_id=uuid4(),
+        kind=kind,
+        previous_value=None if kind == OperationKind.ADD else TextValue(value="old"),
+        new_value=None if kind == OperationKind.REMOVE else TextValue(value="new"),
+        evidence_ids=(uuid4(),),
+        from_state_id=uuid4(),
+        to_state_id=uuid4(),
+    )
+
+
+@pytest.mark.parametrize(("category", "reasons"), _SUPPORTED.items())
+def test_materiality_v1_supported_category_reason_codes(category, reasons):
+    if category == ProcurementCategory.DATE:
+        before = _metadata(category, kind="date", value="2027-01-01")
+        after = _metadata(category, kind="date", value="2027-02-01")
+        change = _change(OperationKind.UPDATE).model_copy(
+            update={
+                "previous_value": DateValue(value=date(2027, 1, 1)),
+                "new_value": DateValue(value=date(2027, 2, 1)),
+            }
+        )
+    elif category in {
+        ProcurementCategory.FINANCIAL_REQUIREMENT,
+        ProcurementCategory.BONDING_REQUIREMENT,
+        ProcurementCategory.INSURANCE_REQUIREMENT,
+    }:
+        before = _metadata(category, kind="money", value="10", currency="USD")
+        after = _metadata(category, kind="money", value="20", currency="USD")
+        change = _change(OperationKind.UPDATE).model_copy(
+            update={
+                "previous_value": DecimalValue(value=Decimal("10")),
+                "new_value": DecimalValue(value=Decimal("20")),
+            }
+        )
+    else:
+        before = _metadata(category, kind="quantity", value="1", unit="projects")
+        after = _metadata(category, kind="quantity", value="2", unit="projects")
+        change = _change(OperationKind.UPDATE).model_copy(
+            update={
+                "previous_value": TextValue(value="1 project"),
+                "new_value": TextValue(value="2 projects"),
+            }
+        )
+
+    comparison = compare_values(
+        change.previous_value,
+        change.new_value,
+        before,
+        after,
+    )
+    expected_comparison_reason = (
+        ComparisonReason.TYPED_VALUE_CHANGED
+        if category == ProcurementCategory.DATE
+        or category
+        in {
+            ProcurementCategory.FINANCIAL_REQUIREMENT,
+            ProcurementCategory.BONDING_REQUIREMENT,
+            ProcurementCategory.INSURANCE_REQUIREMENT,
+        }
+        else ComparisonReason.APPROVED_VALUE_CHANGED
+    )
+    assert comparison.semantic_status == SemanticStatus.DIFFERENT
+    assert comparison.reason == expected_comparison_reason
+
+    result = classify_materiality(
+        change,
+        before_metadata=before,
+        after_metadata=after,
+        semantic_status=comparison.semantic_status,
+        comparison_reason=comparison.reason,
+        has_evidence=True,
+    )
+    assert result == (category, MaterialityOutcome.MATERIAL, reasons[2])
+
+    added = classify_materiality(
+        _change(OperationKind.ADD),
+        before_metadata=None,
+        after_metadata=_metadata(category),
+        semantic_status=SemanticStatus.NOT_APPLICABLE,
+        comparison_reason=ComparisonReason.IDENTICAL,
+        has_evidence=True,
+    )
+    removed = classify_materiality(
+        _change(OperationKind.REMOVE),
+        before_metadata=_metadata(category),
+        after_metadata=None,
+        semantic_status=SemanticStatus.NOT_APPLICABLE,
+        comparison_reason=ComparisonReason.IDENTICAL,
+        has_evidence=True,
+    )
+    assert added == (category, MaterialityOutcome.MATERIAL, reasons[0])
+    assert removed == (category, MaterialityOutcome.MATERIAL, reasons[1])
+
+
+@pytest.mark.parametrize(("category", "reason"), _UNSUPPORTED.items())
+def test_materiality_v1_unsupported_category_rows(category, reason):
+    result = classify_materiality(
+        _change(OperationKind.ADD),
+        before_metadata=None,
+        after_metadata=_metadata(category),
+        semantic_status=SemanticStatus.NOT_APPLICABLE,
+        comparison_reason=ComparisonReason.IDENTICAL,
+        has_evidence=True,
+    )
+    assert result == (category, MaterialityOutcome.UNDETERMINED, reason)
+
+
+@pytest.mark.parametrize(
+    "category",
+    [
+        ProcurementCategory.ELIGIBILITY,
+        ProcurementCategory.MANDATORY_REQUIREMENT,
+        ProcurementCategory.SUBMISSION_DOCUMENT,
+        ProcurementCategory.SUBMISSION_INSTRUCTION,
+        ProcurementCategory.EVALUATION_CRITERION,
+    ],
+)
+def test_typed_updates_without_approved_normalized_semantics_are_undetermined(category):
+    before = _metadata(category)
+    after = _metadata(category)
+    change = _change(OperationKind.UPDATE).model_copy(
+        update={
+            "previous_value": DecimalValue(value=Decimal("1")),
+            "new_value": DecimalValue(value=Decimal("2")),
+        }
+    )
+    comparison = compare_values(
+        change.previous_value,
+        change.new_value,
+        before,
+        after,
+    )
+    assert comparison.semantic_status == SemanticStatus.DIFFERENT
+    assert comparison.reason == ComparisonReason.TYPED_VALUE_CHANGED
+    assert classify_materiality(
+        change,
+        before_metadata=before,
+        after_metadata=after,
+        semantic_status=comparison.semantic_status,
+        comparison_reason=comparison.reason,
+        has_evidence=True,
+    ) == (
+        category,
+        MaterialityOutcome.UNDETERMINED,
+        MaterialityReason.PREREQUISITE_UNKNOWN,
+    )
+
+
+@pytest.mark.parametrize(
+    "before,after,status,reason",
+    [
+        (None, None, SemanticStatus.DIFFERENT, ComparisonReason.TYPED_VALUE_CHANGED),
+        (
+            _metadata(ProcurementCategory.ELIGIBILITY),
+            None,
+            SemanticStatus.DIFFERENT,
+            ComparisonReason.TYPED_VALUE_CHANGED,
+        ),
+        (
+            _metadata(ProcurementCategory.ELIGIBILITY),
+            _metadata(ProcurementCategory.ELIGIBILITY),
+            SemanticStatus.UNDETERMINED,
+            ComparisonReason.EQUAL_NORMALIZED_RAW_CHANGED,
+        ),
+    ],
+)
+def test_missing_authorization_semantics_or_evidence_fall_back(before, after, status, reason):
+    result = classify_materiality(
+        _change(OperationKind.UPDATE),
+        before_metadata=before,
+        after_metadata=after,
+        semantic_status=status,
+        comparison_reason=reason,
+        has_evidence=True,
+    )
+    assert result[1:] == (
+        MaterialityOutcome.UNDETERMINED,
+        MaterialityReason.PREREQUISITE_UNKNOWN,
+    )
+    metadata = after or before
+    assert classify_materiality(
+        _change(OperationKind.UPDATE),
+        before_metadata=metadata,
+        after_metadata=metadata,
+        semantic_status=SemanticStatus.DIFFERENT,
+        comparison_reason=ComparisonReason.TYPED_VALUE_CHANGED,
+        has_evidence=False,
+    )[1:] == (MaterialityOutcome.UNDETERMINED, MaterialityReason.PREREQUISITE_UNKNOWN)
+
+
+@pytest.mark.parametrize(
+    "category,kind,unit,currency",
+    [
+        (ProcurementCategory.DATE, "datetime", None, None),
+        (ProcurementCategory.FINANCIAL_REQUIREMENT, "money", None, None),
+        (ProcurementCategory.FINANCIAL_REQUIREMENT, "quantity", None, None),
+        (ProcurementCategory.INSURANCE_REQUIREMENT, "quantity", None, None),
+        (ProcurementCategory.BONDING_REQUIREMENT, "quantity", None, None),
+    ],
+)
+def test_update_semantics_require_compatible_category_prerequisites(category, kind, unit, currency):
+    left = _metadata(category, kind=kind, value="1", unit=unit, currency=currency)
+    right = _metadata(category, kind=kind, value="2", unit=unit, currency=currency)
+    result = classify_materiality(
+        _change(OperationKind.UPDATE),
+        before_metadata=left,
+        after_metadata=right,
+        semantic_status=SemanticStatus.DIFFERENT,
+        comparison_reason=ComparisonReason.APPROVED_VALUE_CHANGED,
+        has_evidence=True,
+    )
+    assert result[1:] == (MaterialityOutcome.UNDETERMINED, MaterialityReason.PREREQUISITE_UNKNOWN)
+
+
+@pytest.mark.parametrize(
+    "before,after",
+    [
+        (
+            _metadata(
+                ProcurementCategory.FINANCIAL_REQUIREMENT, kind="money", value="1", currency="USD"
+            ),
+            _metadata(
+                ProcurementCategory.FINANCIAL_REQUIREMENT, kind="money", value="2", currency="EUR"
+            ),
+        ),
+        (
+            _metadata(
+                ProcurementCategory.FINANCIAL_REQUIREMENT, kind="quantity", value="1", unit="people"
+            ),
+            _metadata(
+                ProcurementCategory.FINANCIAL_REQUIREMENT,
+                kind="quantity",
+                value="2",
+                unit="projects",
+            ),
+        ),
+        (
+            _metadata(ProcurementCategory.DATE, kind="datetime", value="2027-01-01T00:00:00+00:00"),
+            _metadata(ProcurementCategory.DATE, kind="datetime", value="2027-01-02T00:00:00+00:00"),
+        ),
+        (
+            _metadata(ProcurementCategory.ELIGIBILITY),
+            _metadata(ProcurementCategory.MANDATORY_REQUIREMENT),
+        ),
+    ],
+)
+def test_incompatible_metadata_falls_back_to_unknown(before, after):
+    if before.normalized.kind == "datetime":
+        before = before.model_copy(
+            update={"normalized": before.normalized.model_copy(update={"timezone": "UTC"})}
+        )
+        after = after.model_copy(
+            update={
+                "normalized": after.normalized.model_copy(update={"timezone": "America/New_York"})
+            }
+        )
+    result = classify_materiality(
+        _change(OperationKind.UPDATE),
+        before_metadata=before,
+        after_metadata=after,
+        semantic_status=SemanticStatus.DIFFERENT,
+        comparison_reason=ComparisonReason.APPROVED_VALUE_CHANGED,
+        has_evidence=True,
+    )
+    assert result[1:] == (MaterialityOutcome.UNDETERMINED, MaterialityReason.PREREQUISITE_UNKNOWN)
+
+
+@pytest.mark.parametrize(
+    "category,kind,before_value,after_value,unit,currency,timezone,reason",
+    [
+        (
+            ProcurementCategory.DATE,
+            "datetime",
+            "2027-01-01T10:00:00+00:00",
+            "2027-01-02T10:00:00+00:00",
+            None,
+            None,
+            "UTC",
+            MaterialityReason.DATE_CHANGED,
+        ),
+        (
+            ProcurementCategory.FINANCIAL_REQUIREMENT,
+            "quantity",
+            "1",
+            "2",
+            "projects",
+            None,
+            None,
+            MaterialityReason.FINANCIAL_CHANGED,
+        ),
+        (
+            ProcurementCategory.INSURANCE_REQUIREMENT,
+            "duration",
+            "1",
+            "2",
+            "years",
+            None,
+            None,
+            MaterialityReason.INSURANCE_CHANGED,
+        ),
+        (
+            ProcurementCategory.BONDING_REQUIREMENT,
+            "money",
+            "100",
+            "200",
+            None,
+            "USD",
+            None,
+            MaterialityReason.BONDING_CHANGED,
+        ),
+    ],
+)
+def test_normalized_temporal_financial_insurance_and_bonding_prerequisites(
+    category, kind, before_value, after_value, unit, currency, timezone, reason
+):
+    before = _metadata(
+        category,
+        kind=kind,
+        value=before_value,
+        unit=unit,
+        currency=currency,
+        timezone=timezone,
+    )
+    after = _metadata(
+        category,
+        kind=kind,
+        value=after_value,
+        unit=unit,
+        currency=currency,
+        timezone=timezone,
+    )
+    assert classify_materiality(
+        _change(OperationKind.UPDATE),
+        before_metadata=before,
+        after_metadata=after,
+        semantic_status=SemanticStatus.DIFFERENT,
+        comparison_reason=ComparisonReason.APPROVED_VALUE_CHANGED,
+        has_evidence=True,
+    ) == (category, MaterialityOutcome.MATERIAL, reason)
+
+
+def test_coverage_distinguishes_empty_incomplete_unknown_and_complete():
+    assert aggregate_coverage(()).status.value == "unknown"
+    assert (
+        aggregate_coverage(
+            (DocumentCoverage(source_document_id=uuid4(), status=CoverageStatus.COMPLETE),)
+        ).status.value
+        == "complete"
+    )
+    assert (
+        aggregate_coverage(
+            (
+                DocumentCoverage(
+                    source_document_id=uuid4(),
+                    status=CoverageStatus.INCOMPLETE,
+                    reason="partial",
+                ),
+            )
+        ).status.value
+        == "incomplete"
+    )
+    assert (
+        aggregate_coverage(
+            (
+                DocumentCoverage(
+                    source_document_id=uuid4(), status=CoverageStatus.UNKNOWN, reason="unavailable"
+                ),
+            )
+        ).status.value
+        == "unknown"
+    )
+
+
+def test_materiality_matrix_accounts_for_every_procurement_category():
+    assert set(_SUPPORTED) | set(_UNSUPPORTED) == set(ProcurementCategory)
+
+
+def test_metadata_only_revision_is_not_an_obligation_finding():
+    tender_id, source_id, requirement_id = uuid4(), uuid4(), uuid4()
+    state_before, state_after = uuid4(), uuid4()
+    evidence_id = uuid4()
+    requirement = Requirement(
+        id=requirement_id,
+        tender_id=tender_id,
+        name="submission date",
+        value=TextValue(value="June 1"),
+        evidence_ids=(evidence_id,),
+    )
+    before_revision = RequirementRevision(
+        id=uuid4(),
+        requirement=requirement,
+        introduced_in_state_id=state_before,
+        source_document_id=source_id,
+        metadata=_metadata(ProcurementCategory.DATE),
+    )
+    after_revision = RequirementRevision(
+        id=uuid4(),
+        requirement=requirement,
+        introduced_in_state_id=state_after,
+        source_document_id=source_id,
+        metadata=_metadata(ProcurementCategory.SUBMISSION_INSTRUCTION),
+    )
+    change = ChangeRecord(
+        tender_id=tender_id,
+        source_document_id=source_id,
+        operation_id=uuid4(),
+        requirement_id=requirement_id,
+        kind=OperationKind.UPDATE,
+        previous_value=requirement.value,
+        new_value=requirement.value,
+        evidence_ids=(evidence_id,),
+        from_state_id=state_before,
+        to_state_id=state_after,
+    )
+    context = SimpleNamespace(
+        tender_id=tender_id,
+        applied_events=(change,),
+        revision_memberships=(
+            RevisionMembership(
+                state_id=state_before,
+                requirement_id=requirement_id,
+                revision_id=before_revision.id,
+            ),
+            RevisionMembership(
+                state_id=state_after,
+                requirement_id=requirement_id,
+                revision_id=after_revision.id,
+            ),
+        ),
+        evidence=(
+            SimpleNamespace(id=evidence_id, tender_id=tender_id, source_document_id=source_id),
+        ),
+        reconstruction=SimpleNamespace(prior_revisions=(before_revision, after_revision)),
+    )
+    assert build_canonical_findings(context) == ()

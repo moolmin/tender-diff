@@ -63,6 +63,8 @@ class AnalysisContext:
     target_state: TenderState
     net_changes: tuple[RequirementChange, ...]
     applied_events: tuple[ChangeRecord, ...]
+    revision_memberships: tuple[RevisionMembership, ...]
+    evidence: tuple[EvidenceSpan, ...]
     reconstruction: ReconstructionResult
 
 
@@ -423,5 +425,11 @@ def build_analysis_context(
         target_state=target,
         net_changes=tuple(net_changes),
         applied_events=applied_events,
+        revision_memberships=tuple(
+            item
+            for item in replay_inputs.memberships
+            if item.state_id in {state.id for state in history}
+        ),
+        evidence=inputs.evidence,
         reconstruction=replay,
     )

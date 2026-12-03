@@ -3,6 +3,8 @@
 import hashlib
 import json
 from concurrent.futures import ThreadPoolExecutor
+from copy import deepcopy
+from dataclasses import replace
 from datetime import UTC, datetime
 from io import BytesIO
 from threading import Event
@@ -20,6 +22,7 @@ from app.analysis.context import (
     begin_analysis_read,
     load_analysis_context,
 )
+from app.analysis.materiality import assemble_observations, build_canonical_findings
 from app.api import reconciliation as reconciliation_api
 from app.api import router as document_api
 from app.api.config import DocumentAPISettings
@@ -74,6 +77,7 @@ from app.domain.models import (
 )
 from app.extraction.artifacts import canonical_artifact_bytes
 from app.extraction.models import (
+    AmendmentProposal,
     CandidateEvidenceReference,
     CandidateStatus,
     InformationCandidate,
@@ -598,7 +602,7 @@ def test_sequential_amendments_are_atomic_idempotent_and_reconstructable(
         assert parsed.status_code == 201 and parsed.json()["outcome"] == "success"
         parse_runs[UUID(amendment["id"])] = parsed.json()
         quote = page_text
-        from app.extraction.models import AmendmentDocumentExtraction, AmendmentProposal
+        from app.extraction.models import AmendmentDocumentExtraction
 
         proposal = AmendmentProposal(
             intent=intent,
@@ -1419,6 +1423,7 @@ def test_sequential_amendments_are_atomic_idempotent_and_reconstructable(
                         baseline_state_id=original_baseline_state_id,
                         target_state_id=_target_state_id,
                     )
+                    observations = assemble_observations(reader, context)
                     issue = reader.get(ReviewIssueRecord, _issue_id)
                     scoped_source_ids = {
                         source.id
@@ -1436,22 +1441,30 @@ def test_sequential_amendments_are_atomic_idempotent_and_reconstructable(
                         for item in ReviewIssueRepository(reader).list_unresolved(tender_id)
                         if set(item.source_document_ids) <= scoped_source_ids
                     )
-                    return context, issue, expected_issues
+                    return context, observations, issue, expected_issues
 
             event.listen(engine, "after_cursor_execute", coordinate_issue_snapshot)
             try:
                 with ThreadPoolExecutor(max_workers=2) as executor:
                     context_future = executor.submit(read_context_and_issue)
                     resolution_future = executor.submit(resolve_in_scope_conflict)
-                    coherent_context, snapshot_issue, expected_issues = context_future.result(
-                        timeout=20
-                    )
+                    (
+                        coherent_context,
+                        snapshot_observations,
+                        snapshot_issue,
+                        expected_issues,
+                    ) = context_future.result(timeout=20)
                     assert resolution_future.result(timeout=20) == "recorded"
             finally:
                 event.remove(engine, "after_cursor_execute", coordinate_issue_snapshot)
             assert coherent_context.target_state.id == prior_state.id
             assert coherent_context.reconstruction.current_state == coherent_context.target_state
             assert coherent_context.reconstruction.issues == expected_issues
+            assert snapshot_observations.current_issues == coherent_context.reconstruction.issues
+            assert (
+                snapshot_observations.current_coverage == coherent_context.reconstruction.coverage
+            )
+            assert snapshot_observations.historical_issue_coverage.status.value == "unknown"
             assert seeded_issue_id in {item.id for item in expected_issues}
             assert snapshot_issue is not None and snapshot_issue.resolved_at is None
             with Session(engine) as fresh:
@@ -1461,11 +1474,15 @@ def test_sequential_amendments_are_atomic_idempotent_and_reconstructable(
                     baseline_state_id=original_baseline_state_id,
                     target_state_id=prior_state.id,
                 )
+                fresh_observations = assemble_observations(fresh, fresh_context)
                 fresh_issue = fresh.get(ReviewIssueRecord, seeded_issue_id)
                 assert fresh_issue is not None
                 assert fresh_issue.resolved_at == conflict_review.decided_at
                 assert seeded_issue_id not in {
                     item.id for item in fresh_context.reconstruction.issues
+                }
+                assert seeded_issue_id not in {
+                    item.id for item in fresh_observations.current_issues
                 }
         else:
             applied = client.post(
@@ -2310,6 +2327,123 @@ def test_sequential_amendments_are_atomic_idempotent_and_reconstructable(
         assert [event.id for event in context.applied_events] == [
             event.id for event in replay.applied_changes
         ]
+        findings = build_canonical_findings(context)
+        event_by_id = {item.id: item for item in context.applied_events}
+        revision_by_id = {item.id: item for item in context.reconstruction.prior_revisions}
+        evidence_by_id = {item.id: item for item in context.evidence}
+        for finding in findings:
+            event_record = event_by_id[finding.finding_id]
+            assert finding.application_status.value == "applied"
+            assert finding.evidence_ids == event_record.evidence_ids
+            assert finding.evidence_ids and all(
+                item in evidence_by_id for item in finding.evidence_ids
+            )
+            assert all(
+                evidence_by_id[item].tender_id == tender_id
+                and evidence_by_id[item].source_document_id == event_record.source_document_id
+                for item in finding.evidence_ids
+            )
+            assert finding.revision_ids
+            assert all(
+                item in revision_by_id
+                and revision_by_id[item].requirement.id == finding.requirement_id
+                for item in finding.revision_ids
+            )
+        no_selected_proposals = assemble_observations(session, context)
+        assert no_selected_proposals.selected_proposal_artifacts == ()
+        assert no_selected_proposals.current_issues == context.reconstruction.issues
+        assert no_selected_proposals.current_coverage == context.reconstruction.coverage
+        assert no_selected_proposals.historical_issue_coverage.status.value == "unknown"
+        assert no_selected_proposals.historical_document_coverage.status.value == "unknown"
+        amendment_source_ids = tuple(
+            source.id for source in sources if source.kind.value == "amendment"
+        )
+        explicit_run_id = session.scalar(
+            select(ExtractionRunRecord.id)
+            .where(ExtractionRunRecord.source_document_id.in_(amendment_source_ids))
+            .order_by(ExtractionRunRecord.id)
+            .limit(1)
+        )
+        assert explicit_run_id is not None
+        selected_observations = assemble_observations(
+            session, context, unresolved_artifact_ids=(explicit_run_id,)
+        )
+        assert len(selected_observations.selected_proposal_artifacts) == 1
+        selected_artifact = selected_observations.selected_proposal_artifacts[0]
+        assert selected_artifact.run_id == explicit_run_id
+        assert selected_artifact.source_document_id in amendment_source_ids
+        assert all(
+            isinstance(proposal, AmendmentProposal) for proposal in selected_artifact.proposals
+        )
+        with pytest.raises(AnalysisContextError, match="selected_unresolved_artifact_missing"):
+            assemble_observations(session, context, unresolved_artifact_ids=(uuid4(),))
+        with Session(engine) as cross_tender_reader:
+            wrong_tender_context = replace(context, tender_id=uuid4())
+            with pytest.raises(
+                AnalysisContextError, match="selected_unresolved_artifact_tender_mismatch"
+            ):
+                assemble_observations(
+                    cross_tender_reader,
+                    wrong_tender_context,
+                    unresolved_artifact_ids=(explicit_run_id,),
+                )
+        selected_run_record = session.get(ExtractionRunRecord, explicit_run_id)
+        assert selected_run_record is not None
+        original_artifact = deepcopy(selected_run_record.result_artifact)
+        original_configuration = deepcopy(selected_run_record.configuration)
+        digest_corruption = deepcopy(original_artifact)
+        digest_corruption["identity_probe"] = "digest mismatch"
+        with Session(engine) as writer, writer.begin():
+            row = writer.get(ExtractionRunRecord, explicit_run_id)
+            assert row is not None
+            row.result_artifact = digest_corruption
+        with Session(engine) as corrupted_artifact_reader:
+            with pytest.raises(AnalysisContextError, match="selected_unresolved_artifact_invalid"):
+                assemble_observations(
+                    corrupted_artifact_reader,
+                    context,
+                    unresolved_artifact_ids=(explicit_run_id,),
+                )
+        with Session(engine) as writer, writer.begin():
+            row = writer.get(ExtractionRunRecord, explicit_run_id)
+            assert row is not None
+            row.result_artifact = original_artifact
+            row.configuration = original_configuration
+        with Session(engine) as digest_restored_reader:
+            row = digest_restored_reader.get(ExtractionRunRecord, explicit_run_id)
+            assert row is not None
+            assert row.result_artifact == original_artifact
+            assert row.configuration == original_configuration
+        identity_corruption = deepcopy(original_artifact)
+        identity_corruption["normalization"]["source_document_id"] = str(uuid4())
+        identity_bytes = canonical_artifact_bytes(identity_corruption)
+        identity_configuration = {
+            **original_configuration,
+            "artifact_sha256": hashlib.sha256(identity_bytes).hexdigest(),
+            "artifact_size_bytes": len(identity_bytes),
+        }
+        with Session(engine) as writer, writer.begin():
+            row = writer.get(ExtractionRunRecord, explicit_run_id)
+            assert row is not None
+            row.result_artifact = identity_corruption
+            row.configuration = identity_configuration
+        with Session(engine) as corrupted_identity_reader:
+            with pytest.raises(AnalysisContextError, match="selected_unresolved_artifact_invalid"):
+                assemble_observations(
+                    corrupted_identity_reader,
+                    context,
+                    unresolved_artifact_ids=(explicit_run_id,),
+                )
+        with Session(engine) as writer, writer.begin():
+            row = writer.get(ExtractionRunRecord, explicit_run_id)
+            assert row is not None
+            row.result_artifact = original_artifact
+            row.configuration = original_configuration
+        with Session(engine) as restored_artifact_reader:
+            row = restored_artifact_reader.get(ExtractionRunRecord, explicit_run_id)
+            assert row is not None
+            assert row.result_artifact == original_artifact
+            assert row.configuration == original_configuration
         session.rollback()
         session.close()
         changed_state = next(state for state in snapshots[1:] if state.applied_change_ids)
