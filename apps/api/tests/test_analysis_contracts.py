@@ -69,7 +69,11 @@ def test_findings_have_canonical_order_and_keep_independent_dimensions():
     def finding(identity, category):
         return CanonicalFinding(
             finding_id=uid(identity),
+            operation_id=uid(identity + 100),
+            source_document_id=uid(identity + 200),
             requirement_id=uid(30),
+            from_state_id=uid(40),
+            to_state_id=uid(41),
             operation=OperationKind.UPDATE,
             category=category,
             application_status=ApplicationStatus.APPLIED,
@@ -82,6 +86,12 @@ def test_findings_have_canonical_order_and_keep_independent_dimensions():
     left = finding(11, ProcurementCategory.DATE)
     right = finding(12, ProcurementCategory.TENDER_METADATA)
     assert canonical_findings((right, left)) == (left, right)
+    forward = canonical_findings((left, right))
+    reverse = canonical_findings((right, left))
+    assert tuple(item.model_dump(mode="json") for item in forward) == tuple(
+        item.model_dump(mode="json") for item in reverse
+    )
+    assert {item.operation_id for item in forward} == {uid(111), uid(112)}
     assert left.application_status == ApplicationStatus.APPLIED
     assert left.semantic_status == SemanticStatus.UNDETERMINED
     assert left.materiality == MaterialityOutcome.UNDETERMINED

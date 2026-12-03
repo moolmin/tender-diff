@@ -3,7 +3,7 @@ from dataclasses import replace
 from datetime import UTC, datetime
 from hashlib import sha256
 from threading import Event
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 from fastapi.testclient import TestClient
@@ -253,6 +253,18 @@ def _append_decision(engine, tender_id, execution):
         )
 
 
+def _assert_finding_lineage(findings, records):
+    by_id = {record.id: record for record in records}
+    finding_ids = {UUID(item["finding_id"]) for item in findings}
+    assert finding_ids <= set(by_id)
+    for item in findings:
+        record = by_id[UUID(item["finding_id"])]
+        assert UUID(item["operation_id"]) == record.operation_id
+        assert UUID(item["source_document_id"]) == record.source_document_id
+        assert UUID(item["from_state_id"]) == record.from_state_id
+        assert UUID(item["to_state_id"]) == record.to_state_id
+
+
 def test_analysis_api_uses_explicit_snapshots_and_proposal_unknown_statuses(
     migrated_schema, monkeypatch
 ):
@@ -296,6 +308,18 @@ def test_analysis_api_uses_explicit_snapshots_and_proposal_unknown_statuses(
             f"{data['run'].id}:{data['sources'][1].id}:1",
         ]
         assert result["proposal_selection"]["status"] == "selected"
+
+        with Session(engine) as session:
+            in_range_changes = session.scalars(
+                select(ChangeRecordORM).where(
+                    ChangeRecordORM.tender_id == data["tender_id"],
+                    ChangeRecordORM.to_state_id == data["target_two"].id,
+                )
+            ).all()
+        assert {UUID(item["finding_id"]) for item in result["findings"]} == {
+            change.id for change in in_range_changes
+        }
+        _assert_finding_lineage(result["findings"], in_range_changes)
 
         empty = client.post(
             url,
@@ -392,6 +416,17 @@ def test_analysis_api_distinguishes_valid_no_finding_range_from_missing_baseline
         assert valid.json()["findings"] == []
         assert valid.json()["summary"]["finding_count"] == 0
         assert valid.json()["summary"]["coverage"]["status"] == "unknown"
+        with Session(engine) as session:
+            no_op_change = session.scalar(
+                select(ChangeRecordORM).where(
+                    ChangeRecordORM.tender_id == data["tender_id"],
+                    ChangeRecordORM.to_state_id == data["target_two"].id,
+                )
+            )
+        assert no_op_change is not None
+        assert no_op_change.id not in {
+            UUID(item["finding_id"]) for item in valid.json()["findings"]
+        }
 
         missing = client.post(
             url,
@@ -553,6 +588,17 @@ def test_analysis_api_snapshot_overlaps_supported_writes_and_fresh_request_sees_
 ):
     engine, _ = migrated_schema
     data = _seed_case(monkeypatch, engine)
+    with Session(engine) as session:
+        first_change_ids = {
+            change.id
+            for change in session.scalars(
+                select(ChangeRecordORM).where(
+                    ChangeRecordORM.tender_id == data["tender_id"],
+                    ChangeRecordORM.to_state_id == data["target_two"].id,
+                )
+            ).all()
+        }
+    assert first_change_ids
     ready = Event()
     release = Event()
     snapshot_ready = Event()
@@ -634,6 +680,7 @@ def test_analysis_api_snapshot_overlaps_supported_writes_and_fresh_request_sees_
             assert snapshot["target_version"] == 2
             assert snapshot["finding_scope"] == "current"
             assert len(snapshot["findings"]) == 1
+            assert {UUID(item["finding_id"]) for item in snapshot["findings"]} == (first_change_ids)
             assert len(snapshot["actions"]) == 2
             assert len(snapshot["current_issues"]) == 1
             application_statuses = {
@@ -669,6 +716,19 @@ def test_analysis_api_snapshot_overlaps_supported_writes_and_fresh_request_sees_
         assert len(fresh.json()["findings"]) == 2
         assert len(fresh.json()["actions"]) == 3
         assert len(fresh.json()["current_issues"]) == 1
+        with Session(engine) as session:
+            persisted_changes = session.scalars(
+                select(ChangeRecordORM).where(
+                    ChangeRecordORM.tender_id == data["tender_id"],
+                )
+            ).all()
+        expected_fresh_ids = first_change_ids | set(applied.change_ids)
+        assert {UUID(item["finding_id"]) for item in fresh.json()["findings"]} == (
+            expected_fresh_ids
+        )
+        assert {UUID(item["finding_id"]) for item in snapshot["findings"]} == set(first_change_ids)
+        _assert_finding_lineage(snapshot["findings"], persisted_changes)
+        _assert_finding_lineage(fresh.json()["findings"], persisted_changes)
         assert (
             fresh.json()["proposal_selection"]["items"] == snapshot["proposal_selection"]["items"]
         )

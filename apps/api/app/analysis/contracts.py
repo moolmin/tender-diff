@@ -136,7 +136,11 @@ class CanonicalFinding(DomainModel):
     """Keep application, semantic, and policy outcomes as separate dimensions."""
 
     finding_id: UUID
+    operation_id: UUID
+    source_document_id: UUID
     requirement_id: UUID
+    from_state_id: UUID
+    to_state_id: UUID
     operation: OperationKind
     category: ProcurementCategory | None = None
     application_status: ApplicationStatus

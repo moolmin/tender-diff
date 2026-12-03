@@ -270,7 +270,11 @@ def build_canonical_findings(context: AnalysisContext) -> tuple[CanonicalFinding
                 event_index,
                 CanonicalFinding(
                     finding_id=change.id,
+                    operation_id=change.operation_id,
+                    source_document_id=change.source_document_id,
                     requirement_id=change.requirement_id,
+                    from_state_id=change.from_state_id,
+                    to_state_id=change.to_state_id,
                     operation=change.kind,
                     category=category,
                     application_status=ApplicationStatus.APPLIED,

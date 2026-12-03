@@ -38,7 +38,11 @@ def finding(
 ) -> CanonicalFinding:
     return CanonicalFinding(
         finding_id=uid(identity),
+        operation_id=uid(identity + 100),
+        source_document_id=uid(identity + 200),
         requirement_id=uid(requirement),
+        from_state_id=uid(32),
+        to_state_id=uid(33),
         operation=operation,
         category=ProcurementCategory.DATE,
         application_status=ApplicationStatus.APPLIED,

@@ -124,6 +124,17 @@ def _change(kind):
     )
 
 
+def _assert_finding_lineage_matches_events(findings, events):
+    events_by_id = {event.id: event for event in events}
+    assert all(finding.finding_id in events_by_id for finding in findings)
+    for finding in findings:
+        event = events_by_id[finding.finding_id]
+        assert finding.operation_id == event.operation_id
+        assert finding.source_document_id == event.source_document_id
+        assert finding.from_state_id == event.from_state_id
+        assert finding.to_state_id == event.to_state_id
+
+
 @pytest.mark.parametrize(("category", "reasons"), _SUPPORTED.items())
 def test_materiality_v1_supported_category_reason_codes(category, reasons):
     if category == ProcurementCategory.DATE:
@@ -626,6 +637,7 @@ def test_later_finding_supersedes_across_omitted_intermediate_revision(intermedi
     assert context.applied_events == events
     assert events[1].id not in by_id
     assert set(by_id) == {events[0].id, events[2].id}
+    _assert_finding_lineage_matches_events(findings, events)
     assert by_id[events[0].id].superseded_by_finding_id == events[2].id
     assert by_id[events[2].id].superseded_by_finding_id is None
     assert all(item.materiality == MaterialityOutcome.MATERIAL for item in findings)
@@ -731,6 +743,7 @@ def test_add_remove_readd_event_sequence_links_each_eligible_successor():
     findings = build_canonical_findings(context)
     by_id = {item.finding_id: item for item in findings}
     assert tuple(item.id for item in context.applied_events) == tuple(item.id for item in events)
+    _assert_finding_lineage_matches_events(findings, events)
     assert by_id[events[0].id].superseded_by_finding_id == events[1].id
     assert by_id[events[1].id].superseded_by_finding_id == events[2].id
     assert by_id[events[2].id].superseded_by_finding_id is None
