@@ -14,6 +14,7 @@ from app.db.models import TenderRecord
 from app.db.repositories import (
     AmendmentRepository,
     EvidenceRepository,
+    PersistedDataIntegrityError,
     RepositoryIntegrityError,
     ReviewDecisionRepository,
     SourceDocumentRepository,
@@ -199,6 +200,8 @@ def apply_amendment(
                     required = review_decisions.effective_amendment_blockers(
                         tender_id, decision.verification_inputs
                     )
+                except PersistedDataIntegrityError:
+                    raise
                 except RepositoryIntegrityError:
                     return outcome(BatchStatus.CONFLICT, "review_history_ambiguous", operation_ids)
                 supplied = decision.supersedes_review_decision_ids

@@ -30,6 +30,7 @@ from app.db.models import (
 )
 from app.db.repositories import (
     ExtractionRunRepository,
+    PersistedDataIntegrityError,
     PersistedVerificationExecution,
     ReviewDecisionRepository,
     SourceDocumentRepository,
@@ -502,6 +503,36 @@ def test_legacy_unordered_history_is_ambiguous_until_new_ordered_decision(
             preconditions=(precondition,),
         )
     assert result.status == BatchStatus.APPLIED
+
+
+@pytest.mark.integration
+def test_corrupt_stored_review_decision_surfaces_as_integrity_failure(monkeypatch, migrated_schema):
+    engine, _ = migrated_schema
+    tender, _, _, _, decision, _, execution = _seed_unapplied_amendment(
+        monkeypatch, engine, order=1
+    )
+    with Session(engine) as session, session.begin():
+        stored_id = _stored_decision(session, tender.id, execution, HumanDecisionKind.REJECT)
+    with Session(engine) as session, session.begin():
+        session.execute(
+            update(ReviewDecisionRecord)
+            .where(ReviewDecisionRecord.id == stored_id)
+            .values(decision={"decision": "not-a-decision"})
+        )
+    candidate = _superseding(decision, stored_id)
+    with Session(engine) as session:
+        _, precondition = _ready(session, tender.id, candidate)
+        before = _counts(session, tender.id)
+    with Session(engine) as session, pytest.raises(PersistedDataIntegrityError):
+        apply_amendment(
+            session,
+            tender_id=tender.id,
+            expected=candidate.prior_state,
+            decisions=(candidate,),
+            preconditions=(precondition,),
+        )
+    with Session(engine) as session:
+        assert _counts(session, tender.id) == before
 
 
 @pytest.mark.integration

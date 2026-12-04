@@ -1549,18 +1549,21 @@ class ReviewDecisionRepository:
             self._domain(row)
             by_execution.setdefault(row.verification_execution_id, []).append(row)
         blocking = []
+        # Unordered legacy rows and an effective stored accept are readable but
+        # unresolvable histories; callers fail closed. Undecodable rows stay
+        # PersistedDataIntegrityError so they surface as corruption.
         for history in by_execution.values():
             ordered = [row for row in history if row.decision_order is not None]
             if not ordered:
-                raise PersistedDataIntegrityError("Review decision history has no ordering")
+                raise RepositoryIntegrityError("Review decision history has no ordering")
             greatest = max(row.decision_order for row in ordered)
             effective = [row for row in ordered if row.decision_order == greatest]
             if len(effective) != 1:
-                raise PersistedDataIntegrityError("Review decision history ordering is ambiguous")
+                raise RepositoryIntegrityError("Review decision history ordering is ambiguous")
             selected = self._domain(effective[0])
             kind = selected.decision.decision.value
             if kind == "accept":
-                raise PersistedDataIntegrityError("Amendment review history contains an acceptance")
+                raise RepositoryIntegrityError("Amendment review history contains an acceptance")
             if kind in {"reject", "defer"}:
                 blocking.append(selected.id)
         return tuple(sorted(blocking))
