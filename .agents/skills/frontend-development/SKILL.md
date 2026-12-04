@@ -29,7 +29,8 @@ Use this workflow for focused frontend changes. `AGENTS.md` defines engineering 
 
 ## Validate
 
-- Proportionately check actual browser behavior: responsive layout and interaction; accessibility and keyboard use; loading, empty, error, success, disabled, and other relevant states; API integration and error handling; and design-system consistency. Include overlays and stacking where relevant.
+- Inspect affected UI behavior in a browser when relevant. When the change affects layout or viewport behavior, inspect it at desktop and mobile widths. Verify interactions, overlays, and stacking where affected.
+- Check behavior affected by the change proportionately: keyboard navigation and visible focus, accessible names, reduced-motion behavior, applicable loading, empty, error, success, and disabled states, API integration and error handling, and design-system consistency.
 - Run relevant automated checks: from the repository root use `make check` for lint, formatting, backend tests, and web build; for focused web checks use `npm run lint`, `npm run format:check`, `npm run typecheck`, and `npm run build` in `apps/web`.
 - Report automated checks separately from observed browser behavior. If a required browser is unavailable, report the limitation and do not claim visual verification; the milestone workflow treats a required unavailable browser check as blocking.
 
