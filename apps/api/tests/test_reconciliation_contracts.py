@@ -40,6 +40,7 @@ from app.reconciliation.models import (
     TargetExpectation,
     metadata_operation_fingerprint,
     operation_fingerprint,
+    superseded_operation_fingerprint,
 )
 from app.verification.models import CandidateReference, VerificationInputs
 
@@ -208,6 +209,23 @@ def test_metadata_authorizations_are_independent_and_bound_in_v2_identity() -> N
         != fingerprint
     )
     assert NormalizationChoice(action="unknown")
+
+
+def test_legacy_fingerprints_stay_stable_and_v3_binds_supersession_ids() -> None:
+    accepted = valid_inputs().amendment_operations[0]
+    assert accepted.operation_sha256 == operation_fingerprint(accepted.operation)
+    metadata = RequirementMetadata()
+    legacy_v2 = metadata_operation_fingerprint(accepted.operation, metadata, accepted.authorization)
+    assert legacy_v2 == "223b182696031b716ba31157fdf3ea0f73b5907f6e9de5abd4a78c42bc80cffa"
+    first = accepted.authorization.model_copy(update={"superseded_review_decision_ids": (uid(21),)})
+    second = accepted.authorization.model_copy(
+        update={"superseded_review_decision_ids": (uid(22),)}
+    )
+    assert "superseded_review_decision_ids" not in accepted.authorization.model_dump(mode="json")
+    assert "superseded_review_decision_ids" in first.model_dump(mode="json")
+    assert superseded_operation_fingerprint(accepted.operation, None, first) != (
+        superseded_operation_fingerprint(accepted.operation, None, second)
+    )
 
 
 def test_normalized_authorization_is_independent_and_semantic_content_is_fingerprinted() -> None:

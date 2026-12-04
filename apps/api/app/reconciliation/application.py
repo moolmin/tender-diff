@@ -14,6 +14,8 @@ from app.db.models import TenderRecord
 from app.db.repositories import (
     AmendmentRepository,
     EvidenceRepository,
+    RepositoryIntegrityError,
+    ReviewDecisionRepository,
     SourceDocumentRepository,
     TenderStateRepository,
 )
@@ -189,6 +191,29 @@ def apply_amendment(
                 amendments.was_applied(tender_id, operation_id) for operation_id in operation_ids
             ):
                 return outcome(BatchStatus.ALREADY_APPLIED, "operation_in_history", operation_ids)
+            review_decisions = ReviewDecisionRepository(session)
+            for decision in ordered_decisions:
+                if decision.decision.value != "accept":
+                    continue
+                try:
+                    required = review_decisions.effective_amendment_blockers(
+                        tender_id, decision.verification_inputs
+                    )
+                except RepositoryIntegrityError:
+                    return outcome(BatchStatus.CONFLICT, "review_history_ambiguous", operation_ids)
+                supplied = decision.supersedes_review_decision_ids
+                if not required and supplied:
+                    return outcome(
+                        BatchStatus.CONFLICT, "review_supersession_unnecessary", operation_ids
+                    )
+                if required and not supplied:
+                    return outcome(
+                        BatchStatus.CONFLICT, "review_decision_blocks_acceptance", operation_ids
+                    )
+                if required and supplied != required:
+                    return outcome(
+                        BatchStatus.CONFLICT, "review_supersession_mismatch", operation_ids
+                    )
             by_precondition = {item.operation_id: item for item in preconditions}
             if len(by_precondition) != len(preconditions) or set(by_precondition) != set(
                 operation_ids
@@ -299,7 +324,7 @@ def apply_amendment(
                         return failed_target(item, resolution, "target_value_mismatch")
                     if (
                         isinstance(op, UpdateRequirement)
-                        and item.operation_version == "1"
+                        and item.metadata is None
                         and op.target_requirement_id in revision_metadata
                     ):
                         return outcome(

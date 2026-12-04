@@ -13,6 +13,7 @@ from test_analysis_api_integration import _apply_seed_second_decision, _seed_cas
 from test_reconciliation_operations import case as amendment_case
 
 from app.api import analysis as analysis_api
+from app.api import reconciliation as reconciliation_api
 from app.api import router as api_router
 from app.api.config import DocumentAPISettings
 from app.db.models import (
@@ -98,6 +99,8 @@ def _client(monkeypatch, engine):
 def _bind_factory(monkeypatch, engine):
     factory = sessionmaker(engine, class_=Session, expire_on_commit=False)
     monkeypatch.setattr(api_router, "get_session_factory", lambda: factory)
+    monkeypatch.setattr(analysis_api, "get_session_factory", lambda: factory)
+    monkeypatch.setattr(reconciliation_api, "get_session_factory", lambda: factory)
 
 
 def _new_client():
@@ -861,6 +864,7 @@ def test_confirmed_order_reupload_metadata_contract_and_atomicity(
         TenderRepository(session).add(tender)
     factory = sessionmaker(engine, class_=Session, expire_on_commit=False)
     monkeypatch.setattr(api_router, "get_session_factory", lambda: factory)
+    monkeypatch.setattr(reconciliation_api, "get_session_factory", lambda: factory)
     monkeypatch.setattr(api_router, "_storage", lambda: LocalBlobStorage(tmp_path))
     content = pdf_factory()
     headers = {"host": "localhost:8000"}

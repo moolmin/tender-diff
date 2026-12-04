@@ -292,9 +292,7 @@ def reconstruct_state(inputs: ReconstructionInputs) -> ReconstructionResult:
                         "invalid_add_replay", (op.id, requirement_id)
                     )
                 active[requirement_id] = op.requirement
-                active_metadata[requirement_id] = (
-                    accepted.metadata if accepted.operation_version == "2" else None
-                )
+                active_metadata[requirement_id] = accepted.metadata
             elif isinstance(op, UpdateRequirement):
                 if old is None or change.new_value != op.new_value:
                     raise ReconstructionIntegrityError(
@@ -307,9 +305,7 @@ def reconstruct_state(inputs: ReconstructionInputs) -> ReconstructionResult:
                     value=op.new_value,
                     evidence_ids=op.evidence_ids,
                 )
-                active_metadata[requirement_id] = (
-                    accepted.metadata if accepted.operation_version == "2" else None
-                )
+                active_metadata[requirement_id] = accepted.metadata
             elif isinstance(op, RemoveRequirement):
                 if old is None or change.new_value is not None:
                     raise ReconstructionIntegrityError(

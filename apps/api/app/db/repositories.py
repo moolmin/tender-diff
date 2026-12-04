@@ -1511,6 +1511,49 @@ class ReviewDecisionRepository:
         )
         return tuple(self._domain(row) for row in rows)
 
+    def effective_amendment_blockers(
+        self, tender_id: UUID, inputs: VerificationInputs
+    ) -> tuple[UUID, ...]:
+        """Return effective blockers across executions sharing these exact inputs."""
+        executions = VerificationExecutionRepository(self.session).list_for_inputs(
+            tender_id, inputs
+        )
+        ids = tuple(item.id for item in executions)
+        if not ids:
+            return ()
+        rows = self.session.scalars(
+            select(ReviewDecisionRecord)
+            .where(
+                ReviewDecisionRecord.tender_id == tender_id,
+                ReviewDecisionRecord.verification_execution_id.in_(ids),
+            )
+            .order_by(
+                ReviewDecisionRecord.verification_execution_id,
+                ReviewDecisionRecord.decision_order.nulls_first(),
+                ReviewDecisionRecord.id,
+            )
+        ).all()
+        by_execution: dict[UUID, list[ReviewDecisionRecord]] = {}
+        for row in rows:
+            self._domain(row)
+            by_execution.setdefault(row.verification_execution_id, []).append(row)
+        blocking = []
+        for history in by_execution.values():
+            ordered = [row for row in history if row.decision_order is not None]
+            if not ordered:
+                raise RepositoryIntegrityError("Review decision history has no ordering")
+            greatest = max(row.decision_order for row in ordered)
+            effective = [row for row in ordered if row.decision_order == greatest]
+            if len(effective) != 1:
+                raise RepositoryIntegrityError("Review decision history ordering is ambiguous")
+            selected = self._domain(effective[0])
+            kind = selected.decision.decision.value
+            if kind == "accept":
+                raise RepositoryIntegrityError("Amendment review history contains an acceptance")
+            if kind in {"reject", "defer"}:
+                blocking.append(selected.id)
+        return tuple(sorted(blocking))
+
     def _domain(self, row: ReviewDecisionRecord) -> PersistedReviewDecision:
         from app.verification.policy import HumanReviewDecision
 

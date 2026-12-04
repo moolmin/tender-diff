@@ -64,6 +64,10 @@ def test_reconciliation_openapi_matches_runtime_response_contracts() -> None:
         "ApplicationBatchResult",
         "ErrorResponse",
     }
+    apply_body = paths["/api/tenders/{tender_id}/amendments/apply"]["post"]["requestBody"]
+    apply_schema = apply_body["content"]["application/json"]["schema"]
+    decision_name = apply_schema["properties"]["decisions"]["items"]["$ref"].rsplit("/", 1)[-1]
+    assert "supersedes_review_decision_ids" in apply_schema["$defs"][decision_name]["properties"]
 
 
 def test_strict_json_boundary_rejects_bad_nested_values_before_route_work(monkeypatch) -> None:

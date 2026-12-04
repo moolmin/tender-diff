@@ -39,6 +39,7 @@ from app.reconciliation.models import (
     StateReference,
     metadata_operation_fingerprint,
     operation_fingerprint,
+    superseded_operation_fingerprint,
 )
 from app.verification.models import VerificationInputs
 
@@ -77,6 +78,9 @@ class AmendmentReviewDecision(DomainModel):
     reviewed_at: datetime
     reviewer: Literal["local_unattributed"] = "local_unattributed"
     metadata_approval: MetadataApproval | None = None
+    supersedes_review_decision_ids: tuple[UUID, ...] = Field(
+        default=(), exclude_if=lambda value: not value
+    )
 
     @model_validator(mode="after")
     def valid_decision(self) -> "AmendmentReviewDecision":
@@ -101,8 +105,13 @@ class AmendmentReviewDecision(DomainModel):
             self.selected_target_id is not None
             or self.approved_addition_name is not None
             or self.metadata_approval is not None
+            or self.supersedes_review_decision_ids
         ):
             raise ValueError("Only acceptance may select targets, names, or metadata")
+        if self.supersedes_review_decision_ids != tuple(
+            sorted(set(self.supersedes_review_decision_ids))
+        ):
+            raise ValueError("Superseded review decision IDs must be unique and sorted")
         return self
 
 
@@ -519,8 +528,12 @@ def resolve_amendment_operation(
         authorization_version=decision.version,
         verification_id=execution.id,
         verification=inputs,
+        superseded_review_decision_ids=decision.supersedes_review_decision_ids,
     )
-    if metadata is not None:
+    version = "3" if decision.supersedes_review_decision_ids else version
+    if version == "3":
+        fingerprint = superseded_operation_fingerprint(operation, metadata, authorization)
+    elif metadata is not None:
         fingerprint = metadata_operation_fingerprint(operation, metadata, authorization)
     accepted = AcceptedAmendmentOperation(
         operation=operation,

@@ -1,4 +1,5 @@
 import hashlib
+import json
 from datetime import UTC, datetime
 from uuid import uuid4
 
@@ -217,6 +218,38 @@ def case(
     )
     result = (decision, state, (original, amendment), requirement)
     return (*result, run, execution) if records else result
+
+
+def test_amendment_supersession_contract_round_trips_legacy_and_requires_sorted_accept_ids(
+    monkeypatch,
+):
+    decision, *_ = case(monkeypatch)
+    snapshot = decision.model_dump(mode="json")
+    assert "supersedes_review_decision_ids" not in snapshot
+    serialized = json.dumps(snapshot, sort_keys=True, separators=(",", ":"))
+    round_trip = AmendmentReviewDecision.model_validate_json(serialized).model_dump(mode="json")
+    assert json.dumps(round_trip, sort_keys=True, separators=(",", ":")) == serialized
+
+    ids = tuple(sorted((uuid4(), uuid4())))
+    accepted = decision.model_dump(mode="json") | {
+        "supersedes_review_decision_ids": [str(item) for item in ids]
+    }
+    nonempty_snapshot = decision.model_copy(
+        update={"supersedes_review_decision_ids": ids}
+    ).model_dump(mode="json")
+    assert nonempty_snapshot["supersedes_review_decision_ids"] == [str(item) for item in ids]
+    AmendmentReviewDecision.model_validate_json(json.dumps(accepted))
+    for kind in ("reject", "defer"):
+        with pytest.raises(ValueError):
+            AmendmentReviewDecision.model_validate_json(json.dumps(accepted | {"decision": kind}))
+    with pytest.raises(ValueError):
+        AmendmentReviewDecision.model_validate_json(
+            json.dumps(accepted | {"supersedes_review_decision_ids": [str(ids[1]), str(ids[0])]})
+        )
+    with pytest.raises(ValueError):
+        AmendmentReviewDecision.model_validate_json(
+            json.dumps(accepted | {"supersedes_review_decision_ids": [str(ids[0]), str(ids[0])]})
+        )
 
 
 @pytest.mark.parametrize("intent", [OperationKind.ADD, OperationKind.UPDATE, OperationKind.REMOVE])

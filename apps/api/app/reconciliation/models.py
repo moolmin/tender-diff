@@ -52,6 +52,24 @@ def metadata_operation_fingerprint(
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
+def superseded_operation_fingerprint(
+    operation: AmendmentOperation,
+    metadata: RequirementMetadata | None,
+    authorization: "AmendmentAuthorization",
+) -> str:
+    payload = json.dumps(
+        {
+            "version": "3",
+            "operation": operation.model_dump(mode="json"),
+            "metadata": metadata.model_dump(mode="json") if metadata is not None else None,
+            "authorization": authorization.model_dump(mode="json"),
+        },
+        sort_keys=True,
+        separators=(",", ":"),
+    )
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
 class StateReference(DomainModel):
     id: UUID
     version: int = Field(ge=1)
@@ -79,6 +97,9 @@ class AmendmentAuthorization(DomainModel):
     authorization_version: str = Field(min_length=1)
     verification_id: UUID
     verification: VerificationInputs
+    superseded_review_decision_ids: tuple[UUID, ...] = Field(
+        default=(), exclude_if=lambda value: not value
+    )
 
     @model_validator(mode="after")
     def amendment_only(self) -> "AmendmentAuthorization":
@@ -90,7 +111,7 @@ class AmendmentAuthorization(DomainModel):
 class AcceptedAmendmentOperation(DomainModel):
     operation: AmendmentOperation
     source_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
-    operation_version: Literal["1", "2"] = "1"
+    operation_version: Literal["1", "2", "3"] = "1"
     operation_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
     authorization: AmendmentAuthorization
     metadata: RequirementMetadata | None = None
@@ -98,12 +119,20 @@ class AcceptedAmendmentOperation(DomainModel):
     @model_validator(mode="after")
     def exact_operation(self) -> "AcceptedAmendmentOperation":
         expected_fingerprint = (
-            metadata_operation_fingerprint(self.operation, self.metadata, self.authorization)
+            superseded_operation_fingerprint(self.operation, self.metadata, self.authorization)
+            if self.operation_version == "3"
+            else metadata_operation_fingerprint(self.operation, self.metadata, self.authorization)
             if self.operation_version == "2" and self.metadata is not None
             else operation_fingerprint(self.operation)
         )
-        if (self.operation_version == "2") != (self.metadata is not None):
+        if self.operation_version == "2" and self.metadata is None:
             raise ValueError("Metadata-bearing operations require fingerprint version 2")
+        if self.operation_version == "1" and self.metadata is not None:
+            raise ValueError("Metadata-bearing operations require fingerprint version 2")
+        if (self.operation_version == "3") != bool(
+            self.authorization.superseded_review_decision_ids
+        ):
+            raise ValueError("Fingerprint version 3 requires superseded review decisions")
         if self.operation_sha256 != expected_fingerprint:
             raise ValueError("Operation fingerprint does not match its payload")
         if (
@@ -131,7 +160,7 @@ class ApplicationPreconditions(DomainModel):
     operation_id: UUID
     source_document_id: UUID
     source_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
-    operation_version: Literal["1", "2"] = "1"
+    operation_version: Literal["1", "2", "3"] = "1"
     operation_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
     target: TargetExpectation | None = None
 
@@ -415,7 +444,7 @@ class ConflictInputReference(DomainModel):
 class ConflictReference(DomainModel):
     prior_state: StateReference
     operation_id: UUID
-    operation_version: Literal["1", "2"] = "1"
+    operation_version: Literal["1", "2", "3"] = "1"
     operation_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
     target_requirement_id: UUID | None = None
     conflict_code: str = Field(min_length=1)

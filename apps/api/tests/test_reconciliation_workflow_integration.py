@@ -1507,7 +1507,7 @@ def test_sequential_amendments_are_atomic_idempotent_and_reconstructable(
             )
             assert change is not None and change.source_document_id == UUID(amendment["id"])
             assert operation is not None and operation.source_document_id == UUID(amendment["id"])
-            if accepted["operation_version"] == "2":
+            if accepted.get("metadata") is not None:
                 changed_requirement_id = UUID(
                     accepted["operation"].get("target_requirement_id")
                     or accepted["operation"]["requirement"]["id"]
