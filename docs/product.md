@@ -4,7 +4,7 @@
 
 TenderDiff transforms an original procurement package and its sequential amendments into a traceable current tender state. It extracts structured procurement information, identifies changes, connects claims to source evidence, and derives items for human review and action. It is a continuing tender record, not a two-document diff, PDF chatbot, or document summarizer.
 
-The repository currently includes a web workspace shell and trusted-local APIs for document ingestion, parsing, procurement extraction, evidence verification, and amendment reconciliation, with deterministic value normalization and current-state reconstruction. Extraction results remain unverified candidates until source evidence is independently matched and assessed and an explicit review decision is recorded. The frontend remains a shell without these API workflows. This document defines the intended product behavior beyond the capabilities currently exposed through the interface.
+The repository currently includes a web workspace shell and trusted-local APIs for document ingestion, parsing, procurement extraction, evidence verification, and amendment reconciliation, with deterministic value normalization and current-state reconstruction. Extraction results remain unverified candidates until source evidence is independently matched and assessed and an explicit review decision is recorded. The frontend is being connected to these workflows during Phase 8. This document defines the intended product behavior beyond the capabilities currently exposed through the interface.
 
 ## 2. Problem statement
 
@@ -62,15 +62,16 @@ TenderDiff is intended to reduce manual cross-document tracking by combining a r
 
 ## 8. Information architecture
 
-- **Tenders** — list, create, and open tender workspaces.
-  - **Overview** — tender identity, current processing/review status, and high-level changes needing attention.
-  - **Requirements** — current structured requirements, with status and evidence access.
-  - **Changes** — changes grouped or filtered by amendment, with prior/current values and review status.
-  - **Documents** — original documents and amendments in their recorded order.
-  - **Action items** — derived follow-up items linked to changes and evidence.
+- **Tenders** — list, create, and open tender workspaces. Each tender opens a persistent workspace whose tab and relevant selections are part of the URL.
+  - **Overview** — tender identity, lifecycle progress derived from existing records, open review items, and the next available action.
+  - **Documents** — the original document and amendments in their recorded order, processing history, unverified extraction candidates, and native source PDF access.
+  - **Review** — verification outcomes, original-document review decisions, conflicts, unresolved issues, one-time baseline establishment, and amendment reconciliation.
+  - **Current state** — authoritative current requirements with evidence access.
+  - **Changes** — the revision timeline and applied changes with prior and resulting values; proposed changes remain visibly distinct.
+  - **Analysis** — findings for an explicit snapshot range, evidence-backed summaries, and derived action items, labelled as derived outputs.
 - **Experiments (planned for Phase 9)** — internal evaluation workspace for Extraction Strategy and End-to-End Comparison, separate from routine tender review. The current Evaluations route is a placeholder.
 
-Source evidence opens in a contextual inspector from a requirement, change, or action item. It should retain the user's place in the primary workflow. Keep the MVP navigation limited to these areas; do not add a separate evidence destination.
+There is no cross-tender overview until an aggregate contract exists. Source evidence opens in a contextual inspector from a requirement, change, finding, action item, or review item, and retains the user's place in the workspace. Do not add a separate evidence destination. The approved Phase 8 architecture is in [the Phase 8 plan](plans/phase-8.md).
 
 ## 9. MVP scope
 

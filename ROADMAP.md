@@ -117,8 +117,12 @@ Derive change intelligence from authoritative tender state, accepted amendment o
 
 ### Phase 8 — Product Experience
 
+See the [Phase 8 implementation plan](docs/plans/phase-8.md) for the approved architecture, integration gaps, and milestone specifications.
+
+Build a persistent tender workspace over the trusted-local APIs. The backend remains authoritative for verification, reconciliation, tender state, fingerprints, and analysis; the frontend presents extraction candidates, verification outcomes, review decisions, proposed and applied changes, and derived analysis as distinct concepts and never reconstructs state. Milestones: 8.1 tender management and workspace shell; 8.2 document registration and processing; 8.3 verification outcomes and evidence inspector; 8.4 original review, conflicts, and baseline; 8.5 current state and revision history; 8.6 amendment reconciliation; 8.7 changes and analysis; 8.8 workspace overview and product validation.
+
 - [ ] Implement tender workspace
-- [ ] Integrate backend APIs
+- [ ] Integrate backend APIs, adding only the minimal tender, source document, evidence, verification listing, and server-owned fingerprint contracts the workspace requires
 - [ ] Display current tender state
 - [ ] Implement amendment timeline
 - [ ] Implement evidence inspector

@@ -1,0 +1,382 @@
+# Phase 8 Implementation Plan — Product Experience
+
+Use this plan with `ROADMAP.md`, `AGENTS.md`, `DESIGN.md`, `docs/product.md`, and the milestone-development and frontend-development skills. It records the approved Phase 8 architecture and milestone specifications. Each implementation milestone still requires explicit authorization. Roadmap items stay unchecked until their acceptance criteria and validation have passed.
+
+The baseline for this plan is `main@e1a0081`, on branch `feat/product-experience`. This plan separates three kinds of statement:
+
+- **Verified** — a fact about the repository at that baseline;
+- **Approved** — a decision approved for Phase 8;
+- **Open** — a decision gate that must close before the dependent milestone starts.
+
+## Approved architecture and boundaries
+
+TenderDiff's product experience is a persistent, URL-addressed tender workspace built over the existing trusted-local APIs. The backend remains the only authority for:
+
+- evidence verification;
+- acceptance policy;
+- reconciliation;
+- tender state;
+- fingerprints;
+- analysis.
+
+The frontend runs only operations the user explicitly starts. It presents each trust dimension separately and never reconstructs, reconciles, or verifies anything itself.
+
+### Approved decisions
+
+- **D1 — Minimal backend API extensions.** Phase 8 may expose existing domain capabilities through small, additive, trusted-local API contracts (G1–G4 below). Each gap ships in the milestone that first consumes it, and each still needs that milestone's authorization. This plan adds no new domain engines, no unrelated backend functionality, and no weakening of existing boundaries.
+- **D2 — Server-owned fingerprints.** The backend owns canonical fingerprints and exposes the existing authoritative values when reconciliation needs them (G5, milestone 8.6). The frontend treats fingerprints as opaque values and never reproduces their canonicalization. A fingerprint never replaces authorization, applicability, consistency, or apply-time validation against authoritative state.
+- **D3 — Frontend tooling.** Add TanStack Query for server state, and Vitest with Testing Library (DOM environment, user-event) for frontend tests, wired into the Makefile and CI. Do not add Storybook, a global client store, OpenAPI client generation, or unrelated infrastructure.
+- **D4 — Reproducible validation data.** Prefer deterministic, reviewed synthetic fixtures. A development/test-only seed command is acceptable where justified. It must reuse existing services and persistence, must not be exposed through product APIs, and must not fabricate successful processing as a substitute for exercising the workflow. Pre-populated demonstration data is kept distinct from end-to-end lifecycle tests.
+- **D5 — Navigation.**
+  - Global navigation: Tenders (the default route), plus Evaluations as the existing Phase 9 placeholder. There is no global Overview, because no cross-tender aggregate contract exists.
+  - Workspace tabs: **Overview, Documents, Review, Current state, Changes, Analysis**.
+  - The evidence inspector is a reusable `Sheet` with URL-owned selection.
+  - No fabricated anchors or PDF highlights. Experiments stays deferred to Phase 9.
+- **D6 — Branch.** Phase work happens on `feat/product-experience`, with one atomic commit per accepted milestone.
+
+### Trust and presentation invariants
+
+1. Extraction candidates come only from extraction artifacts, are labelled as unverified candidates, and never appear as current tender values.
+2. Current state renders only `GET /state` snapshots. The frontend may look up a requirement by its stable ID inside a server snapshot, but never merges, diffs, or reconstructs requirement sets.
+3. These are separate labelled fields, never one generic "verified" indicator:
+   - evidence resolution;
+   - source match;
+   - semantic support;
+   - acceptance policy;
+   - human decision.
+4. An original-document `accept` decision is not baseline establishment. The UI says the decision is not yet applied until a baseline exists.
+5. Amendment decisions are recorded only inside reconciliation (`/amendments/resolve` and `/amendments/apply`). The UI exposes no generic acceptance mutation for amendment candidates.
+6. Proposed changes (artifact proposals, and analysis-selected proposals whose `application_status` and `review_status` are `unknown`) are distinct in text and visuals from applied revision events.
+7. Analysis is computed for an explicit snapshot pair and is not persisted. Results with `finding_scope: "historical"` show that they describe a past target version. Current issues and coverage are labelled as current observations. No analysis history, background jobs, completion metrics, or persistent action-item state is invented.
+8. Summaries and actions are labelled as derived outputs and link to their findings or issues.
+9. Coverage `unknown` is shown as unknown, never as complete or pending.
+10. Values and identifiers are rendered exactly as received. Decimal strings are not converted to JavaScript numbers.
+11. Status meaning never relies on color alone.
+
+### Frontend state ownership
+
+- **Server state.** TanStack Query is the only cache of server data. Query keys include the tender, revision, and run identities that determine the response. Immutable resources (snapshots and artifacts fetched by ID) may use `staleTime: Infinity`.
+- **Invalidation.** Successful writes invalidate the specific affected keys.
+- **No optimistic writes.** There are no optimistic updates for tender creation, review decisions, baseline establishment, amendment application, or state transitions. The UI shows the server response.
+- **Mutations.** Mutations never retry automatically, and submit controls are disabled while a request is pending. Queries may retry once on network failure or 503 `persistence_unavailable`, and never on other 4xx/5xx responses or `processing_capacity_exhausted`.
+- **Processing capacity.** The backend admits one expensive operation at a time by default and rejects overlap with 503 `processing_capacity_exhausted`. A workflow never starts overlapping processing mutations. Busy responses are shown with a manual retry. A pending client request is never presented as a durable background job.
+- **API layer.**
+  - `src/lib/api/` normalizes the `{"error":{"code","message"}}` envelope into a typed `ApiError` carrying `status`, `code`, and `message`.
+  - Request and response types are hand-written next to each feature, using exact backend field names and enum strings.
+- **URL-owned state:** the workspace tab, selected revision, analysis range, selected document, and evidence target. Form drafts stay in local component state.
+- **Layout:** feature code lives in `src/features/<area>/`; route files stay thin.
+
+## Verified capability matrix
+
+The following routes are mounted only when `DOCUMENT_API_ENABLED=true`. Otherwise only `GET /api/health` exists, and every other path returns 404 `http_error`. Health exposes no capability flags.
+
+| Capability | API (verified) | Phase 8 status |
+|---|---|---|
+| Tender create / list / get | none; the repository has `add` and `get`, but no list | **G1** (8.1) |
+| Document upload, list, get | `POST /api/tenders/{id}/documents` (multipart; 201 new, 200 idempotent reuse), `GET /api/tenders/{id}/documents`, `GET /api/documents/{id}` | ready |
+| Amendment order | `PUT /api/tenders/{id}/documents/{doc}/amendment-order` (same value is accepted again; changing it returns 409) | ready |
+| Source PDF access | none | **G3** (8.2) |
+| Parse runs | `POST/GET /api/documents/{id}/parse-runs`, `GET /api/parse-runs/{id}`, `/artifact` (synchronous; a failed outcome is still a recorded run) | ready |
+| Extraction runs | `POST/GET /api/documents/{id}/extraction-runs`, `GET /api/extraction-runs/{id}`, `/artifact` | ready; requires `DOCUMENT_API_EXTRACTION_ENABLED=true` and LLM configuration (otherwise 503 `extraction_disabled`) |
+| Verification | `POST /api/tenders/{id}/verification-executions` (one candidate per call, with complete `VerificationInputs`), `GET …/{execution_id}` | no list endpoint: **G4** (8.3) |
+| Evidence spans by ID | none (`EvidenceRepository.list_by_ids` exists) | **G2** (8.3) |
+| Original review decisions | `POST/GET …/verification-executions/{id}/decisions`. Append-only. Rationale required. `accept` is limited to eligible, resolved, uniquely matched, semantically supported **original** evidence | ready |
+| Baseline | `POST /api/tenders/{id}/baseline` returns `conflict` or `initialized`. **One-shot:** once state v1 exists, every later request, including an identical retry, returns 409 `baseline_unavailable` | ready |
+| Conflicts / issues / coverage | `GET /conflicts`, `POST /conflicts/{id}/decisions`, `GET /issues` (unresolved only), `GET /coverage` (always `unknown`, `explicit_processing_selection_required`) | ready |
+| Amendment resolve / apply | `POST /amendments/resolve` (no persistence), `POST /amendments/apply` (locked, atomic; returns `already_applied` for a repeated operation) | client must currently supply fingerprints: **G5** (8.6) |
+| State / history | `GET /state` (404 `baseline_missing`), `GET /history` (v1..current); requirement IDs are stable across versions | ready |
+| Analysis | `POST /api/tenders/{id}/analysis` with distinct `baseline_state_id` and `target_state_id`; read-only, not persisted. Includes `applied_revision_events`, findings, summary, actions, current issues and coverage, and optionally selected proposals | ready; needs at least two snapshots |
+
+The local boundary is enforced by `DocumentAPIBoundary` in `apps/api/app/api/security.py`:
+
+- the client must be loopback, with a `localhost`, `127.0.0.1`, or `::1` Host;
+- browser writes are accepted only from the two local Vite origins;
+- there is no CORS middleware (the Vite dev server proxies `/api`);
+- reviewer identity is always `local_unattributed`.
+
+### Integration gaps
+
+- **G1 — Tender management (8.1, high risk).**
+  - Add `POST /api/tenders`, `GET /api/tenders`, and `GET /api/tenders/{tender_id}`, plus a repository `list` method. No migration is needed.
+  - The boundary prefix is `/api/tenders/` with a trailing slash, so the collection path `/api/tenders` would bypass the loopback, Host, and Origin checks. The boundary must cover it explicitly.
+- **G2 — Evidence spans (8.3, medium).**
+  - Add a tender-scoped, bounded `GET /api/tenders/{tender_id}/evidence?ids=…`, reusing `EvidenceRepository.list_by_ids`.
+  - It returns stored quotes and locations only.
+- **G3 — Source document content (8.2, medium).**
+  - There is currently no route to retrieve the original PDF. Add `GET /api/documents/{document_id}/content` returning `application/pdf` with `Content-Disposition: inline`.
+  - The bytes come from immutable blob storage. Verify their size and SHA-256 against the registered `content_sha256` before serving; on an integrity failure, return a sanitized 409 rather than unverified bytes.
+  - The path is already inside the boundary prefix (`/api/documents/`). It must be added explicitly to the boundary's expensive-operation capacity gate, which currently matches only upload, parse, extraction, verification POSTs, and `…/artifact` GETs.
+  - The frontend opens it in the browser's native PDF viewer, optionally with a `#page=N` fragment. There is no PDF rendering subsystem and no highlighting.
+- **G4 — Verification execution listing (8.3, medium).**
+  - Add `GET /api/tenders/{tender_id}/verification-executions` with an optional `extraction_run_id` filter, returning existing response items, so executions can be rediscovered after a page refresh.
+- **G5 — Amendment fingerprints (8.6, high).**
+  - Today a client must reproduce `proposal_fingerprint` (`reconciliation/operations.py`) and `_value_sha` (`reconciliation/application.py`). Both are Python `json.dumps(..., sort_keys=True, separators=(",", ":"))` with ASCII escaping, applied over Pydantic JSON.
+  - Per D2, the server exposes these values additively: the proposal fingerprint for proposal candidates, and server-built `ApplicationPreconditions` on a `resolved` `OperationResolution`.
+  - Apply-time validation stays unchanged.
+
+## Decision gate before 8.6 — review decision supersession
+
+Verified behavior (`ReviewDecisionRepository.effective_amendment_blockers`, `apply_amendment`):
+
+- **Scope.** Blockers are computed for one tender and the *exact* amendment `VerificationInputs`, across every verification execution sharing those inputs. They do not cross tenders, amendments, or candidates. A decision on a different execution with identical inputs can block; a decision on different inputs cannot.
+- **Eligibility.** For each such execution, the effective decision is the one with the greatest persisted `decision_order`. An effective `reject` or `defer` blocks acceptance. Missing or duplicate ordering, or an effective stored `accept`, makes the history ambiguous, and application fails closed with `review_history_ambiguous`.
+- **Apply-time revalidation.** For each accepted decision, `apply_amendment` recomputes the blockers inside the locked application transaction. The supplied `supersedes_review_decision_ids` must equal the sorted blocker set, otherwise the outcome is one of:
+  - `review_decision_blocks_acceptance`;
+  - `review_supersession_mismatch`;
+  - `review_supersession_unnecessary`.
+- **Concurrency.** A decision recorded between discovery and apply changes the blocker set. Apply then returns the mismatch outcome and changes no state. The UI must refetch and ask the reviewer again.
+- **Already-superseded decisions.** Supersession applies only to that application and leaves the append-only history intact. A repeated application returns `already_applied` before the supersession check.
+
+The existing API cannot return the blocker set without the frontend reimplementing the "effective decision" rule across execution histories, which is disallowed. **Proposed smallest contract (to approve with 8.6):**
+
+- a read-only `GET /api/tenders/{tender_id}/verification-executions/{execution_id}/amendment-blockers`;
+- it calls the existing `effective_amendment_blockers` with that execution's inputs;
+- it returns the sorted blocking decision IDs, or an explicit ambiguous status.
+
+The frontend passes these IDs verbatim, only after the reviewer explicitly confirms supersession. Apply-time revalidation remains authoritative.
+
+## Baseline and amendment review policy
+
+- Baseline establishment is one-shot.
+- The baseline confirmation must state that only the listed accepted decisions are included, and that original candidates accepted later cannot enter tender state through baseline.
+- The frontend adds no baseline eligibility rules; it reports the server's outcome.
+- Original-document review (`…/decisions`) and amendment decisions recorded during application are separate workflows.
+
+## Milestones
+
+Shared requirements for every milestone:
+
+- `make check` passes, including the frontend tests.
+- Backend changes have pytest coverage. Real-PostgreSQL behavior is validated with `make db-test` against the isolated `tenderdiff_test` database; the supervisor runs this centrally, never in parallel agents.
+- Frontend changes follow the frontend-development skill, with browser verification at desktop and mobile widths when layout is affected. Automated results are reported separately from observed browser behavior.
+- Medium- and high-risk milestones get a fresh independent review. High-risk milestones have written acceptance scenarios before implementation.
+- Each accepted milestone becomes one atomic commit, with its roadmap update in the same commit.
+
+| # | Milestone | Depends on | Backend | Risk |
+|---|---|---|---|---|
+| 8.1 | Tender management, API foundation, workspace shell | — | G1 | High |
+| 8.2 | Document registration and processing | 8.1 | G3 | Medium |
+| 8.3 | Verification outcomes and evidence inspector | 8.2 | G2, G4 | High |
+| 8.4 | Original review, conflicts, and baseline | 8.3 | — | High |
+| 8.5 | Current state and revision history | 8.4 | — | Medium |
+| 8.6 | Amendment reconciliation | 8.3, 8.5, supersession gate | G5 (+ blocker read) | High |
+| 8.7 | Changes and analysis | 8.6 | — | Medium |
+| 8.8 | Workspace overview and product validation | all | — | Medium |
+
+### 8.1 — Tender management, API foundation, workspace shell
+
+**Objective.** Users can create, list, and reopen tenders from the real API and navigate a workspace whose unimplemented tabs are labelled truthfully.
+
+**Scope.**
+
+- **Backend (G1).**
+  - Request model `{title, buyer?}`. Strict JSON; unknown fields are rejected. `title` is 1–500 characters and not whitespace-only. `buyer` is optional, ≤500 characters, and not whitespace-only when present.
+  - The server assigns `id` and a timezone-aware UTC `created_at`.
+  - Response model: `{id, title, buyer, created_at}`.
+  - List: newest first by `created_at`, then `id`; `limit` 1–100 (default 20) and `offset` ≥0, following the document list convention.
+  - Detail returns 404 `tender_not_found`.
+  - The route owns its transaction and maps persistence failure to 503 `persistence_unavailable`.
+  - `DocumentAPIBoundary` covers `/api/tenders` exactly, as well as `/api/tenders/…`.
+  - `docs/document-api.md` documents the contract.
+- **Frontend.**
+  - Add TanStack Query and the `src/lib/api/` client with `ApiError`.
+  - Tender list with loading, empty, error, and API-disabled states. A create dialog with labelled fields, which navigates to the new workspace on success.
+  - `/tenders/$tenderId` workspace with an Overview tab showing tender identity, and route-owned Documents, Review, Current state, Changes, and Analysis tabs that state they are not yet available.
+  - The breadcrumb reflects the workspace.
+  - Remove the development preview tender fixtures and their preview-only table model and controls.
+- **Testing.** Add Vitest and Testing Library, wired into `npm test`, the Makefile, and CI. Update README and AGENTS only for the new commands.
+
+**Exclusions.**
+
+- Tender edit or delete, search and filtering, metadata without a backend source, authentication.
+- Any G2–G5 work, documents, or processing.
+- A seed command.
+
+**Acceptance scenarios.**
+
+| ID | Scenario | Expected |
+|---|---|---|
+| T1 | Local `POST /api/tenders` with a valid body and a trusted or absent Origin | 201 with the server-assigned `id` and `created_at`. A following `GET /api/tenders/{id}` returns identical values; the row is persisted. |
+| T2 | Invalid body: missing, empty, whitespace-only, or over-long title; unknown field; client-supplied `id` or `created_at`; non-JSON | 422 `validation_error`; no tender row is created. |
+| T3 | `GET /api/tenders` with several tenders and with none | Newest-first order, stable ties, `limit`/`offset` honored and bounds validated (422); an empty list is `[]`. |
+| T4 | `GET /api/tenders/{unknown}` or a malformed UUID | 404 `tender_not_found` or 422 `validation_error` respectively. |
+| T5 | Non-local Host, or non-loopback client, on `GET /api/tenders`, `POST /api/tenders`, `GET /api/tenders/{id}`, and `/api/tenders/` | 403 `local_access_required` before route work. No redirect is issued for untrusted requests, and nothing is persisted. |
+| T6 | `POST /api/tenders` with an untrusted browser Origin | 403 `untrusted_origin`; the tender count is unchanged. |
+| T7 | Existing nested routes (documents, state, baseline) with a bad Host or Origin | Still rejected (existing regressions keep passing). |
+| T8 | `DOCUMENT_API_ENABLED=false` | Tender routes are absent (404 `http_error`); health still works. |
+| T9 | Persistence failure during create or list | 503 `persistence_unavailable` with the sanitized envelope; no partial row. |
+| T10 | Real PostgreSQL | Create, list ordering and pagination, and detail round-trip against the migrated schema. |
+| F1 | List query loading, empty, success, and failure | A skeleton, then an empty state with a create action, then rows. A failure shows the error code-based message with a retry. API disabled (404 `http_error`) is shown as a distinct "API not enabled" state, not as empty. |
+| F2 | Create submission | Exactly one POST per submission, even if the user submits twice quickly. Controls are disabled while pending. No optimistic row. Field-level validation messages are programmatically associated. A server error is shown in the dialog without closing it. |
+| F3 | Successful create | The tender list query is invalidated and the app navigates to `/tenders/{id}`. The mutation never retries automatically. |
+| F4 | Direct navigation to or refresh of `/tenders/{id}` | The tender is fetched from the API. Unknown IDs show a not-found state. Tab selection is URL-owned and keyboard operable. Placeholder tabs show no data and no working actions. |
+| F5 | Runtime data | No fictional tender fixtures remain in the runtime application. |
+| F6 | Accessibility | Labelled fields, dialog focus trap and return, visible focus, accessible tab names, status not conveyed by color alone. |
+
+**Validation.**
+
+- Focused pytest suites, plus `make db-test` for T10. Frontend: Vitest for F1–F6 behavior; `npm run lint`, `format:check`, `typecheck`, and `build`; then `make check`.
+- Browser check against the local API: create a tender, refresh, open the workspace directly, see the error and unknown-ID states, use the keyboard in the dialog and tabs, at desktop and 375px widths.
+
+**Roadmap.** Add the plan link and refined Phase 8 items. 8.1 completes no Phase 8 item by itself. The Phase 3 shell browser item may be checked only if the observed browser behavior meets its original criteria.
+
+**Commit.** `feat(tender): expose API-backed tender management` (with a body).
+
+### 8.2 — Document registration and processing (medium)
+
+**Scope.**
+
+- Upload originals and amendments, with kind, optional order, and optional published date. Show the difference between 201 (created) and 200 (reused). Map 409/413/415/422 to specific messages.
+- Confirm amendment order.
+- Explicit parse and extraction actions, with run histories and outcomes (`success`, `no_text`, `partial`, `failed`, plus failure codes). Show an extraction-disabled state.
+- Show candidates from the artifact as unverified.
+- G3 PDF access.
+- Processing actions within a workflow are serialized.
+
+**Exclusions.** Automatic processing on upload, PDF rendering, batch processing, live LLM calls in CI.
+
+**Validation.** G3 integrity and boundary tests. Browser: upload a synthetic PDF, refresh, and see the history persist; open the PDF natively.
+
+**Commit.** `feat(documents): add document registration and processing`.
+
+### 8.3 — Verification outcomes and evidence inspector (high)
+
+**Scope.**
+
+- G2 and G4.
+- A per-candidate verify action, serialized.
+- Separate display of resolution, source match, semantic status (with rule and diagnostic), and policy status (with reason).
+- An evidence inspector `Sheet` with a URL-owned target, showing observed source text separately from the model-suggested clue, and opening the PDF at a page when the page is known.
+- A namespaced presentation-state mapping module. Duplicate backend enum names (`SemanticStatus`, `ApplicationStatus`, `CoverageStatus`) are kept distinct by origin.
+
+**Scenarios.**
+
+- V1: ambiguous or not-matched evidence is never shown as supported.
+- V2: an unverified candidate is never labelled verified.
+- V3: missing location data is shown as unknown, with no invented page, offset, or highlight.
+- V4: executions reappear after a refresh (via G4).
+- V5: evidence lookup is tender-scoped; IDs from another tender return nothing.
+
+**Commit.** `feat(review): add verification outcomes and evidence inspector`.
+
+**Roadmap.** "Implement evidence inspector".
+
+### 8.4 — Original review, conflicts, and baseline (high)
+
+**Scope.**
+
+- Decision form (accept, reject, or defer, with required rationale and a timezone-aware timestamp). Accept is available only when the server's verification state permits it; the server's 409 remains authoritative.
+- Decision history, conflict decisions, and the unresolved issue list.
+- Baseline establishment, including the conflict path and a retry with `conflict_ids`, plus the one-shot consequence statement.
+
+**Scenarios.**
+
+- B1: accept creates no tender state.
+- B2: a baseline conflict is resolved and then the baseline is initialized via the retry.
+- B3: a double submission produces one state; the second response (409) shows the existing baseline without looping.
+- B4: a later baseline attempt returns 409 with no state change.
+- B5: amendment candidates offer no original-review accept.
+
+**Commit.** `feat(review): add original review and baseline establishment`.
+
+**Roadmap.** "Display verification outcomes, unresolved changes, and document coverage limitations", once coverage `unknown` is displayed.
+
+### 8.5 — Current state and revision history (medium)
+
+**Scope.**
+
+- Current requirements table with verbatim values and evidence links.
+- Revision timeline (version, `as_of_order`, source).
+- Read-only historical snapshot view, labelled as not current.
+
+**Exclusions.** Client-side diffing, state editing.
+
+**Commit.** `feat(state): display current tender state and revision history`.
+
+**Roadmap.** "Display current tender state", "Implement amendment timeline".
+
+### 8.6 — Amendment reconciliation (high)
+
+**Prerequisite.** The supersession decision gate above is closed.
+
+**Scope.**
+
+- G5 and the blocker read contract.
+- Reconcile panel: select a target from `candidate_target_ids`, enter a rationale, preview via resolve, then apply with a confirmation naming the prior state version.
+- Handle stale, blocked, ambiguous, and conflict outcomes.
+- Explicit supersession confirmation.
+- A client-generated decision ID, reused when the same form is resubmitted.
+
+**Scenarios.**
+
+- A1: a stale prior state leaves state unchanged.
+- A2: a blocking defer requires explicit supersession; a mismatched set changes nothing.
+- A3: resubmitting the same decision returns `already_applied`, not a new version.
+- A4: unaffected requirements are preserved.
+- A5: resolve never changes state.
+- A6: the fingerprints used for apply equal the server's values and are never computed in the browser.
+
+**Commit.** `feat(reconciliation): add amendment reconciliation workflow`.
+
+**Roadmap.** "Implement human review and conflict resolution workflows".
+
+### 8.7 — Changes and analysis (medium)
+
+**Scope.**
+
+- Changes tab from `applied_revision_events`, with prior and new values looked up by requirement ID in the corresponding server snapshots.
+- Analysis with snapshot range selection, findings with independent dimensions, a summary, and derived actions linked to findings and issues.
+- A historical-scope banner, current observations labelled as current, and opt-in proposal selection shown as unknown status.
+
+**Exclusions.** Persisted analysis, task tracking, vendor impact.
+
+**Commit.** `feat(analysis): add change intelligence and analysis`.
+
+**Roadmap.** "Display evidence-backed change summaries and action items".
+
+### 8.8 — Workspace overview and product validation (medium)
+
+**Scope.**
+
+- Overview lifecycle derived only from existing resources, with a contextual next action.
+- Consistent loading, empty, and error states.
+- Responsive and accessibility pass.
+- README workspace usage.
+- A reviewed synthetic fixture or seed path per D4.
+
+**End-to-end scenario** (browser and automated where applicable):
+
+1. Create a tender.
+2. Upload and parse the original.
+3. Extract or seed the extraction.
+4. Verify; reject one ambiguous candidate and accept the others.
+5. Establish baseline v1.
+6. Amendment 1: defer, supersede, then apply to reach v2.
+7. Amendment 2: apply to reach v3.
+
+Then confirm:
+
+- an unaffected requirement is preserved;
+- proposed changes stay distinct from applied ones;
+- analysis works for v1→v3 (current) and v1→v2 (historical);
+- actions link to findings;
+- a stale apply is rejected;
+- everything persists after a full reload.
+
+This is functional validation only; it makes no extraction-accuracy or baseline-comparison claim (Phase 9).
+
+**Roadmap.** The remaining Phase 8 items, and the Phase 3 browser item if it was not already satisfied.
+
+**Commit.** `feat(workspace): complete tender workspace overview`.
+
+## Deferred scope
+
+- Experiments UI and all comparative evaluation (Phase 9).
+- Authentication and reviewer identity.
+- Tender edit or delete.
+- PDF rendering or highlighting, and OCR.
+- Background jobs, polling, and cancellation.
+- Persisted analysis or action tracking.
+- Issue resolution outside the conflict workflow.
+- Persisted coverage selection (coverage stays `unknown`).
+- Dark mode and vendor impact.
