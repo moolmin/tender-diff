@@ -256,6 +256,10 @@ def test_reconciliation_routes_use_local_host_and_origin_boundary() -> None:
             f"/api/tenders/{_TENDER}/evidence?ids={_TENDER}",
             headers={"host": "external.example"},
         )
+        bad_blockers_host = client.get(
+            f"/api/tenders/{_TENDER}/verification-executions/{_TENDER}/amendment-blockers",
+            headers={"host": "external.example"},
+        )
         non_loopback = TestClient(
             create_app(DocumentAPISettings(enabled=True)), client=("192.0.2.1", 50000)
         ).get(
@@ -275,6 +279,8 @@ def test_reconciliation_routes_use_local_host_and_origin_boundary() -> None:
     assert bad_host.json()["error"]["code"] == "local_access_required"
     assert bad_evidence_host.status_code == 403
     assert bad_evidence_host.json()["error"]["code"] == "local_access_required"
+    assert bad_blockers_host.status_code == 403
+    assert bad_blockers_host.json()["error"]["code"] == "local_access_required"
     assert non_loopback.status_code == 403
     assert non_loopback.json()["error"]["code"] == "local_access_required"
     assert bad_origin.status_code == 403

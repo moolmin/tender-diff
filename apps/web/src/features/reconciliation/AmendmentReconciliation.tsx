@@ -29,6 +29,23 @@ const refOf = (s: { id: string; version: number; as_of_order: number }): StateRe
 });
 const sameIds = (left: string[] | null, right: string[] | null) =>
   left?.length === right?.length && left?.every((id, index) => id === right?.[index]);
+const pendingBodyKey = (tenderId: string, executionId: string) =>
+  `tenderdiff:pending-amendment-apply:${tenderId}:${executionId}`;
+const readPendingBody = (key: string) => {
+  try {
+    return window.sessionStorage.getItem(key) ?? undefined;
+  } catch {
+    return undefined;
+  }
+};
+const writePendingBody = (key: string, body: string | undefined) => {
+  try {
+    if (body === undefined) window.sessionStorage.removeItem(key);
+    else window.sessionStorage.setItem(key, body);
+  } catch {
+    // In-memory state still protects the current panel when storage is unavailable.
+  }
+};
 
 export function AmendmentReconciliation({
   tenderId,
@@ -78,7 +95,8 @@ export function AmendmentReconciliation({
   const [outcomeReason, setOutcomeReason] = useState('');
   const [notApplied, setNotApplied] = useState(false);
   const [applyError, setApplyError] = useState('');
-  const [storedBody, setStoredBody] = useState<string>();
+  const bodyKey = pendingBodyKey(tenderId, execution.id);
+  const [storedBody, setStoredBody] = useState<string | undefined>(() => readPendingBody(bodyKey));
   const [conflictsVisible, setConflictsVisible] = useState(false);
   const [conflictIds, setConflictIds] = useState<string[]>([]);
   const opener = useRef<HTMLButtonElement>(null);
@@ -93,6 +111,8 @@ export function AmendmentReconciliation({
     confirmedBlockerIds.length === ids.length &&
     confirmedBlockerIds.every((id, index) => id === ids[index]);
   const confirmedSupersession = supersede && blockerSetMatches && !blockersQuery.isFetching;
+  const outcomePending = !!storedBody;
+  const applicationComplete = outcomeStatus === 'applied' || outcomeStatus === 'already_applied';
   useEffect(() => {
     return client.getQueryCache().subscribe((event) => {
       if (event.type !== 'updated' || event.action.type !== 'success') return;
@@ -116,7 +136,7 @@ export function AmendmentReconciliation({
         setPreview(undefined);
         setApplyOpen(false);
       }
-      if (preview) {
+      if (preview && !outcomePending) {
         const currentState = (
           key === stateKey
             ? event.query.state.data
@@ -146,7 +166,7 @@ export function AmendmentReconciliation({
         }
       }
     });
-  }, [client, confirmedBlockerIds, execution.id, preview, supersede, tenderId]);
+  }, [client, confirmedBlockerIds, execution.id, outcomePending, preview, supersede, tenderId]);
   const isReady =
     (!!proposal &&
       !!state &&
@@ -286,6 +306,7 @@ export function AmendmentReconciliation({
     onSuccess: async (result: ApplyResult) => {
       lock.current = false;
       setStoredBody(undefined);
+      writePendingBody(bodyKey, undefined);
       setApplyError('');
       setApplyOpen(false);
       if (result.status === 'applied' && result.resulting_state) {
@@ -358,6 +379,7 @@ export function AmendmentReconciliation({
         setOutcomeReason(error.message);
         setNotApplied(true);
         setStoredBody(undefined);
+        writePendingBody(bodyKey, undefined);
         return;
       }
       setOutcome('The application outcome is unknown. State and history are being refreshed.');
@@ -463,6 +485,7 @@ export function AmendmentReconciliation({
             <input
               type="checkbox"
               checked={supersede}
+              disabled={outcomePending || applicationComplete}
               onChange={(event) => {
                 setSupersede(event.target.checked);
                 setConfirmedBlockerIds(event.target.checked ? [...ids] : undefined);
@@ -472,7 +495,7 @@ export function AmendmentReconciliation({
             />
             Supersede these {ids.length} decisions for this application only; history is kept
           </label>
-          {blockerSetChanged && (
+          {blockerSetChanged && !outcomePending && (
             <p role="alert">The blocker set changed and must be reviewed again.</p>
           )}
         </div>
@@ -492,7 +515,12 @@ export function AmendmentReconciliation({
           <Button
             type="button"
             variant="outline"
-            disabled={!docsQuery.isSuccess || discoveryMutation.isPending}
+            disabled={
+              outcomePending ||
+              applicationComplete ||
+              !docsQuery.isSuccess ||
+              discoveryMutation.isPending
+            }
             onClick={() => discoveryMutation.mutate()}
           >
             Find server-matched targets
@@ -512,6 +540,7 @@ export function AmendmentReconciliation({
                         type="radio"
                         name={`target-${execution.id}`}
                         checked={selectedTarget === id}
+                        disabled={outcomePending || applicationComplete}
                         onChange={() => {
                           setSelectedTarget(id);
                           discardPreview();
@@ -538,6 +567,7 @@ export function AmendmentReconciliation({
           <Input
             id={`addition-name-${execution.id}`}
             value={additionName}
+            disabled={outcomePending || applicationComplete}
             onChange={(event) => {
               setAdditionName(event.target.value);
               discardPreview();
@@ -552,6 +582,7 @@ export function AmendmentReconciliation({
             id={`amendment-rationale-${execution.id}`}
             className="min-h-20 w-full rounded-md border bg-background p-2"
             value={rationale}
+            disabled={outcomePending || applicationComplete}
             onChange={(event) => {
               setRationale(event.target.value);
               discardPreview();
@@ -566,6 +597,8 @@ export function AmendmentReconciliation({
       <Button
         type="button"
         disabled={
+          outcomePending ||
+          applicationComplete ||
           !isReady ||
           !proposal ||
           !state ||
@@ -576,7 +609,7 @@ export function AmendmentReconciliation({
           !['add', 'update', 'remove'].includes(intent ?? '')
         }
         onClick={() => {
-          setOutcome('');
+          if (!outcomePending) setOutcome('');
           setApplyError('');
           previewMutation.mutate();
         }}
@@ -588,8 +621,8 @@ export function AmendmentReconciliation({
           {previewMutation.error instanceof ApiError ? previewMutation.error.message : applyError}
         </p>
       )}
-      {previewNotice && <p role="status">{previewNotice}</p>}
-      {preview && (
+      {previewNotice && !outcomePending && <p role="status">{previewNotice}</p>}
+      {preview && !outcomePending && (
         <section className="space-y-2 rounded-md border p-3">
           <p>Resolution status: {preview.resolution.status}</p>
           <p>Reason: {preview.resolution.reason}</p>
@@ -642,10 +675,20 @@ export function AmendmentReconciliation({
         </section>
       )}
       {applyError && !previewMutation.isError && <p role="alert">{applyError}</p>}
-      {outcome && <p role="status">{outcome}</p>}
+      {outcomePending ? (
+        <p role="status">
+          The application outcome is unknown. A changed state version does not prove whether it was
+          applied. The only safe action is to resend the identical request.
+        </p>
+      ) : (
+        outcome && <p role="status">{outcome}</p>
+      )}
       {outcomeStatus && <p>Status: {outcomeStatus}</p>}
       {outcomeReason && <p>Reason code: {outcomeReason}</p>}
       {notApplied && <p>The amendment was not applied.</p>}
+      {applicationComplete && (
+        <p>This proposal was applied; a new preview would create a different operation.</p>
+      )}
       {outcome.startsWith('Applied —') && (
         <Link
           to="/tenders/$tenderId/current-state"
@@ -655,7 +698,7 @@ export function AmendmentReconciliation({
           Current state
         </Link>
       )}
-      {storedBody && (
+      {outcomePending && storedBody && (
         <Button
           type="button"
           variant="outline"
@@ -699,6 +742,7 @@ export function AmendmentReconciliation({
                 decisions: [preview.decision],
                 preconditions: [preview.resolution.preconditions],
               });
+              writePendingBody(bodyKey, body);
               setStoredBody(body);
               submitApply(body);
             }}

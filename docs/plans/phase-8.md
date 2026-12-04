@@ -361,7 +361,23 @@ Shared requirements for every milestone:
 
 **Roadmap.** "Implement human review and conflict resolution workflows".
 
-**Status: accepted.** Delivered with these recorded decisions:
+**Status: accepted after a human-authorized fifth repair round.** The first commit (`feat(reconciliation): implement amendment application workflow`) recorded 8.6 as accepted prematurely. A supervisor check after that commit found blocking defect S1, and all four autonomous repair rounds had been used. The user authorized one further round, limited to S1, G-a, and G-b; it was accepted with these results:
+
+- **S1 (blocking).** After an apply whose response was lost while the server had committed, the panel showed "outcome unknown" next to "Preview discarded … Preview again". Preview stayed enabled: it cleared the unknown message, created a new decision ID, and Confirm then replaced the stored resend body. For an add, the requirement ID derives from the decision ID, so the new decision would add a duplicate requirement, which existing backend policy permits.
+
+  The fix keeps an unresolved application outcome from enabling a new application identity:
+  - The submitted body is written to `sessionStorage`, keyed by tender and execution, before the POST, so it survives tab navigation, remounts, and reloads.
+  - While it is pending:
+    - Preview, target discovery, and the form inputs are disabled.
+    - The preview, the Apply control, and the discard notices are hidden.
+    - The only action offered is the explicit byte-identical resend.
+  - Only a parsed apply result or a definitive 4xx envelope clears it. A changed state version is never treated as resolution.
+  - After `applied` or `already_applied`, the panel keeps Preview disabled.
+  - Ordinary stale-preview discard is unchanged when nothing is pending.
+- **G-a.** A test now proves that `applied` re-requests `/state` and `/history` and that the refreshed state appears.
+- **G-b.** The non-local-host 403 test now also covers `amendment-blockers`.
+
+Delivered with these recorded decisions:
 
 - **Backend contracts (additive; no migration, no apply/blocker/replay policy change).**
   - **E1 — `GET /api/tenders/{tender_id}/verification-executions/{execution_id}/amendment-proposal`.** Returns:
@@ -396,7 +412,7 @@ Shared requirements for every milestone:
     - `already_applied` shows no resulting snapshot and refetches state and history;
     - a 409 batch result shows status and reason and states the amendment was not applied, then refetches what is affected (blockers for `review_*`, state and history for `stale_state`, conflicts and issues for `conflict_ids`);
     - a 4xx error envelope is a definitive rejection;
-    - a network error, invalid 2xx, or 5xx is an unknown outcome: state and history are refetched, and only an explicit "Resend the identical request" sends the byte-identical body.
+    - a network error, invalid 2xx, or 5xx is an unknown outcome: state and history are refetched, and only an explicit "Resend the identical request" sends the byte-identical body. The pending body is kept per browser tab in `sessionStorage` and blocks every path to a new decision until an authoritative answer arrives (repair round 5).
   - **Amendment conflicts** reuse the existing conflict-decision endpoint, with no preselection.
   - **API client:** `ApiError` now carries the parsed non-OK body so 409 batch results can be read; success-path behavior is unchanged.
 - **Scope decisions:**
@@ -420,9 +436,16 @@ Shared requirements for every milestone:
     - reload recovery, keyboard and focus behavior, and a 375px layout.
 
     Amendment conflict decisions and the discard-on-refetch path were not exercised in the browser (the app disables focus refetch); Vitest covers them.
+  - **Repair round 5 validation:**
+    - **Vitest:** an S1 regression covers an add proposal, an interrupted apply, a state change, refetch, remount, and identical resend to `already_applied`. It asserts one decision ID and byte-identical bodies across all apply requests, with no resolve after the apply. Without the wording assertion, it fails at the first commit on the "Preview again" and disabled-Preview assertions. Guard removal confirmed failures for the pending gate, the storage restore, and the round-4 discard.
+    - **`make db-test`:** passed.
+    - **`make check`:** passed after the last change. Two earlier attempts failed only on V18 (`verification.test.tsx`, untouched), which exceeded its 5 s timeout while heavy external processes loaded the machine; the unchanged first commit failed the same way under the same load.
+    - **Browser:** the real app, API, and PostgreSQL. An add proposal's response was failed through DevTools after the server committed (200). The unknown state persisted through refetch, tab navigation, and a full reload, with no "Preview again" and Preview and the form disabled. The single identical resend returned `already_applied`, and both bodies were byte-identical with one decision ID. Persisted rows show two states, one amendment operation, and "Site visit" once. With nothing pending, an out-of-band apply still produced `stale_state`, a discarded preview, and a working re-preview.
+    - **Independent re-review:** no findings. The reviewer's read-only sandbox could not run Vitest.
 - **Recorded for 8.8:**
-  - an amendment reject/defer recording UI, if wanted;
-  - a per-execution "already applied" indicator: the blocker read keeps reporting historical blockers after application;
+  - an amendment reject/defer recording UI (D-B). The 8.8 end-to-end step "Amendment 1: defer, supersede, then apply" needs it, so it is required before Phase 8 acceptance. The existing `POST …/decisions` already accepts reject and defer for amendment executions; it needs a decision on how invariant 5 applies, not a new backend contract;
+  - a per-execution "already applied" indicator: the blocker read keeps reporting historical blockers after application. The pending-outcome lock is per browser tab, and the post-application lock lasts only for the mounted panel. Another tab, cleared storage, a later visit, or a second execution with identical inputs can still preview a new decision for an applied add proposal and duplicate it. Closing this needs a server read that reports whether a proposal was applied, because `/history` exposes operation IDs but not their decision or execution;
+  - V18 in `verification.test.tsx` is load-sensitive at its 5 s timeout;
   - metadata approval in reconciliation;
   - target choice beyond server candidates.
 

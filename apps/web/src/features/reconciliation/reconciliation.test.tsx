@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query';
 import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { DecisionForm } from '@/features/review/ReviewSections';
 import { reviewKeys } from '@/features/review/api';
 import { reconciliationKeys } from './api';
@@ -165,7 +165,16 @@ function HistoryWatcher({ tenderId }: { tenderId: string }) {
   return null;
 }
 
+function StateWatcher({ tenderId }: { tenderId: string }) {
+  const stateQuery = useQuery({
+    queryKey: reviewKeys.state(tenderId),
+    queryFn: async () => (await fetch(`/api/tenders/${tenderId}/state`)).json(),
+  });
+  return <p>Observed state: {stateQuery.data?.id}</p>;
+}
+
 describe('amendment reconciliation', () => {
+  afterEach(() => window.sessionStorage.clear());
   it('R1 renders reconciliation only for amendment proposal executions and keeps the original form', async () => {
     apiFetchMock(() =>
       json({
@@ -374,27 +383,35 @@ describe('amendment reconciliation', () => {
 
   it('R5 submits one exact apply body with server preconditions and locks duplicate submits', async () => {
     let resolveCount = 0;
+    let applied = false;
     const resolution = resolvedPreview;
     const calls = standard(resolution);
     const original = calls.getMockImplementation()!;
     calls.mockImplementation((url, init) => {
-      if (String(url).endsWith('/amendments/apply'))
+      if (String(url).endsWith('/amendments/apply')) {
+        applied = true;
         return json({
           status: 'applied',
           reason_code: 'applied',
           resulting_state: { id: 's2', version: 2, as_of_order: 1 },
         });
+      }
       if (String(url).endsWith('/amendments/resolve')) resolveCount++;
       if (String(url).endsWith('/state')) {
-        return json(state);
+        return json(applied ? { ...state, id: 'state-2', version: 2 } : state);
       }
+      if (String(url).endsWith('/history')) return json([]);
       return original(url, init);
     });
     const user = userEvent.setup();
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     render(
       <QueryClientProvider client={client}>
-        <DecisionForm tenderId={tender} execution={execution()} />
+        <>
+          <StateWatcher tenderId={tender} />
+          <HistoryWatcher tenderId={tender} />
+          <DecisionForm tenderId={tender} execution={execution()} />
+        </>
       </QueryClientProvider>,
     );
     await user.click(await screen.findByRole('button', { name: 'Find server-matched targets' }));
@@ -405,6 +422,12 @@ describe('amendment reconciliation', () => {
     await client.refetchQueries({ queryKey: reviewKeys.state(tender) });
     await client.refetchQueries({ queryKey: reconciliationKeys.blockers(tender, executionId) });
     expect(screen.getByRole('button', { name: 'Apply amendment' })).toBeInTheDocument();
+    const stateReadsBeforeApply = calls.mock.calls.filter(([url]) =>
+      String(url).endsWith('/state'),
+    ).length;
+    const historyReadsBeforeApply = calls.mock.calls.filter(([url]) =>
+      String(url).endsWith('/history'),
+    ).length;
     await user.click(screen.getByRole('button', { name: 'Apply amendment' }));
     expect(screen.getByRole('dialog')).toHaveTextContent('state version 1 (state state-1)');
     const confirm = screen.getByRole('button', { name: 'Confirm apply' });
@@ -434,6 +457,19 @@ describe('amendment reconciliation', () => {
     expect(screen.getByRole('status')).toHaveTextContent(/Applied — new state version 2/);
     expect(screen.getByRole('link', { name: 'Current state' })).toBeInTheDocument();
     expect(screen.queryByText('The amendment was not applied.')).not.toBeInTheDocument();
+    await waitFor(() => {
+      expect(
+        calls.mock.calls.filter(([url]) => String(url).endsWith('/state')).length,
+      ).toBeGreaterThan(stateReadsBeforeApply);
+      expect(
+        calls.mock.calls.filter(([url]) => String(url).endsWith('/history')).length,
+      ).toBeGreaterThan(historyReadsBeforeApply);
+      expect(screen.getByText('Observed state: state-2')).toBeInTheDocument();
+    });
+    expect(screen.getByRole('button', { name: 'Preview amendment' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Find server-matched targets' })).toBeDisabled();
+    expect(screen.getByRole('radio', { name: /Bond requirement-1/ })).toBeDisabled();
+    expect(screen.getByLabelText('Rationale')).toBeDisabled();
   });
 
   it('discards an open preview when the prior state ID changes', async () => {
@@ -778,6 +814,102 @@ describe('amendment reconciliation', () => {
       .filter(([url]) => String(url).endsWith('/amendments/apply'))
       .map(([, init]) => init?.body);
     expect(bodies[1]).toBe(bodies[0]);
+  });
+
+  it('keeps an uncertain add operation locked across a state change and remount until identical replay', async () => {
+    const calls = standard({
+      ...resolvedPreview,
+      accepted: {
+        operation: {
+          kind: 'add',
+          requirement: { name: 'Site visit', value: { kind: 'text', value: 'Mandatory' } },
+        },
+      },
+      preconditions: { ...resolvedPreview.preconditions, target: null },
+    });
+    const original = calls.getMockImplementation()!;
+    let applied = false;
+    calls.mockImplementation((url, init) => {
+      if (String(url).endsWith('/amendment-proposal'))
+        return json({ ...proposal, proposal: { ...proposal.proposal, intent: 'add' } });
+      if (String(url).endsWith('/amendments/apply')) {
+        if (!applied) {
+          applied = true;
+          throw new Error('network disconnected');
+        }
+        return json({ status: 'already_applied', reason_code: 'decision_in_history' });
+      }
+      if (String(url).endsWith('/state'))
+        return json(applied ? { ...state, id: 'state-committed', version: 2 } : state);
+      if (String(url).endsWith('/history')) return json([]);
+      return original(url, init);
+    });
+    const user = userEvent.setup();
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const panel = () => (
+      <QueryClientProvider client={client}>
+        <>
+          <HistoryWatcher tenderId={tender} />
+          <DecisionForm tenderId={tender} execution={execution()} />
+        </>
+      </QueryClientProvider>
+    );
+    const view = render(panel());
+    await user.type(await screen.findByLabelText('Approved requirement name'), 'Site visit');
+    await user.type(screen.getByLabelText('Rationale'), 'Add a site visit requirement');
+    await user.click(screen.getByRole('button', { name: 'Preview amendment' }));
+    await user.click(await screen.findByRole('button', { name: 'Apply amendment' }));
+    await user.click(screen.getByRole('button', { name: 'Confirm apply' }));
+    expect(await screen.findByText(/The application outcome is unknown/)).toHaveAttribute(
+      'role',
+      'status',
+    );
+    await client.refetchQueries({ queryKey: reviewKeys.state(tender) });
+    expect(screen.getByText(/The application outcome is unknown/)).toHaveTextContent(
+      'A changed state version does not prove whether it was applied',
+    );
+    expect(screen.queryByText(/Preview again/)).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Preview amendment' })).toBeDisabled();
+    expect(screen.getByLabelText('Approved requirement name')).toBeDisabled();
+    expect(screen.getByLabelText('Rationale')).toBeDisabled();
+    expect(screen.queryByRole('button', { name: 'Apply amendment' })).not.toBeInTheDocument();
+    expect(screen.queryByText('Find server-matched targets')).not.toBeInTheDocument();
+
+    view.unmount();
+    render(panel());
+    expect(screen.getByText(/The application outcome is unknown/)).toHaveAttribute(
+      'role',
+      'status',
+    );
+    const resend = await screen.findByRole('button', { name: 'Resend the identical request' });
+    expect(screen.getByRole('button', { name: 'Preview amendment' })).toBeDisabled();
+    await user.click(resend);
+    expect(await screen.findByRole('status')).toHaveTextContent(
+      'already applied earlier; no new version was created',
+    );
+    expect(
+      screen.queryByRole('button', { name: 'Resend the identical request' }),
+    ).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Preview amendment' })).toBeDisabled();
+    expect(
+      screen.getByText(/a new preview would create a different operation/),
+    ).toBeInTheDocument();
+
+    const applyCalls = calls.mock.calls.filter(([url]) =>
+      String(url).endsWith('/amendments/apply'),
+    );
+    const applyBodies = applyCalls.map(([, init]) => String(init?.body));
+    expect(applyBodies).toHaveLength(2);
+    expect(applyBodies[1]).toBe(applyBodies[0]);
+    const resolveCalls = calls.mock.calls.filter(([url]) =>
+      String(url).endsWith('/amendments/resolve'),
+    );
+    expect(resolveCalls).toHaveLength(1);
+    const decisionIds = [
+      ...resolveCalls.map(([, init]) => JSON.parse(String(init?.body)).decision.id),
+      ...applyBodies.map((body) => JSON.parse(body).decisions[0].id),
+    ];
+    expect(new Set(decisionIds).size).toBe(1);
   });
 
   it('treats definitive apply rejection as not applied and clears the resend body', async () => {
