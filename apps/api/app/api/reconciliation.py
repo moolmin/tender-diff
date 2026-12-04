@@ -39,6 +39,7 @@ from app.reconciliation import (
     ConflictReview,
     CoverageStatus,
     DocumentCoverage,
+    MetadataApproval,
     OperationResolutionError,
     StateReference,
     apply_amendment,
@@ -70,6 +71,7 @@ class DecisionRequest(BaseModel):
     decision: HumanDecisionKind
     rationale: str = Field(min_length=1)
     decided_at: datetime
+    metadata_approval: MetadataApproval | None = None
 
     @model_validator(mode="after")
     def timezone_aware(self):
@@ -256,6 +258,7 @@ def create_reconciliation_router(settings) -> APIRouter:
                     decided_at=request.decided_at,
                     policy=execution.policy,
                     verification=execution.verification,
+                    metadata_approval=request.metadata_approval,
                 )
                 decision_id = ReviewDecisionRepository(session).append(
                     tender_id, execution_id, decision
@@ -337,6 +340,7 @@ def create_reconciliation_router(settings) -> APIRouter:
                     result.state,
                     result.revision_ids,
                     result.revision_sources,
+                    revision_metadata=result.revision_metadata,
                 )
             return {"status": "initialized", "result": result}
         except ValueError as exc:

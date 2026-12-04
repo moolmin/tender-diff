@@ -197,6 +197,7 @@ def apply_amendment(
                     BatchStatus.PRECONDITION_FAILED, "precondition_set_mismatch", operation_ids
                 )
             revision_ids = states.revision_map(tender_id, current.id)
+            revision_metadata = states.revision_metadata_map(tender_id, current.id)
             requirements = {item.id: item for item in current.requirements}
             if set(requirements) != set(revision_ids):
                 raise ValueError("Current snapshot revision membership is incomplete")
@@ -296,6 +297,16 @@ def apply_amendment(
                         and condition.target.current_value_sha256 != _value_sha(target.value)
                     ):
                         return failed_target(item, resolution, "target_value_mismatch")
+                    if (
+                        isinstance(op, UpdateRequirement)
+                        and item.operation_version == "1"
+                        and op.target_requirement_id in revision_metadata
+                    ):
+                        return outcome(
+                            BatchStatus.PRECONDITION_FAILED,
+                            "metadata_decision_required",
+                            operation_ids,
+                        )
             evidence_repository = EvidenceRepository(session)
             for item, decision, resolution in zip(
                 accepted, ordered_decisions, resolved, strict=True
@@ -336,6 +347,10 @@ def apply_amendment(
                 if isinstance(op, AddRequirement):
                     requirements[requirement_id] = op.requirement
                     new_value = op.requirement.value
+                    if item.metadata is None:
+                        revision_metadata.pop(requirement_id, None)
+                    else:
+                        revision_metadata[requirement_id] = item.metadata
                 elif isinstance(op, UpdateRequirement):
                     requirements[requirement_id] = Requirement(
                         id=old.id,
@@ -345,9 +360,14 @@ def apply_amendment(
                         evidence_ids=op.evidence_ids,
                     )
                     new_value = op.new_value
+                    if item.metadata is None:
+                        revision_metadata.pop(requirement_id, None)
+                    else:
+                        revision_metadata[requirement_id] = item.metadata
                 elif isinstance(op, RemoveRequirement):
                     del requirements[requirement_id]
                     revision_ids.pop(requirement_id)
+                    revision_metadata.pop(requirement_id, None)
                 if not isinstance(op, RemoveRequirement):
                     revision_ids[requirement_id] = _id("revision", str(new_state_id), str(op.id))
                     revision_sources[requirement_id] = source.id
@@ -392,7 +412,13 @@ def apply_amendment(
                 accepted_facts=facts,
                 applied_change_ids=tuple(change.id for change in changes),
             )
-            states.append(next_state, revision_ids, revision_sources, changes=tuple(changes))
+            states.append(
+                next_state,
+                revision_ids,
+                revision_sources,
+                revision_metadata=revision_metadata,
+                changes=tuple(changes),
+            )
             return ApplicationBatchResult(
                 status=BatchStatus.APPLIED,
                 reason_code="amendment_applied",

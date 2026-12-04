@@ -4,6 +4,13 @@ from uuid import UUID
 import pytest
 from pydantic import ValidationError
 
+from app.domain.metadata import (
+    MetadataApproval,
+    MetadataChoice,
+    NormalizationChoice,
+    NormalizedSemantics,
+    RequirementMetadata,
+)
 from app.domain.models import (
     DocumentKind,
     OperationKind,
@@ -13,6 +20,7 @@ from app.domain.models import (
     TextValue,
     UpdateRequirement,
 )
+from app.extraction.models import ProcurementCategory
 from app.reconciliation.models import (
     AcceptedAmendmentOperation,
     AmendmentAuthorization,
@@ -30,6 +38,7 @@ from app.reconciliation.models import (
     ReconciliationIssueReference,
     StateReference,
     TargetExpectation,
+    metadata_operation_fingerprint,
     operation_fingerprint,
 )
 from app.verification.models import CandidateReference, VerificationInputs
@@ -166,6 +175,123 @@ def test_valid_history_is_explicit_and_serializes_deterministically() -> None:
     assert inputs.model_dump_json() == inputs.model_dump_json()
     operation = inputs.amendment_operations[0].operation
     assert operation_fingerprint(operation) == inputs.amendment_operations[0].operation_sha256
+    assert (
+        operation_fingerprint(operation)
+        == "d639275e076d8bfeae5703c11626887ab3b3ca252e1427b0ef2776f86ad03f7f"
+    )
+
+
+def test_metadata_authorizations_are_independent_and_bound_in_v2_identity() -> None:
+    accepted = valid_inputs().amendment_operations[0]
+    approval = MetadataApproval(
+        category=MetadataChoice(action="approved", value=ProcurementCategory.DATE)
+    )
+    assert approval.normalized is None
+    metadata = RequirementMetadata(
+        category=ProcurementCategory.DATE,
+        category_decision_id=accepted.authorization.authorization_id,
+        category_content_sha256=SHA,
+    )
+    fingerprint = metadata_operation_fingerprint(
+        accepted.operation, metadata, accepted.authorization
+    )
+    assert fingerprint != accepted.operation_sha256
+    changed_authorization = accepted.authorization.model_copy(
+        update={
+            "verification": accepted.authorization.verification.model_copy(
+                update={"candidate": CandidateReference(collection="proposals", candidate_index=1)}
+            )
+        }
+    )
+    assert (
+        metadata_operation_fingerprint(accepted.operation, metadata, changed_authorization)
+        != fingerprint
+    )
+    assert NormalizationChoice(action="unknown")
+
+
+def test_normalized_authorization_is_independent_and_semantic_content_is_fingerprinted() -> None:
+    accepted = valid_inputs().amendment_operations[0]
+    semantics = NormalizedSemantics(
+        status="normalized",
+        version="procurement-values-v1",
+        kind="date",
+        value="2026-06-30",
+        operator="equal",
+    )
+    normalized_only = MetadataApproval(
+        normalized=NormalizationChoice(action="approved", value=semantics)
+    )
+    assert normalized_only.category is None
+    metadata = RequirementMetadata(
+        normalized=semantics,
+        normalized_decision_id=accepted.authorization.authorization_id,
+        normalized_content_sha256=SHA,
+    )
+    fingerprint = metadata_operation_fingerprint(
+        accepted.operation, metadata, accepted.authorization
+    )
+    accepted_v2 = AcceptedAmendmentOperation(
+        operation=accepted.operation,
+        source_sha256=accepted.source_sha256,
+        operation_version="2",
+        operation_sha256=fingerprint,
+        authorization=accepted.authorization,
+        metadata=metadata,
+    )
+    changed_semantics = metadata.model_copy(
+        update={"normalized": semantics.model_copy(update={"value": "2026-07-01"})}
+    )
+    assert (
+        metadata_operation_fingerprint(
+            accepted.operation, changed_semantics, accepted.authorization
+        )
+        != fingerprint
+    )
+    assert metadata.category is None and metadata.category_decision_id is None
+    with pytest.raises(ValidationError, match="fingerprint"):
+        AcceptedAmendmentOperation.model_validate(
+            accepted_v2.model_dump(mode="python") | {"metadata": changed_semantics}
+        )
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {
+            "status": "normalized",
+            "version": "procurement-values-v1",
+            "kind": "unsupported",
+            "value": "1",
+            "operator": "equal",
+        },
+        {
+            "status": "normalized",
+            "version": "procurement-values-v1",
+            "kind": "quantity",
+            "operator": "equal",
+        },
+        {"status": "unknown", "value": "1"},
+    ],
+)
+def test_incomplete_or_unsupported_normalized_semantics_are_rejected(
+    payload: dict[str, object],
+) -> None:
+    with pytest.raises(ValidationError):
+        NormalizedSemantics.model_validate(payload)
+
+
+def test_approved_normalization_requires_its_own_authorizing_decision() -> None:
+    with pytest.raises(ValidationError, match="authorizing decision"):
+        RequirementMetadata(
+            normalized=NormalizedSemantics(
+                status="normalized",
+                version="procurement-values-v1",
+                kind="date",
+                value="2026-06-30",
+                operator="equal",
+            )
+        )
 
 
 @pytest.mark.parametrize(

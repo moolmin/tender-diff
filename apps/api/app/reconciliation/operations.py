@@ -13,8 +13,10 @@ from sqlalchemy.orm import Session
 from app.db.repositories import (
     ExtractionRunRepository,
     SourceDocumentRepository,
+    TenderStateRepository,
     VerificationExecutionRepository,
 )
+from app.domain.metadata import MetadataApproval, NormalizedSemantics, RequirementMetadata
 from app.domain.models import (
     AddRequirement,
     DocumentKind,
@@ -35,6 +37,7 @@ from app.reconciliation.models import (
     AcceptedAmendmentOperation,
     AmendmentAuthorization,
     StateReference,
+    metadata_operation_fingerprint,
     operation_fingerprint,
 )
 from app.verification.models import VerificationInputs
@@ -58,7 +61,7 @@ class AmendmentReviewKind(StrEnum):
 
 
 class AmendmentReviewDecision(DomainModel):
-    version: Literal["amendment-review-v1"] = "amendment-review-v1"
+    version: Literal["amendment-review-v1", "amendment-review-v2"] = "amendment-review-v1"
     id: UUID
     decision: AmendmentReviewKind
     tender_id: UUID
@@ -73,6 +76,7 @@ class AmendmentReviewDecision(DomainModel):
     rationale: str = Field(min_length=1)
     reviewed_at: datetime
     reviewer: Literal["local_unattributed"] = "local_unattributed"
+    metadata_approval: MetadataApproval | None = None
 
     @model_validator(mode="after")
     def valid_decision(self) -> "AmendmentReviewDecision":
@@ -91,10 +95,14 @@ class AmendmentReviewDecision(DomainModel):
             self.approved_addition_name is not None and not self.approved_addition_name.strip()
         ):
             raise ValueError("Review rationale and approved name cannot be blank")
+        if (self.version == "amendment-review-v2") != (self.metadata_approval is not None):
+            raise ValueError("Metadata approval requires the v2 amendment review contract")
         if self.decision != AmendmentReviewKind.ACCEPT and (
-            self.selected_target_id is not None or self.approved_addition_name is not None
+            self.selected_target_id is not None
+            or self.approved_addition_name is not None
+            or self.metadata_approval is not None
         ):
-            raise ValueError("Only acceptance may select an amendment target or name")
+            raise ValueError("Only acceptance may select targets, names, or metadata")
         return self
 
 
@@ -148,6 +156,7 @@ def resolve_amendment_operation(
     decision: AmendmentReviewDecision,
     prior_state: TenderState,
     sources: tuple[SourceDocument, ...],
+    historical_replay: bool = False,
 ) -> OperationResolution:
     """Resolve one reviewed proposal without persisting or applying it."""
     state = StateReference(
@@ -310,9 +319,13 @@ def resolve_amendment_operation(
         or (
             item.kind == DocumentKind.AMENDMENT
             and (
-                item.amendment_order is None
+                # Immutable orders make later registrations irrelevant to applied order identity.
+                (item.amendment_order is None and not historical_replay)
                 or source.amendment_order is None
-                or item.amendment_order <= source.amendment_order
+                or (
+                    item.amendment_order is not None
+                    and item.amendment_order <= source.amendment_order
+                )
             )
         )
     }
@@ -407,16 +420,115 @@ def resolve_amendment_operation(
             if proposal.intent == OperationKind.UPDATE
             else RemoveRequirement(kind=OperationKind.REMOVE, **common)
         )
+    metadata = None
+    version = "1"
+    fingerprint = operation_fingerprint(operation)
+    if decision.metadata_approval is not None:
+        if isinstance(operation, RemoveRequirement):
+            raise OperationResolutionError("metadata_not_applicable_to_removal")
+        approval = decision.metadata_approval
+        category_choice = approval.category
+        normalization_choice = approval.normalized
+        prior_metadata = RequirementMetadata()
+        prior_revision_id = None
+        raw_changed = True
+        if isinstance(operation, UpdateRequirement):
+            prior_revision_id = TenderStateRepository(session).revision_map(
+                decision.tender_id, prior_state.id
+            )[operation.target_requirement_id]
+            prior_metadata = (
+                TenderStateRepository(session)
+                .revision_metadata_map(decision.tender_id, prior_state.id)
+                .get(operation.target_requirement_id, RequirementMetadata())
+            )
+            prior_value = next(
+                item.value
+                for item in prior_state.requirements
+                if item.id == operation.target_requirement_id
+            )
+            raw_changed = prior_value != operation.new_value
+            if category_choice is None:
+                raise OperationResolutionError("category_decision_required")
+            if normalization_choice is None:
+                if raw_changed:
+                    raise OperationResolutionError("normalization_decision_required")
+                normalization_action = "inherit"
+            else:
+                normalization_action = normalization_choice.action
+        else:
+            normalization_action = (
+                normalization_choice.action if normalization_choice else "unknown"
+            )
+        category_action = category_choice.action if category_choice else "unknown"
+        if any(
+            action == "inherit" for action in (category_action, normalization_action)
+        ) and isinstance(operation, AddRequirement):
+            raise OperationResolutionError("metadata_inheritance_unavailable")
+        if raw_changed and normalization_action == "inherit":
+            raise OperationResolutionError("normalization_inheritance_stale")
+        category = (
+            category_choice.value
+            if category_action == "approved" and category_choice is not None
+            else prior_metadata.category
+            if category_action == "inherit"
+            else None
+        )
+        normalized = (
+            normalization_choice.value
+            if normalization_action == "approved" and normalization_choice is not None
+            else prior_metadata.normalized
+            if normalization_action == "inherit"
+            else NormalizedSemantics(status="unknown")
+        )
+        inherited = (
+            prior_revision_id if "inherit" in {category_action, normalization_action} else None
+        )
+        metadata = RequirementMetadata(
+            category=category,
+            normalized=normalized,
+            category_decision_id=(
+                decision.id
+                if category_action in {"approved", "unknown"} and category_choice is not None
+                else prior_metadata.category_decision_id
+            ),
+            normalized_decision_id=(
+                decision.id
+                if normalization_action in {"approved", "unknown"}
+                and normalization_choice is not None
+                else prior_metadata.normalized_decision_id
+            ),
+            inherited_from_revision_id=inherited,
+            category_content_sha256=(
+                hashlib.sha256(
+                    canonical_artifact_bytes(category_choice.model_dump(mode="json"))
+                ).hexdigest()
+                if category_choice is not None
+                else prior_metadata.category_content_sha256
+            ),
+            normalized_content_sha256=(
+                hashlib.sha256(
+                    canonical_artifact_bytes(normalization_choice.model_dump(mode="json"))
+                ).hexdigest()
+                if normalization_choice is not None
+                else prior_metadata.normalized_content_sha256
+            ),
+        )
+        version = "2"
+    authorization = AmendmentAuthorization(
+        authorization_id=decision.id,
+        authorization_version=decision.version,
+        verification_id=execution.id,
+        verification=inputs,
+    )
+    if metadata is not None:
+        fingerprint = metadata_operation_fingerprint(operation, metadata, authorization)
     accepted = AcceptedAmendmentOperation(
         operation=operation,
         source_sha256=source.content_sha256,
-        operation_sha256=operation_fingerprint(operation),
-        authorization=AmendmentAuthorization(
-            authorization_id=decision.id,
-            authorization_version=decision.version,
-            verification_id=execution.id,
-            verification=inputs,
-        ),
+        operation_version=version,
+        operation_sha256=fingerprint,
+        authorization=authorization,
+        metadata=metadata,
     )
     return OperationResolution(
         status=OperationResolutionStatus.RESOLVED,

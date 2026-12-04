@@ -9,6 +9,7 @@ from pydantic import BaseModel
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.responses import JSONResponse
 
+from app.api.analysis import create_analysis_router
 from app.api.config import DocumentAPISettings
 from app.api.reconciliation import create_reconciliation_router
 from app.api.router import APIError, create_document_router
@@ -81,6 +82,7 @@ def create_app(settings: DocumentAPISettings | None = None) -> FastAPI:
         )
         app.include_router(create_document_router(api_settings))
         app.include_router(create_reconciliation_router(api_settings))
+        app.include_router(create_analysis_router(api_settings))
     return app
 
 

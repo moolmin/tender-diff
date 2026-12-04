@@ -20,6 +20,7 @@ from app.db.repositories import (
     SourceDocumentRepository,
     VerificationExecutionRepository,
 )
+from app.domain.metadata import RequirementMetadata
 from app.domain.models import (
     AcceptedFact,
     DocumentKind,
@@ -100,6 +101,7 @@ class BaselineRevision(DomainModel):
     requirement_id: UUID
     revision_id: UUID
     source_document_id: UUID
+    metadata: RequirementMetadata | None = None
 
 
 class BaselineResult(DomainModel):
@@ -123,6 +125,14 @@ class BaselineResult(DomainModel):
     @property
     def revision_sources(self) -> dict[UUID, UUID]:
         return {item.requirement_id: item.source_document_id for item in self.revisions}
+
+    @property
+    def revision_metadata(self) -> dict[UUID, RequirementMetadata]:
+        return {
+            item.requirement_id: item.metadata
+            for item in self.revisions
+            if item.metadata is not None
+        }
 
 
 def _identity(*parts: object) -> UUID:
@@ -246,6 +256,8 @@ def build_baseline(
             or path.evidence_index >= len(candidate.evidence)
         ):
             raise BaselineError("acceptance_invalid")
+        if decision.decision.metadata_approval is not None and path.collection != "requirements":
+            raise BaselineError("metadata_approval_not_applicable")
         location = verification.source_match.locations[0]
         clue = candidate.evidence[path.evidence_index]
         if (
@@ -291,6 +303,53 @@ def build_baseline(
             )
         )
         if path.collection == "requirements":
+            approval = decision.decision.metadata_approval
+            metadata = None
+            if approval is not None:
+                if any(
+                    choice is not None and choice.action == "inherit"
+                    for choice in (approval.category, approval.normalized)
+                ):
+                    raise BaselineError("baseline_metadata_inheritance_invalid")
+                category_choice = approval.category
+                normalization_choice = approval.normalized
+                metadata = RequirementMetadata(
+                    category=(
+                        category_choice.value
+                        if category_choice is not None and category_choice.action == "approved"
+                        else None
+                    ),
+                    normalized=(
+                        normalization_choice.value
+                        if normalization_choice is not None
+                        and normalization_choice.action == "approved"
+                        else RequirementMetadata().normalized
+                    ),
+                    category_decision_id=(
+                        decision.id
+                        if category_choice is not None
+                        and category_choice.action in {"approved", "unknown"}
+                        else None
+                    ),
+                    normalized_decision_id=(
+                        decision.id
+                        if normalization_choice is not None
+                        and normalization_choice.action in {"approved", "unknown"}
+                        else None
+                    ),
+                    category_content_sha256=hashlib.sha256(
+                        canonical_artifact_bytes(category_choice.model_dump(mode="json"))
+                    ).hexdigest()
+                    if category_choice is not None
+                    else None,
+                    normalized_content_sha256=(
+                        hashlib.sha256(
+                            canonical_artifact_bytes(normalization_choice.model_dump(mode="json"))
+                        ).hexdigest()
+                        if normalization_choice is not None
+                        else None
+                    ),
+                )
             requirements.append(
                 Requirement(
                     id=domain_id,
@@ -305,6 +364,7 @@ def build_baseline(
                     requirement_id=domain_id,
                     revision_id=_identity("revision", *identity),
                     source_document_id=source.id,
+                    metadata=metadata,
                 )
             )
         else:

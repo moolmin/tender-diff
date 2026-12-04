@@ -5,6 +5,7 @@ from uuid import NAMESPACE_URL, UUID, uuid5
 
 from pydantic import Field, model_validator
 
+from app.domain.metadata import RequirementMetadata
 from app.domain.models import (
     AcceptedFact,
     AddRequirement,
@@ -38,6 +39,7 @@ class RequirementRevision(DomainModel):
     requirement: Requirement
     introduced_in_state_id: UUID
     source_document_id: UUID
+    metadata: RequirementMetadata | None = None
 
 
 class RevisionMembership(DomainModel):
@@ -169,7 +171,6 @@ def reconstruct_state(inputs: ReconstructionInputs) -> ReconstructionResult:
     if baseline.as_of_order != 0 or baseline.version != 1 or baseline.applied_change_ids:
         raise ReconstructionIntegrityError("invalid_baseline", (baseline.id,))
     sources = {item.id: item for item in inputs.sources}
-    processing = {item.source_document_id: item for item in inputs.processing}
     operations = {item.operation.id: item for item in inputs.operations}
     revisions = {item.id: item for item in inputs.revisions}
     evidence = {item.id: item for item in inputs.evidence}
@@ -197,6 +198,11 @@ def reconstruct_state(inputs: ReconstructionInputs) -> ReconstructionResult:
     active = {item.id: item for item in baseline.requirements}
     accepted_facts = baseline.accepted_facts
     active_revisions = dict(memberships.get(baseline.id, {}))
+    active_metadata = {
+        requirement_id: revision.metadata
+        for requirement_id, revision_id in active_revisions.items()
+        if (revision := revisions.get(revision_id)) is not None
+    }
     if set(active) != set(active_revisions):
         raise ReconstructionIntegrityError("baseline_revision_membership_mismatch", (baseline.id,))
     for requirement in baseline.requirements:
@@ -286,6 +292,9 @@ def reconstruct_state(inputs: ReconstructionInputs) -> ReconstructionResult:
                         "invalid_add_replay", (op.id, requirement_id)
                     )
                 active[requirement_id] = op.requirement
+                active_metadata[requirement_id] = (
+                    accepted.metadata if accepted.operation_version == "2" else None
+                )
             elif isinstance(op, UpdateRequirement):
                 if old is None or change.new_value != op.new_value:
                     raise ReconstructionIntegrityError(
@@ -298,12 +307,16 @@ def reconstruct_state(inputs: ReconstructionInputs) -> ReconstructionResult:
                     value=op.new_value,
                     evidence_ids=op.evidence_ids,
                 )
+                active_metadata[requirement_id] = (
+                    accepted.metadata if accepted.operation_version == "2" else None
+                )
             elif isinstance(op, RemoveRequirement):
                 if old is None or change.new_value is not None:
                     raise ReconstructionIntegrityError(
                         "invalid_remove_replay", (op.id, requirement_id)
                     )
                 del active[requirement_id]
+                active_metadata.pop(requirement_id, None)
                 active_revisions.pop(requirement_id, None)
             ordered_changes.append(change)
             all_applied_ids.append(op.id)
@@ -318,6 +331,10 @@ def reconstruct_state(inputs: ReconstructionInputs) -> ReconstructionResult:
             if revision is None or revision.requirement != req:
                 raise ReconstructionIntegrityError(
                     "revision_mismatch", (state.id, req_id, revision_id)
+                )
+            if revision.metadata != active_metadata.get(req_id):
+                raise ReconstructionIntegrityError(
+                    "revision_metadata_mismatch", (state.id, req_id, revision_id)
                 )
             if (
                 req_id in active_revisions
@@ -391,78 +408,10 @@ def reconstruct_state(inputs: ReconstructionInputs) -> ReconstructionResult:
     for item in inputs.unresolved_operations:
         op = item.operation
         _require_evidence(op.evidence_ids, evidence, inputs.tender_id, op.source_document_id)
-    coverage = tuple(_coverage(source_id, processing[source_id]) for source_id in sorted(sources))
-    if any(
-        source.amendment_order is None
-        for source in inputs.sources
-        if source.kind == DocumentKind.AMENDMENT
-    ):
-        coverage = tuple(
-            item.model_copy(
-                update={"status": CoverageStatus.UNKNOWN, "reason": "amendment_order_missing"}
-            )
-            if sources[item.source_document_id].kind == DocumentKind.AMENDMENT
-            and sources[item.source_document_id].amendment_order is None
-            else item
-            for item in coverage
-        )
-    else:
-        orders = sorted(
-            source.amendment_order
-            for source in inputs.sources
-            if source.kind == DocumentKind.AMENDMENT
-        )
-        if orders != list(range(1, len(orders) + 1)):
-            coverage = tuple(
-                item.model_copy(
-                    update={
-                        "status": CoverageStatus.UNKNOWN,
-                        "reason": "amendment_order_gap_or_duplicate",
-                    }
-                )
-                if sources[item.source_document_id].kind == DocumentKind.AMENDMENT
-                else item
-                for item in coverage
-            )
-    if inputs.issues and any(issue.tender_id != inputs.tender_id for issue in inputs.issues):
-        raise ReconstructionIntegrityError(
-            "issue_tender_mismatch", tuple(i.id for i in inputs.issues)
-        )
-    known_sources = set(sources)
-    known_evidence = set(evidence)
-    for issue in inputs.issues:
-        if not set(issue.source_document_ids) <= known_sources:
-            raise ReconstructionIntegrityError(
-                "issue_source_missing",
-                (issue.id, *sorted(set(issue.source_document_ids) - known_sources)),
-            )
-        if not set(issue.evidence_ids) <= known_evidence:
-            raise ReconstructionIntegrityError(
-                "issue_evidence_missing", (issue.id, *set(issue.evidence_ids) - known_evidence)
-            )
-        for evidence_id in issue.evidence_ids:
-            span = evidence[evidence_id]
-            if span.tender_id != inputs.tender_id or (
-                issue.source_document_ids
-                and span.source_document_id not in issue.source_document_ids
-            ):
-                raise ReconstructionIntegrityError(
-                    "issue_evidence_lineage_mismatch", (issue.id, evidence_id)
-                )
-        issue_operations = {
-            **operations,
-            **{item.operation.id: item for item in inputs.unresolved_operations},
-        }
-        if issue.operation_id is not None and issue.operation_id not in issue_operations:
-            raise ReconstructionIntegrityError(
-                "issue_operation_missing", (issue.id, issue.operation_id)
-            )
-        if issue.operation_id is not None:
-            operation = issue_operations[issue.operation_id].operation
-            if operation.source_document_id not in issue.source_document_ids:
-                raise ReconstructionIntegrityError(
-                    "issue_operation_source_mismatch", (issue.id, issue.operation_id)
-                )
+    coverage = build_document_coverage(inputs.sources, inputs.processing)
+    validate_review_issues(
+        inputs.issues, inputs.tender_id, sources, evidence, operations, inputs.unresolved_operations
+    )
     limited = any(item.status != CoverageStatus.COMPLETE for item in coverage)
     state_versions = {state.id: state.version for state in snapshots}
     return ReconstructionResult(
@@ -487,6 +436,91 @@ def reconstruct_state(inputs: ReconstructionInputs) -> ReconstructionResult:
         coverage=coverage,
         complete=not limited and not inputs.unresolved_operations and not inputs.issues,
     )
+
+
+def build_document_coverage(sources, processing):
+    sources = {item.id: item for item in sources}
+    processing = {item.source_document_id: item for item in processing}
+    coverage = tuple(_coverage(source_id, processing[source_id]) for source_id in sorted(sources))
+    if any(
+        source.amendment_order is None
+        for source in sources.values()
+        if source.kind == DocumentKind.AMENDMENT
+    ):
+        coverage = tuple(
+            item.model_copy(
+                update={"status": CoverageStatus.UNKNOWN, "reason": "amendment_order_missing"}
+            )
+            if sources[item.source_document_id].kind == DocumentKind.AMENDMENT
+            and sources[item.source_document_id].amendment_order is None
+            else item
+            for item in coverage
+        )
+    else:
+        orders = sorted(
+            source.amendment_order
+            for source in sources.values()
+            if source.kind == DocumentKind.AMENDMENT
+        )
+        if orders != list(range(1, len(orders) + 1)):
+            coverage = tuple(
+                item.model_copy(
+                    update={
+                        "status": CoverageStatus.UNKNOWN,
+                        "reason": "amendment_order_gap_or_duplicate",
+                    }
+                )
+                if sources[item.source_document_id].kind == DocumentKind.AMENDMENT
+                else item
+                for item in coverage
+            )
+    return coverage
+
+
+def validate_review_issues(
+    issues, tender_id, sources, evidence, operations, unresolved_operations=()
+):
+    if issues and any(issue.tender_id != tender_id for issue in issues):
+        raise ReconstructionIntegrityError("issue_tender_mismatch", tuple(i.id for i in issues))
+    known_sources = set(sources)
+    known_evidence = set(evidence)
+    for issue in issues:
+        if not set(issue.source_document_ids) <= known_sources:
+            raise ReconstructionIntegrityError(
+                "issue_source_missing",
+                (issue.id, *sorted(set(issue.source_document_ids) - known_sources)),
+            )
+        if not set(issue.evidence_ids) <= known_evidence:
+            raise ReconstructionIntegrityError(
+                "issue_evidence_missing", (issue.id, *set(issue.evidence_ids) - known_evidence)
+            )
+        for evidence_id in issue.evidence_ids:
+            span = evidence[evidence_id]
+            if span.tender_id != tender_id or (
+                issue.source_document_ids
+                and span.source_document_id not in issue.source_document_ids
+            ):
+                raise ReconstructionIntegrityError(
+                    "issue_evidence_lineage_mismatch", (issue.id, evidence_id)
+                )
+        issue_operations = {
+            **operations,
+            **{item.operation.id: item for item in unresolved_operations},
+        }
+        if issue.operation_id is not None and issue.operation_id not in issue_operations:
+            raise ReconstructionIntegrityError(
+                "issue_operation_missing", (issue.id, issue.operation_id)
+            )
+        if issue.operation_id is not None:
+            operation = getattr(
+                issue_operations[issue.operation_id],
+                "operation",
+                issue_operations[issue.operation_id],
+            )
+            if operation.source_document_id not in issue.source_document_ids:
+                raise ReconstructionIntegrityError(
+                    "issue_operation_source_mismatch", (issue.id, issue.operation_id)
+                )
 
 
 def _target_id(op):

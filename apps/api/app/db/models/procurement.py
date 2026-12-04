@@ -432,6 +432,7 @@ class RequirementRevision(Base):
     source_document_id: Mapped[UUID] = mapped_column(Uuid, nullable=False)
     name: Mapped[str] = mapped_column(Text, nullable=False)
     value: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
+    approved_metadata: Mapped[dict[str, Any] | None] = mapped_column(JSONB(none_as_null=True))
 
     requirement: Mapped[RequirementIdentity] = relationship(back_populates="revisions")
 

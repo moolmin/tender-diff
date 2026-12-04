@@ -1732,7 +1732,7 @@ def test_procurement_schema_migration_constraints_and_history(migrated_schema) -
     alembic = Config("alembic.ini")
 
     with engine.connect() as connection:
-        assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "7c2a91d4e6b8"
+        assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "9f3a2b7c1d60"
     command.check(alembic)
 
     with engine.connect() as connection:
@@ -1754,6 +1754,7 @@ def test_procurement_schema_migration_constraints_and_history(migrated_schema) -
         assert type(columns["tenders"]["id"]).__name__ == "UUID"
         assert columns["tenders"]["created_at"].timezone is True
         assert type(columns["requirement_revisions"]["value"]).__name__ == "JSONB"
+        assert type(columns["requirement_revisions"]["approved_metadata"]).__name__ == "JSONB"
         source_indexes = {
             index["name"] for index in inspect(connection).get_indexes("source_documents")
         }
@@ -2364,16 +2365,29 @@ def test_procurement_schema_migration_constraints_and_history(migrated_schema) -
         assert connection.scalar(text("SELECT count(*) FROM tenders")) == tender_count
     command.upgrade(alembic, "head")
     with engine.connect() as connection:
-        assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "7c2a91d4e6b8"
+        assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "9f3a2b7c1d60"
         assert connection.scalar(text("SELECT count(*) FROM tenders")) == tender_count
     command.check(alembic)
+
+    with engine.begin() as connection:
+        connection.execute(
+            text("UPDATE requirement_revisions SET approved_metadata = '{}'::jsonb WHERE id = :id"),
+            {"id": str(rev_deadline2)},
+        )
+    with pytest.raises(RuntimeError, match="approved requirement metadata exists"):
+        command.downgrade(alembic, "7c2a91d4e6b8")
+    with engine.begin() as connection:
+        connection.execute(
+            text("UPDATE requirement_revisions SET approved_metadata = NULL WHERE id = :id"),
+            {"id": str(rev_deadline2)},
+        )
 
     command.downgrade(alembic, "base")
     with engine.connect() as connection:
         assert connection.scalar(text("SELECT version_num FROM alembic_version")) is None
     command.upgrade(alembic, "head")
     with engine.connect() as connection:
-        assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "7c2a91d4e6b8"
+        assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "9f3a2b7c1d60"
     command.check(alembic)
 
 

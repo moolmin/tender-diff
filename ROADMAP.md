@@ -110,10 +110,10 @@ Keep verification and reconciliation deterministic within supported rules and ex
 
 Derive change intelligence from authoritative tender state, accepted amendment operations, and traceable evidence lineage. Distinguish confirmed changes from unresolved proposals and conflicts. Treat summaries and action items as derived outputs, not authoritative procurement facts.
 
-- [ ] Identify and classify material changes
-- [ ] Generate evidence-backed change summaries
-- [ ] Derive actionable change items
-- [ ] Preserve uncertainty, unresolved changes, and evidence references in analysis outputs
+- [x] Identify and classify material changes
+- [x] Generate evidence-backed change summaries
+- [x] Derive actionable change items
+- [x] Preserve uncertainty, unresolved changes, and evidence references in analysis outputs
 
 ### Phase 8 — Product Experience
 
