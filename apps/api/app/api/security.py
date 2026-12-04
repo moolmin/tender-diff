@@ -15,12 +15,11 @@ class DocumentAPIBoundary:
         self.capacity = capacity
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        if scope["type"] != "http" or not scope["path"].startswith(
-            (
-                "/api/tenders/",
-                "/api/documents/",
-                "/api/parse-runs/",
-                "/api/extraction-runs/",
+        path = scope.get("path", "")
+        if scope["type"] != "http" or not (
+            path in {"/api/tenders", "/api/tenders/"}
+            or path.startswith(
+                ("/api/tenders/", "/api/documents/", "/api/parse-runs/", "/api/extraction-runs/")
             )
         ):
             await self.app(scope, receive, send)

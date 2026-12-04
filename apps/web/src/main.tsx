@@ -1,12 +1,15 @@
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { createRouter, RouterProvider } from '@tanstack/react-router';
+import { QueryClientProvider } from '@tanstack/react-query';
 import '@fontsource-variable/geist';
 import '@fontsource-variable/geist-mono';
 import { routeTree } from './routeTree.gen';
+import { createQueryClient } from './lib/api/query-client';
 import './styles/index.css';
 
 const router = createRouter({ routeTree });
+const queryClient = createQueryClient();
 
 declare module '@tanstack/react-router' {
   interface Register {
@@ -22,6 +25,8 @@ if (!root) {
 
 createRoot(root).render(
   <StrictMode>
-    <RouterProvider router={router} />
+    <QueryClientProvider client={queryClient}>
+      <RouterProvider router={router} />
+    </QueryClientProvider>
   </StrictMode>,
 );

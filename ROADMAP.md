@@ -34,7 +34,7 @@ TenderDiff is developed incrementally, with an emphasis on reliable procurement 
 - [x] Implement application shell
 - [x] Establish reusable UI patterns
 - [x] Refine the inset shell hierarchy and codify responsive design rules
-- [ ] Validate the shell in a browser at desktop and mobile viewports
+- [x] Validate the shell in a browser at desktop and mobile viewports
 
 ### Phase 4 — Domain & Persistence
 

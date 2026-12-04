@@ -1,4 +1,4 @@
-import { createRootRoute, Outlet, useRouterState } from '@tanstack/react-router';
+import { createRootRoute, Link, Outlet, useRouterState } from '@tanstack/react-router';
 import { ChevronRight, Files } from 'lucide-react';
 import { appNavigation, AppSidebar } from '@/components/layout/AppSidebar';
 import { SidebarInset, SidebarProvider, SidebarTrigger } from '@/components/ui/sidebar';
@@ -6,7 +6,9 @@ import { cn } from '@/lib/utils';
 
 function RootLayout() {
   const pathname = useRouterState({ select: (state) => state.location.pathname });
-  const title = appNavigation.find(({ to }) => to === pathname)?.label;
+  const title = pathname.startsWith('/tenders')
+    ? 'Tenders'
+    : appNavigation.find(({ to }) => to === pathname)?.label;
 
   return (
     <SidebarProvider>
@@ -27,9 +29,21 @@ function RootLayout() {
                   <li aria-hidden="true" className="text-muted-foreground">
                     <ChevronRight className="size-3.5" />
                   </li>
-                  <li aria-current="page" className="font-medium">
-                    {title}
-                  </li>
+                  {pathname.startsWith('/tenders/') ? (
+                    <li>
+                      <Link
+                        to="/tenders"
+                        activeOptions={{ exact: true }}
+                        className="hover:underline"
+                      >
+                        Tenders
+                      </Link>
+                    </li>
+                  ) : (
+                    <li aria-current="page" className="font-medium">
+                      {title}
+                    </li>
+                  )}
                 </>
               ) : null}
             </ol>

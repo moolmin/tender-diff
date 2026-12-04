@@ -67,14 +67,14 @@ The extraction provider is optional and is not initialized during application st
 | `make format` | Format both apps |
 | `make format-check` | Check formatting |
 | `make typecheck` | Type-check the web app |
-| `make test` | Run backend tests |
+| `make test` | Run frontend (Vitest) and backend (pytest) tests |
 | `make db-up` / `make db-down` / `make db-status` | Start, stop, or inspect local PostgreSQL |
 | `make db-migrate` | Apply reviewed Alembic migrations |
 | `make db-test-prepare` / `make db-test` | Create the isolated local test database and run PostgreSQL integration tests |
 | `make build` | Build the web app |
 | `make check` | Run all validation checks |
 
-Make is a convenience layer. The native commands remain available in each app: `npm run lint`, `npm run format:check`, `npm run typecheck`, and `npm run build` in `apps/web`; `uv run --locked ruff check .`, `uv run --locked ruff format --check .`, and `uv run --locked pytest` in `apps/api`.
+Make is a convenience layer. The native commands remain available in each app: `npm run lint`, `npm run format:check`, `npm run typecheck`, `npm test`, and `npm run build` in `apps/web`; `uv run --locked ruff check .`, `uv run --locked ruff format --check .`, and `uv run --locked pytest` in `apps/api`.
 
 For phase planning and authorized milestone execution, use the [milestone development skill](.agents/skills/milestone-development/SKILL.md) with `ROADMAP.md` and the relevant plan in `docs/plans/`. Optional project-scoped planner, implementer, and reviewer role instructions live in `.codex/agents/`; the supervisor (agent session or human) owns validation, roadmap updates, and explicitly authorized Git checkpoints.
 

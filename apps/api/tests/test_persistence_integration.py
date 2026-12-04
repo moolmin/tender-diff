@@ -18,6 +18,7 @@ from sqlalchemy.engine import make_url
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, sessionmaker
 
+from app.api import tenders as tender_api
 from app.api.config import DocumentAPISettings
 from app.db.config import get_database_settings
 from app.db.models import (
@@ -492,6 +493,74 @@ def test_review_order_migration_backfills_only_singleton_histories(migrated_sche
                 multiple_id, multiple_execution.id, multiple_ids[0]
             )
     assert orders == {only_id: 1, multiple_ids[0]: None, multiple_ids[1]: None}
+
+
+def test_tender_api_round_trip_order_pagination_and_unknown_id(
+    migrated_schema, monkeypatch
+) -> None:
+    engine, _ = migrated_schema
+    factory = sessionmaker(bind=engine, class_=Session)
+    monkeypatch.setattr(tender_api, "get_session_factory", lambda: factory)
+    tied_at = datetime(2030, 1, 1, tzinfo=UTC)
+    tied = [
+        Tender(id=UUID(int=value), title=f"Tie {value}", created_at=tied_at)
+        for value in (100, 200, 300)
+    ]
+    with factory() as session, session.begin():
+        repository = TenderRepository(session)
+        for tender in tied:
+            repository.add(tender)
+
+    with TestClient(
+        create_app(DocumentAPISettings(enabled=True)), client=("127.0.0.1", 50000)
+    ) as client:
+        created = client.post(
+            "/api/tenders", headers={"host": "localhost:8000"}, json={"title": "API tender"}
+        )
+        assert created.status_code == 201
+        tender_id = created.json()["id"]
+        assert (
+            client.get(f"/api/tenders/{tender_id}", headers={"host": "localhost:8000"}).json()
+            == created.json()
+        )
+        ordered = client.get("/api/tenders?limit=3", headers={"host": "localhost:8000"}).json()
+        assert [item["id"] for item in ordered] == [
+            str(tied[2].id),
+            str(tied[1].id),
+            str(tied[0].id),
+        ]
+        page = client.get(
+            "/api/tenders?limit=2&offset=1", headers={"host": "localhost:8000"}
+        ).json()
+        assert [item["id"] for item in page] == [str(tied[1].id), str(tied[0].id)]
+        missing = client.get(
+            "/api/tenders/00000000-0000-4000-8000-000000000001", headers={"host": "localhost:8000"}
+        )
+        assert missing.status_code == 404
+        assert missing.json()["error"]["code"] == "tender_not_found"
+
+
+def test_tender_untrusted_origin_leaves_database_count_unchanged(
+    migrated_schema, monkeypatch
+) -> None:
+    engine, _ = migrated_schema
+    factory = sessionmaker(bind=engine, class_=Session)
+    monkeypatch.setattr(tender_api, "get_session_factory", lambda: factory)
+    with engine.connect() as connection:
+        before = connection.scalar(text("SELECT count(*) FROM tenders"))
+    with TestClient(
+        create_app(DocumentAPISettings(enabled=True)), client=("127.0.0.1", 50000)
+    ) as client:
+        response = client.post(
+            "/api/tenders",
+            headers={"host": "localhost:8000", "origin": "https://attacker.example"},
+            json={"title": "Rejected tender"},
+        )
+    with engine.connect() as connection:
+        after = connection.scalar(text("SELECT count(*) FROM tenders"))
+    assert response.status_code == 403
+    assert response.json()["error"]["code"] == "untrusted_origin"
+    assert after == before
 
 
 def test_verification_repository_rejects_tender_run_and_digest_mismatches(

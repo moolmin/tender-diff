@@ -12,31 +12,32 @@ make db-up
 make db-migrate
 ```
 
-Create or reuse a local test tender:
+Start the API after creating the local database and storage directory:
 
 ```sh
-cd apps/api
-uv run --locked python - <<'PY'
-from datetime import UTC, datetime
-from uuid import UUID
-
-from app.db.repositories import TenderRepository
-from app.db.session import get_session_factory
-from app.domain.models import Tender
-
-tender_id = UUID("00000000-0000-4000-8000-000000000056")
-with get_session_factory().begin() as session:
-    if TenderRepository(session).get(tender_id) is None:
-        TenderRepository(session).add(
-            Tender(id=tender_id, title="Local API test tender", created_at=datetime.now(UTC))
-        )
-print(tender_id)
-PY
-cd ../..
 mkdir -p .local/document-storage
 export DOCUMENT_API_ENABLED=true
 export DOCUMENT_STORAGE_ROOT="$(pwd)/.local/document-storage"
 make dev-api
+```
+
+`POST /api/tenders` accepts strict JSON `{"title":"...","buyer":"..."}` and returns `201`
+with `{id,title,buyer,created_at}`. The server assigns the UUID and UTC timestamp. Title is
+1–500 characters and buyer is optional up to 500 characters; neither may be whitespace-only,
+and accepted strings are stored as submitted. `GET /api/tenders?limit=20&offset=0` returns the
+newest first (timestamp, then UUID), with limit 1–100 and offset ≥0. `GET /api/tenders/{id}`
+returns one tender or `404 tender_not_found`. Invalid bodies and query/path values return
+`422 validation_error`; database failures return `503 persistence_unavailable`.
+
+The local access boundary covers the exact collection path `/api/tenders`, its trailing-slash
+form, and nested tender paths before routing or slash redirects.
+
+After the server is running, create a tender in another terminal and use its returned ID:
+
+```sh
+export TENDER_ID="$(curl --fail-with-body -sS -X POST http://127.0.0.1:8000/api/tenders \
+  -H 'content-type: application/json' -d '{"title":"Local API test tender"}' \
+  | python3 -c 'import json,sys; print(json.load(sys.stdin)["id"])')"
 ```
 
 `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, and `DB_PASSWORD` are read from `.env`. The API activation and storage root are exported for this server process; the storage root must remain under application control. Swagger UI is at [http://127.0.0.1:8000/docs](http://127.0.0.1:8000/docs), and OpenAPI is at [http://127.0.0.1:8000/openapi.json](http://127.0.0.1:8000/openapi.json).
@@ -50,7 +51,7 @@ Upload an original PDF:
 ```sh
 document_id=$(curl --fail-with-body -sS \
   -F 'file=@original.pdf;type=application/pdf' -F 'kind=original' \
-  http://127.0.0.1:8000/api/tenders/00000000-0000-4000-8000-000000000056/documents \
+  "http://127.0.0.1:8000/api/tenders/${TENDER_ID}/documents" \
   | python3 -c 'import json,sys; print(json.load(sys.stdin)["id"])')
 curl --fail-with-body -sS -X POST \
   "http://127.0.0.1:8000/api/documents/${document_id}/parse-runs"
@@ -61,7 +62,7 @@ Upload an amendment with its explicit order:
 ```sh
 curl -F 'file=@amendment-1.pdf;type=application/pdf' -F 'kind=amendment' \
   -F 'amendment_order=1' \
-  http://127.0.0.1:8000/api/tenders/00000000-0000-4000-8000-000000000056/documents
+  "http://127.0.0.1:8000/api/tenders/${TENDER_ID}/documents"
 ```
 
 An amendment may also be registered without an order and confirmed later with

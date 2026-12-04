@@ -154,6 +154,15 @@ class TenderRepository:
         row = self.session.get(TenderRecord, tender_id)
         return _tender_domain(row) if row else None
 
+    def list(self, limit: int, offset: int) -> list[Tender]:
+        rows = self.session.scalars(
+            select(TenderRecord)
+            .order_by(TenderRecord.created_at.desc(), TenderRecord.id.desc())
+            .limit(limit)
+            .offset(offset)
+        ).all()
+        return [_tender_domain(row) for row in rows]
+
 
 class SourceDocumentRepository:
     def __init__(self, session: Session) -> None:
