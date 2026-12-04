@@ -2,10 +2,10 @@
 
 import logging
 from datetime import datetime
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 from uuid import UUID, uuid4
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, Query, Request
 from fastapi.exceptions import RequestValidationError
 from pydantic import BaseModel, Field, ValidationError, model_validator
 from sqlalchemy import select
@@ -27,7 +27,7 @@ from app.db.repositories import (
     VerificationExecutionRepository,
 )
 from app.db.session import get_session_factory
-from app.domain.models import ReviewIssue, TenderState
+from app.domain.models import EvidenceSpan, ReviewIssue, TenderState
 from app.extraction.service import ProcurementExtractionService
 from app.parsing.service import DocumentParsingService
 from app.reconciliation import (
@@ -134,6 +134,11 @@ class VerificationExecutionResponse(BaseModel):
     policy: AcceptancePolicyResult
 
 
+class EvidenceListResponse(BaseModel):
+    evidence: list[EvidenceSpan]
+    missing_ids: list[UUID]
+
+
 class ReviewDecisionResponse(BaseModel):
     id: UUID
     tender_id: UUID
@@ -193,6 +198,54 @@ def create_reconciliation_router(settings) -> APIRouter:
         },
     )
     factory = get_session_factory
+
+    @router.get("/evidence", response_model=EvidenceListResponse)
+    def list_evidence(
+        tender_id: UUID,
+        ids: Annotated[list[UUID], Query(min_length=1, max_length=100)],
+    ):
+        requested_ids = tuple(dict.fromkeys(ids))
+        try:
+            with factory()() as session:
+                if TenderRepository(session).get(tender_id) is None:
+                    raise APIError(404, "tender_not_found", "Tender does not exist")
+                found = EvidenceRepository(session).list_by_ids(tender_id, requested_ids)
+        except APIError:
+            raise
+        except SQLAlchemyError as exc:
+            logger.exception("Evidence retrieval failed")
+            raise APIError(503, "persistence_unavailable", "Could not retrieve evidence") from exc
+        by_id = {item.id: item for item in found}
+        return EvidenceListResponse(
+            evidence=[by_id[item_id] for item_id in requested_ids if item_id in by_id],
+            missing_ids=[item_id for item_id in requested_ids if item_id not in by_id],
+        )
+
+    @router.get("/verification-executions", response_model=list[VerificationExecutionResponse])
+    def list_verifications(
+        tender_id: UUID,
+        extraction_run_id: UUID | None = None,
+        limit: Annotated[int, Query(ge=1, le=100)] = 20,
+        offset: Annotated[int, Query(ge=0)] = 0,
+    ):
+        try:
+            with factory()() as session:
+                if TenderRepository(session).get(tender_id) is None:
+                    raise APIError(404, "tender_not_found", "Tender does not exist")
+                executions = VerificationExecutionRepository(session).list_for_tender(
+                    tender_id,
+                    extraction_run_id=extraction_run_id,
+                    limit=limit,
+                    offset=offset,
+                )
+        except APIError:
+            raise
+        except SQLAlchemyError as exc:
+            logger.exception("Verification history retrieval failed")
+            raise APIError(
+                503, "persistence_unavailable", "Could not retrieve verification history"
+            ) from exc
+        return executions
 
     @router.post(
         "/verification-executions",

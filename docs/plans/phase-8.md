@@ -78,8 +78,8 @@ The following routes are mounted only when `DOCUMENT_API_ENABLED=true`. Otherwis
 | Source PDF access | `GET /api/documents/{id}/content` (added in 8.2) | **G3** shipped (8.2) |
 | Parse runs | `POST/GET /api/documents/{id}/parse-runs`, `GET /api/parse-runs/{id}`, `/artifact` (synchronous; a failed outcome is still a recorded run) | ready |
 | Extraction runs | `POST/GET /api/documents/{id}/extraction-runs`, `GET /api/extraction-runs/{id}`, `/artifact` | ready; requires `DOCUMENT_API_EXTRACTION_ENABLED=true` and LLM configuration (otherwise 503 `extraction_disabled`) |
-| Verification | `POST /api/tenders/{id}/verification-executions` (one candidate per call, with complete `VerificationInputs`), `GET …/{execution_id}` | no list endpoint: **G4** (8.3) |
-| Evidence spans by ID | none (`EvidenceRepository.list_by_ids` exists) | **G2** (8.3) |
+| Verification | `POST /api/tenders/{id}/verification-executions` (one candidate per call, with complete `VerificationInputs`), `GET …/{execution_id}`, `GET /api/tenders/{id}/verification-executions` (added in 8.3) | **G4** shipped (8.3) |
+| Evidence spans by ID | `GET /api/tenders/{id}/evidence?ids=…` (added in 8.3) | **G2** shipped (8.3) |
 | Original review decisions | `POST/GET …/verification-executions/{id}/decisions`. Append-only. Rationale required. `accept` is limited to eligible, resolved, uniquely matched, semantically supported **original** evidence | ready |
 | Baseline | `POST /api/tenders/{id}/baseline` returns `conflict` or `initialized`. **One-shot:** once state v1 exists, every later request, including an identical retry, returns 409 `baseline_unavailable` | ready |
 | Conflicts / issues / coverage | `GET /conflicts`, `POST /conflicts/{id}/decisions`, `GET /issues` (unresolved only), `GET /coverage` (always `unknown`, `explicit_processing_selection_required`) | ready |
@@ -268,6 +268,16 @@ Shared requirements for every milestone:
 **Commit.** `feat(review): add verification outcomes and evidence inspector`.
 
 **Roadmap.** "Implement evidence inspector".
+
+**Status: accepted.** Delivered with these recorded decisions:
+
+- Verified at implementation: evidence spans are written only by baseline and amendment application, and span IDs first appear in state, change, issue, and analysis contracts. G2 therefore ships as a backend contract with tests and docs; its first frontend consumer is 8.5. The 8.3 inspector target is a verification execution (`?execution=`, optional `?location=` index into its verified locations, `?inspect=true` for the open Sheet), not a span ID.
+- G2: 1–100 repeated `ids` UUIDs (422 otherwise, including malformed tender IDs), duplicates collapsed at first position, `{evidence, missing_ids}` in request order. Tender scope is enforced in SQL; nonexistent and other-tender IDs are indistinguishable in `missing_ids`, and the response never contains foreign quotes or document IDs. Read-only, not capacity-gated; stored spans carry no geometry.
+- G4: optional `extraction_run_id`, `limit` 1–100 (default 20), `offset` ≥0. Execution rows store no creation timestamp, so history is ordered by execution ID ascending and is documented and labelled as not chronological; nothing is labelled latest. A corrupt stored row fails the whole list with the sanitized 500. No migration.
+- Observed source text: no contract stores or returns it, and browser-side slicing of parse artifacts was rejected as reconstruction (human decision). The inspector shows the model clue labelled "Model-suggested clue (not observed source text)" only when the execution's extraction run and artifact digest match the selected run; for `unique` it states that the clue text was found exactly (`exact-v1`) once at the verified page and code-point offsets; ambiguous matches list every location; missing locations show "Location unknown" with a page-less PDF link.
+- Review tab: URL-owned `document`, `run`, `parse` selection with no defaults. History comes from G4 (paged with `useInfiniteQuery`, "More executions may exist" while the last page is full) without loading the artifact or choosing a parse run. Evidence resolution, source match, semantic assessment, and acceptance policy are separate labelled fields from a namespaced presentation module; recorded review decisions are read-only. Verify and artifact loads share the 8.2 workspace lock; mutations never retry; capacity exhaustion offers a manual retry; interrupted requests report an unknown outcome and refetch history.
+- Validation: real-browser checks used headless Google Chrome against the real Vite app, API, and PostgreSQL, with a synthetic two-page PDF and extraction runs recorded by the real extraction service using `FakeExtractionProvider` (no live provider call). Capacity exhaustion in the browser was exercised by route interception. A mutation check confirmed the integration tests fail when either tender filter is removed.
+- Recorded for 8.8: the shared API client returns `undefined` data for a 2xx response whose body cannot be parsed (observed only when navigation interrupts an in-flight read; the cause is inferred, not established); the 100-item limit on the document, parse-run, and extraction-run lists remains; `tenders.test.tsx` intermittently fails under concurrent CPU load because jsdom lacks `ResizeObserver` (passes in isolation).
 
 ### 8.4 — Original review, conflicts, and baseline (high)
 

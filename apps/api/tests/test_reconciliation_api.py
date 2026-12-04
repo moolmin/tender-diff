@@ -27,11 +27,15 @@ def test_analysis_maps_incomplete_snapshot_range_to_broken_history() -> None:
 def test_reconciliation_routes_are_opt_in_and_registered() -> None:
     with TestClient(create_app(DocumentAPISettings(enabled=False))) as client:
         response = client.get(f"/api/tenders/{_TENDER}/state")
+        evidence = client.get(f"/api/tenders/{_TENDER}/evidence?ids={_TENDER}")
+        executions = client.get(f"/api/tenders/{_TENDER}/verification-executions")
     assert response.status_code == 404
+    assert evidence.status_code == executions.status_code == 404
 
     application = create_app(DocumentAPISettings(enabled=True))
     paths = application.openapi()["paths"]
     assert "/api/tenders/{tender_id}/verification-executions" in paths
+    assert "/api/tenders/{tender_id}/evidence" in paths
     assert "/api/tenders/{tender_id}/baseline" in paths
     assert "/api/tenders/{tender_id}/amendments/apply" in paths
     assert "/api/tenders/{tender_id}/amendments/resolve" in paths
@@ -86,6 +90,10 @@ def test_reconciliation_openapi_matches_runtime_response_contracts() -> None:
     assert "supersedes_review_decision_ids" in apply_schema["$defs"][decision_name]["properties"]
 
     expected = {
+        ("/api/tenders/{tender_id}/verification-executions", "get"): (
+            "VerificationExecutionResponse",
+            "200",
+        ),
         ("/api/tenders/{tender_id}/verification-executions", "post"): (
             "VerificationExecutionResponse",
             "201",
@@ -121,6 +129,10 @@ def test_reconciliation_openapi_matches_runtime_response_contracts() -> None:
         response_schema = response["content"]["application/json"]["schema"]
         actual = response_schema.get("$ref") or response_schema.get("items", {}).get("$ref")
         assert actual.endswith(f"/{component}")
+    evidence = paths["/api/tenders/{tender_id}/evidence"]["get"]["responses"]["200"]
+    assert evidence["content"]["application/json"]["schema"]["$ref"].endswith(
+        "/EvidenceListResponse"
+    )
     for path, path_item in paths.items():
         if not path.startswith("/api/tenders/{tender_id}/") or path.endswith("/documents"):
             continue
@@ -210,6 +222,16 @@ def test_reconciliation_routes_use_local_host_and_origin_boundary() -> None:
             f"/api/tenders/{_TENDER}/state",
             headers={"host": "external.example"},
         )
+        bad_evidence_host = client.get(
+            f"/api/tenders/{_TENDER}/evidence?ids={_TENDER}",
+            headers={"host": "external.example"},
+        )
+        non_loopback = TestClient(
+            create_app(DocumentAPISettings(enabled=True)), client=("192.0.2.1", 50000)
+        ).get(
+            f"/api/tenders/{_TENDER}/verification-executions",
+            headers={"host": "localhost:8000"},
+        )
         bad_origin = client.post(
             f"/api/tenders/{_TENDER}/baseline",
             headers={
@@ -221,6 +243,10 @@ def test_reconciliation_routes_use_local_host_and_origin_boundary() -> None:
 
     assert bad_host.status_code == 403
     assert bad_host.json()["error"]["code"] == "local_access_required"
+    assert bad_evidence_host.status_code == 403
+    assert bad_evidence_host.json()["error"]["code"] == "local_access_required"
+    assert non_loopback.status_code == 403
+    assert non_loopback.json()["error"]["code"] == "local_access_required"
     assert bad_origin.status_code == 403
     assert bad_origin.json()["error"]["code"] == "untrusted_origin"
 
@@ -238,6 +264,54 @@ def test_reconciliation_validation_errors_are_sanitized() -> None:
     assert response.json() == {
         "error": {"code": "validation_error", "message": "Request is invalid"}
     }
+
+
+def test_evidence_and_execution_list_query_validation_precedes_database_work(monkeypatch) -> None:
+    def route_work_must_not_start(*args, **kwargs):
+        raise AssertionError("invalid query reached repository work")
+
+    monkeypatch.setattr(reconciliation_api, "get_session_factory", route_work_must_not_start)
+    with TestClient(
+        create_app(DocumentAPISettings(enabled=True)), client=("127.0.0.1", 50000)
+    ) as client:
+        evidence = [
+            client.get(f"/api/tenders/{_TENDER}/evidence", headers={"host": "localhost:8000"}),
+            client.get(
+                f"/api/tenders/not-a-uuid/evidence?ids={_TENDER}",
+                headers={"host": "localhost:8000"},
+            ),
+            client.get(
+                f"/api/tenders/{_TENDER}/evidence?ids=bad&ids={_TENDER}",
+                headers={"host": "localhost:8000"},
+            ),
+            client.get(
+                f"/api/tenders/{_TENDER}/evidence?"
+                + "&".join(f"ids={_TENDER}" for _ in range(101)),
+                headers={"host": "localhost:8000"},
+            ),
+        ]
+        history = [
+            client.get(
+                "/api/tenders/not-a-uuid/verification-executions",
+                headers={"host": "localhost:8000"},
+            )
+        ] + [
+            client.get(
+                f"/api/tenders/{_TENDER}/verification-executions?limit={limit}",
+                headers={"host": "localhost:8000"},
+            )
+            for limit in (0, 101)
+        ]
+        history.append(
+            client.get(
+                f"/api/tenders/{_TENDER}/verification-executions?offset=-1",
+                headers={"host": "localhost:8000"},
+            )
+        )
+    assert all(response.status_code == 422 for response in evidence + history)
+    assert all(
+        response.json()["error"]["code"] == "validation_error" for response in evidence + history
+    )
 
 
 def test_reconciliation_request_body_limit_rejects_before_route_work(monkeypatch) -> None:
@@ -270,6 +344,8 @@ def test_read_routes_map_database_failures_to_sanitized_503(monkeypatch) -> None
 
     monkeypatch.setattr(reconciliation_api, "get_session_factory", unavailable_factory)
     paths = (
+        f"/api/tenders/{_TENDER}/evidence?ids={_TENDER}",
+        f"/api/tenders/{_TENDER}/verification-executions",
         f"/api/tenders/{_TENDER}/verification-executions/{_TENDER}/decisions",
         f"/api/tenders/{_TENDER}/state",
         f"/api/tenders/{_TENDER}/history",

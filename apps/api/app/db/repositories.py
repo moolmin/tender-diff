@@ -1363,6 +1363,23 @@ class VerificationExecutionRepository:
         )
         return self._domain(row) if row else None
 
+    def list_for_tender(
+        self,
+        tender_id: UUID,
+        *,
+        extraction_run_id: UUID | None = None,
+        limit: int,
+        offset: int,
+    ) -> tuple[PersistedVerificationExecution, ...]:
+        query = select(VerificationExecutionRecord).where(
+            VerificationExecutionRecord.tender_id == tender_id
+        )
+        if extraction_run_id is not None:
+            query = query.where(VerificationExecutionRecord.extraction_run_id == extraction_run_id)
+        # Execution rows have no timestamp, so IDs provide deterministic, not chronological, order.
+        query = query.order_by(VerificationExecutionRecord.id).limit(limit).offset(offset)
+        return tuple(self._domain(row) for row in self.session.scalars(query))
+
     def list_for_inputs(
         self, tender_id: UUID, inputs: VerificationInputs
     ) -> tuple[PersistedVerificationExecution, ...]:

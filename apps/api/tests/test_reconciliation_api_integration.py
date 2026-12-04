@@ -1,8 +1,9 @@
 import json
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 from datetime import UTC, datetime
 from decimal import Decimal
-from threading import Event
+from threading import BoundedSemaphore, Event
 from uuid import UUID, uuid4
 
 import pytest
@@ -20,6 +21,7 @@ from app.api import analysis as analysis_api
 from app.api import reconciliation as reconciliation_api
 from app.api import router as document_api
 from app.api.config import DocumentAPISettings
+from app.api.security import DocumentAPIBoundary
 from app.db.models import (
     AcceptedFactEvidence,
     AcceptedFactRecord,
@@ -47,6 +49,7 @@ from app.db.repositories import (
     EvidenceRepository,
     ExtractionRunRepository,
     PersistedReviewDecision,
+    PersistedVerificationExecution,
     ReviewDecisionRepository,
     ReviewIssueRepository,
     SourceDocumentRepository,
@@ -114,11 +117,21 @@ def test_corrupt_stored_verification_returns_sanitized_internal_error(migrated_s
                 "decided_at": datetime.now(UTC).isoformat(),
             },
         )
+        list_response = client.get(
+            f"/api/tenders/{tender_id}/verification-executions",
+            headers={"host": "localhost:8000"},
+        )
 
     assert response.status_code == 500
     assert response.json() == {"error": {"code": "internal_error", "message": "Request failed"}}
     assert marker not in response.text
     assert "Persisted verification snapshot is invalid" not in response.text
+    assert list_response.status_code == 500
+    assert list_response.json() == {
+        "error": {"code": "internal_error", "message": "Request failed"}
+    }
+    assert marker not in list_response.text
+    assert "Persisted verification snapshot is invalid" not in list_response.text
 
 
 def _baseline_write_inventory(session: Session, tender_id: UUID) -> dict[str, tuple[tuple, ...]]:
@@ -268,6 +281,208 @@ def test_verification_review_retrieval_and_cross_tender_rejection(migrated_schem
             headers={"host": "localhost:8000"},
         )
     assert hidden.status_code == 404
+
+
+@pytest.mark.integration
+def test_evidence_list_is_ordered_deduplicated_and_hides_foreign_tender(
+    migrated_schema, monkeypatch
+):
+    engine, _ = migrated_schema
+    tender_id, document_id, _, _, _ = _create_verification_case(engine)
+    foreign_id, foreign_document_id, _, _, _ = _create_verification_case(engine)
+    evidence_a = EvidenceSpan(
+        id=uuid4(),
+        tender_id=tender_id,
+        source_document_id=document_id,
+        quote="  Café — 一\n",
+        location=EvidenceLocation(page=2, section="§1", paragraph=3, start_offset=8, end_offset=16),
+    )
+    evidence_b = EvidenceSpan(
+        id=uuid4(),
+        tender_id=tender_id,
+        source_document_id=document_id,
+        quote="second",
+        location=EvidenceLocation(page=4),
+    )
+    foreign = EvidenceSpan(
+        id=uuid4(),
+        tender_id=foreign_id,
+        source_document_id=foreign_document_id,
+        quote="FOREIGN_SECRET",
+        location=EvidenceLocation(page=1),
+    )
+    with Session(engine) as session, session.begin():
+        repository = EvidenceRepository(session)
+        repository.add(evidence_a)
+        repository.add(evidence_b)
+        repository.add(foreign)
+    missing = uuid4()
+    with _client(monkeypatch, engine) as client:
+        response = client.get(
+            f"/api/tenders/{tender_id}/evidence?ids={evidence_b.id}&ids={evidence_a.id}"
+            f"&ids={evidence_b.id}&ids={missing}&ids={foreign.id}",
+            headers={"host": "localhost:8000"},
+        )
+    assert response.status_code == 200
+    assert [item["id"] for item in response.json()["evidence"]] == [
+        str(evidence_b.id),
+        str(evidence_a.id),
+    ]
+    assert response.json()["evidence"][1] == jsonable_encoder(evidence_a)
+    assert response.json()["missing_ids"] == [str(missing), str(foreign.id)]
+    assert "FOREIGN_SECRET" not in response.text
+    assert str(foreign_document_id) not in response.text
+
+
+@pytest.mark.integration
+def test_evidence_list_accepts_100_ids_and_checks_tender(migrated_schema, monkeypatch):
+    engine, _ = migrated_schema
+    tender_id, _, _, _, _ = _create_verification_case(engine)
+    ids = [uuid4() for _ in range(100)]
+    with _client(monkeypatch, engine) as client:
+        accepted = client.get(
+            f"/api/tenders/{tender_id}/evidence?" + "&".join(f"ids={item}" for item in ids),
+            headers={"host": "localhost:8000"},
+        )
+        unknown_tender = client.get(
+            f"/api/tenders/{uuid4()}/evidence?ids={ids[0]}",
+            headers={"host": "localhost:8000"},
+        )
+    assert accepted.status_code == 200
+    assert accepted.json() == {"evidence": [], "missing_ids": [str(item) for item in ids]}
+    assert unknown_tender.status_code == 404
+    assert unknown_tender.json()["error"]["code"] == "tender_not_found"
+
+
+@pytest.mark.integration
+def test_evidence_and_history_reads_are_read_only_and_not_capacity_gated(
+    migrated_schema, monkeypatch
+):
+    engine, _ = migrated_schema
+    tender_id, document_id, _, _, execution = _create_verification_case(engine, include_parse=False)
+    evidence = EvidenceSpan(
+        id=uuid4(),
+        tender_id=tender_id,
+        source_document_id=document_id,
+        quote="stored evidence",
+        location=EvidenceLocation(page=1),
+    )
+    with Session(engine) as session, session.begin():
+        EvidenceRepository(session).add(evidence)
+        VerificationExecutionRepository(session).add(execution)
+    with Session(engine) as session:
+        before = _baseline_write_inventory(session, tender_id)
+
+    app = create_app(DocumentAPISettings(enabled=True))
+    middleware = next(item for item in app.user_middleware if item.cls is DocumentAPIBoundary)
+    capacity = BoundedSemaphore(1)
+    middleware.kwargs["capacity"] = capacity
+    assert capacity.acquire(blocking=False)
+    try:
+        with TestClient(app, client=("127.0.0.1", 50000)) as client:
+            evidence_response = client.get(
+                f"/api/tenders/{tender_id}/evidence?ids={evidence.id}",
+                headers={"host": "localhost:8000"},
+            )
+            history_response = client.get(
+                f"/api/tenders/{tender_id}/verification-executions",
+                headers={"host": "localhost:8000"},
+            )
+    finally:
+        capacity.release()
+
+    with Session(engine) as session:
+        after = _baseline_write_inventory(session, tender_id)
+    assert evidence_response.status_code == history_response.status_code == 200
+    assert evidence_response.json()["evidence"][0]["id"] == str(evidence.id)
+    assert [item["id"] for item in history_response.json()] == [str(execution.id)]
+    assert after == before
+
+
+@pytest.mark.integration
+def test_verification_execution_list_filters_orders_pages_and_matches_get(
+    migrated_schema, monkeypatch
+):
+    engine, _ = migrated_schema
+    tender_id, _, extraction, _, execution = _create_verification_case(engine, include_parse=False)
+    second_run = replace(extraction, id=uuid4())
+    second_inputs = execution.verification.inputs.model_copy(
+        update={"extraction_run_id": second_run.id}
+    )
+    second_verification = execution.verification.model_copy(update={"inputs": second_inputs})
+    second_policy = execution.policy.model_copy(update={"inputs": second_inputs})
+    execution_b = PersistedVerificationExecution(
+        uuid4(), tender_id, second_verification, second_policy
+    )
+    foreign_tender_id, _, _, _, foreign_execution = _create_verification_case(
+        engine, include_parse=False
+    )
+    executions = sorted((execution, execution_b), key=lambda item: item.id)
+    with Session(engine) as session, session.begin():
+        ExtractionRunRepository(session).add(second_run)
+        repository = VerificationExecutionRepository(session)
+        for item in executions:
+            repository.add(item)
+        repository.add(foreign_execution)
+    with _client(monkeypatch, engine) as client:
+        base = f"/api/tenders/{tender_id}/verification-executions"
+        all_items = client.get(base, headers={"host": "localhost:8000"})
+        repeated = client.get(base, headers={"host": "localhost:8000"})
+        first = client.get(f"{base}?limit=1", headers={"host": "localhost:8000"})
+        second = client.get(f"{base}?limit=1&offset=1", headers={"host": "localhost:8000"})
+        filtered = client.get(
+            f"{base}?extraction_run_id={execution.verification.inputs.extraction_run_id}",
+            headers={"host": "localhost:8000"},
+        )
+        foreign_run = client.get(
+            f"{base}?extraction_run_id={foreign_execution.verification.inputs.extraction_run_id}",
+            headers={"host": "localhost:8000"},
+        )
+        foreign_tender = client.get(
+            f"/api/tenders/{foreign_tender_id}/verification-executions",
+            headers={"host": "localhost:8000"},
+        )
+        by_id = client.get(f"{base}/{executions[0].id}", headers={"host": "localhost:8000"})
+    assert (
+        all_items.status_code
+        == first.status_code
+        == second.status_code
+        == filtered.status_code
+        == foreign_run.status_code
+        == foreign_tender.status_code
+        == 200
+    )
+    assert [item["id"] for item in all_items.json()] == [str(item.id) for item in executions]
+    assert repeated.json() == all_items.json()
+    assert first.json() + second.json() == all_items.json()
+    assert [item["id"] for item in filtered.json()] == [str(execution.id)]
+    assert foreign_run.json() == []
+    assert foreign_tender.json() == [jsonable_encoder(foreign_execution)]
+    assert by_id.json() == all_items.json()[0]
+    with Session(engine) as session:
+        repository = VerificationExecutionRepository(session)
+        assert all_items.json() == [
+            jsonable_encoder(repository.get(tender_id, item.id)) for item in executions
+        ]
+
+
+@pytest.mark.integration
+def test_verification_execution_list_empty_and_checks_tender(migrated_schema, monkeypatch):
+    engine, _ = migrated_schema
+    tender_id, _, _, _, _ = _create_verification_case(engine, include_parse=False)
+    with _client(monkeypatch, engine) as client:
+        empty = client.get(
+            f"/api/tenders/{tender_id}/verification-executions",
+            headers={"host": "localhost:8000"},
+        )
+        unknown_tender = client.get(
+            f"/api/tenders/{uuid4()}/verification-executions",
+            headers={"host": "localhost:8000"},
+        )
+    assert empty.status_code == 200
+    assert empty.json() == []
+    assert unknown_tender.status_code == 404
+    assert unknown_tender.json()["error"]["code"] == "tender_not_found"
 
 
 @pytest.mark.integration

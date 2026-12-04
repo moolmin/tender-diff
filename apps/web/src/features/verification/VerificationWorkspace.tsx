@@ -1,0 +1,942 @@
+import {
+  useInfiniteQuery,
+  useMutation,
+  useIsMutating,
+  useQuery,
+  useQueryClient,
+} from '@tanstack/react-query';
+import { useNavigate } from '@tanstack/react-router';
+import { useRef, useState } from 'react';
+import { FileSearch, FileText } from 'lucide-react';
+import { ApiError } from '@/lib/api/client';
+import { Button } from '@/components/ui/button';
+import { Skeleton } from '@/components/ui/skeleton';
+import {
+  Sheet,
+  SheetContent,
+  SheetDescription,
+  SheetHeader,
+  SheetTitle,
+} from '@/components/ui/sheet';
+import {
+  acquireWorkspaceOperation,
+  documentContentUrl,
+  documentKeys,
+  listDocuments,
+  listExtractionRuns,
+  listParseRuns,
+  loadExtractionArtifact,
+  WorkspaceBusyError,
+} from '@/features/documents/api';
+import type { Candidate, ExtractionArtifact, Proposal } from '@/features/documents/types';
+import {
+  getDecisions,
+  getExecution,
+  listExecutions,
+  operationKey,
+  verificationKeys,
+  verifyCandidate,
+} from './api';
+import type {
+  ExecutionDecision,
+  VerificationExecution,
+  VerificationInputs,
+  VerifiedLocation,
+} from './types';
+import {
+  policyPresentation,
+  resolutionPresentation,
+  semanticPresentation,
+  sourceMatchPresentation,
+  type Presentation,
+} from './status';
+
+type Search = {
+  document?: string;
+  run?: string;
+  parse?: string;
+  execution?: string;
+  location?: number;
+  inspect?: true;
+};
+const collections = ['metadata', 'requirements', 'proposals', 'instructions'] as const;
+type Clue = {
+  collection: string;
+  candidate: Candidate | Proposal;
+  candidateIndex: number;
+  evidenceIndex: number;
+  quote: string | null;
+  page: number | null;
+};
+const message = (error: unknown, action: string) =>
+  error instanceof WorkspaceBusyError
+    ? 'Another document operation is running. Try again when it finishes.'
+    : error instanceof ApiError
+      ? ({
+          processing_capacity_exhausted: 'The server is busy with another document operation.',
+          network_error:
+            action === 'verify'
+              ? 'The verification outcome is unknown. Execution history is being refreshed.'
+              : 'The request could not connect to the API.',
+          verification_not_found: 'This verification execution was not found in this tender.',
+          provenance_mismatch: 'The selected source or artifact no longer matches this candidate.',
+          persistence_unavailable: 'Verification data is temporarily unavailable.',
+          tender_not_found: 'This tender could not be found.',
+          http_error: 'The requested API is not enabled.',
+        }[error.code] ?? error.message)
+      : action === 'verify'
+        ? 'The verification outcome is unknown. Execution history is being refreshed.'
+        : 'The requested data could not be loaded.';
+const sameInputs = (a: unknown, b: unknown): boolean =>
+  Object.is(a, b) ||
+  (!!a &&
+    !!b &&
+    typeof a === 'object' &&
+    typeof b === 'object' &&
+    Object.keys(a).length === Object.keys(b).length &&
+    Object.keys(a).every(
+      (key) =>
+        key in b &&
+        sameInputs((a as Record<string, unknown>)[key], (b as Record<string, unknown>)[key]),
+    ));
+const asPresentation = (item: Presentation) => (
+  <span className={`inline-flex items-center gap-1.5 ${item.tone}`}>
+    {item.icon}
+    <span>{item.label}</span>
+  </span>
+);
+const inputsPath = (inputs: VerificationInputs) =>
+  `${inputs.candidate.collection}[${inputs.candidate.candidate_index}].evidence[${inputs.candidate.evidence_index ?? 'no evidence index'}]`;
+
+export function VerificationWorkspace({ tenderId, search }: { tenderId: string; search: Search }) {
+  const navigate = useNavigate({ from: '/tenders/$tenderId/review' });
+  const client = useQueryClient();
+  const busy = useIsMutating({ mutationKey: operationKey(tenderId) }) > 0;
+  const [actionMessage, setActionMessage] = useState('');
+  const [trigger, setTrigger] = useState<HTMLElement | null>(null);
+  const documentsQuery = useQuery({
+    queryKey: documentKeys.list(tenderId),
+    queryFn: () => listDocuments(tenderId),
+  });
+  const documents = documentsQuery.data ?? [];
+  const document = documents.find((item) => item.id === search.document);
+  const parseQuery = useQuery({
+    queryKey: documentKeys.parseRuns(document?.id ?? ''),
+    queryFn: () => listParseRuns(document!.id),
+    enabled: !!document,
+  });
+  const extractionQuery = useQuery({
+    queryKey: documentKeys.extractionRuns(document?.id ?? ''),
+    queryFn: () => listExtractionRuns(document!.id),
+    enabled: !!document,
+  });
+  const parseRuns = (parseQuery.data ?? []).filter(
+    (item) => item.outcome !== 'failed' && !!item.artifact_sha256,
+  );
+  const extractionRuns = (extractionQuery.data ?? []).filter(
+    (item) => item.outcome === 'success' && item.artifact_available,
+  );
+  const selectedRun = extractionRuns.find((item) => item.id === search.run);
+  const selectedParse = parseRuns.find((item) => item.id === search.parse);
+  const history = useInfiniteQuery({
+    queryKey: verificationKeys.history(tenderId, selectedRun?.id ?? ''),
+    initialPageParam: 0,
+    queryFn: ({ pageParam }) => listExecutions(tenderId, selectedRun!.id, pageParam),
+    getNextPageParam: (lastPage, _pages, lastPageParam) =>
+      lastPage.length === 100 ? lastPageParam + 100 : undefined,
+    enabled: !!selectedRun,
+  });
+  const historyRows = history.data?.pages.flat() ?? [];
+  const executionQuery = useQuery({
+    queryKey: verificationKeys.execution(tenderId, search.execution ?? ''),
+    queryFn: () => getExecution(tenderId, search.execution!),
+    enabled: !!search.execution,
+  });
+  const execution = executionQuery.data;
+  const notPart = Boolean(
+    execution && selectedRun && execution.verification.inputs.extraction_run_id !== selectedRun.id,
+  );
+  const decisions = useQuery({
+    queryKey: verificationKeys.decisions(tenderId, execution?.id ?? ''),
+    queryFn: () => getDecisions(tenderId, execution!.id),
+    enabled: !!execution && !notPart,
+  });
+  const [loaded, setLoaded] = useState<{ runId: string; artifact: ExtractionArtifact }>();
+  const artifact = loaded && loaded.runId === selectedRun?.id ? loaded.artifact : undefined;
+  const [artifactError, setArtifactError] = useState('');
+  const activeLocation = execution?.verification.source_match.locations[search.location ?? -1];
+  const sheetOpen = Boolean(search.inspect && search.execution);
+  const lock = useRef(false);
+  const artifactMutation = useMutation({
+    mutationKey: operationKey(tenderId),
+    retry: false,
+    mutationFn: async () => {
+      if (!selectedRun) throw new Error('Choose a run');
+      const release = acquireWorkspaceOperation(tenderId);
+      try {
+        return await loadExtractionArtifact(selectedRun.id);
+      } finally {
+        release();
+      }
+    },
+  });
+  const verify = useMutation({
+    mutationKey: operationKey(tenderId),
+    retry: false,
+    mutationFn: async (inputs: VerificationInputs) => {
+      if (lock.current) throw new WorkspaceBusyError();
+      lock.current = true;
+      const release = acquireWorkspaceOperation(tenderId);
+      try {
+        return await verifyCandidate(tenderId, inputs);
+      } finally {
+        release();
+        lock.current = false;
+      }
+    },
+    onSuccess: async (result) => {
+      setActionMessage(
+        `Verification recorded (${result.id}). Verification does not change tender state.`,
+      );
+      if (selectedRun)
+        await client.invalidateQueries({
+          queryKey: verificationKeys.history(tenderId, selectedRun.id),
+        });
+      await navigate({
+        search: (old) => ({ ...old, execution: result.id, inspect: true, location: undefined }),
+      });
+    },
+    onError: async (error) => {
+      setActionMessage(
+        error instanceof ApiError && error.code === 'processing_capacity_exhausted'
+          ? `${message(error, 'verify')} Retry verification manually.`
+          : message(error, 'verify'),
+      );
+      if (error instanceof ApiError && error.code === 'network_error' && selectedRun)
+        await client.refetchQueries({
+          queryKey: verificationKeys.history(tenderId, selectedRun.id),
+        });
+    },
+  });
+  const clues: Clue[] = [];
+  if (artifact && selectedRun?.document_kind)
+    for (const collection of collections) {
+      const rows = artifact.output[collection];
+      if (!Array.isArray(rows)) continue;
+      rows.forEach((candidate, candidateIndex) => {
+        if (!candidate || !('evidence' in candidate) || !Array.isArray(candidate.evidence)) return;
+        candidate.evidence.forEach((evidence, evidenceIndex) =>
+          clues.push({
+            collection,
+            candidate: candidate as Candidate,
+            candidateIndex,
+            evidenceIndex,
+            quote: evidence?.quote ?? null,
+            page: evidence?.page_number ?? null,
+          }),
+        );
+      });
+    }
+  const artifactMatches = (item: VerificationExecution) =>
+    !!selectedRun &&
+    item.verification.inputs.extraction_run_id === selectedRun.id &&
+    item.verification.inputs.extraction_artifact_sha256 === selectedRun.artifact_sha256;
+  const clueFor = (item: VerificationExecution) =>
+    artifactMatches(item)
+      ? clues.find((clue) =>
+          sameInputs(item.verification.inputs.candidate, {
+            collection: clue.collection,
+            candidate_index: clue.candidateIndex,
+            evidence_index: clue.evidenceIndex,
+          }),
+        )
+      : undefined;
+  const chosenClue = execution && clueFor(execution);
+  const updateSearch = (change: Partial<Search>) =>
+    navigate({ search: (old) => ({ ...old, ...change }) });
+  const loadArtifact = async () => {
+    if (!selectedRun || busy) return;
+    setArtifactError('');
+    try {
+      const data = await artifactMutation.mutateAsync();
+      client.setQueryData(['extraction-runs', selectedRun.id, 'artifact'], data);
+      setLoaded({ runId: selectedRun.id, artifact: data });
+    } catch (error) {
+      setArtifactError(message(error, 'artifact'));
+    }
+  };
+  const retryVerify = () => {
+    const prior = verify.variables;
+    if (prior && !busy) verify.mutate(prior);
+  };
+  const loadMore = () => history.fetchNextPage();
+
+  if (documentsQuery.isPending)
+    return (
+      <section aria-label="Loading review" className="mt-6 space-y-3">
+        <Skeleton className="h-10 w-full" />
+        <Skeleton className="h-24 w-full" />
+      </section>
+    );
+  if (documentsQuery.isError)
+    return (
+      <section className="mt-6 rounded-md border p-5">
+        <h2 className="font-semibold">Review data could not be loaded</h2>
+        <p>{message(documentsQuery.error, 'load')}</p>
+        <Button onClick={() => void documentsQuery.refetch()}>Retry</Button>
+      </section>
+    );
+  return (
+    <section className="mt-6 space-y-6">
+      <div className="grid gap-4 sm:grid-cols-3">
+        <label className="space-y-2 text-sm font-medium">
+          Source document
+          <select
+            aria-label="Source document"
+            className="h-9 w-full rounded-md border bg-background px-3"
+            value={document?.id ?? ''}
+            onChange={(e) =>
+              void navigate({
+                search: (old) => ({
+                  ...old,
+                  document: e.target.value || undefined,
+                  run: undefined,
+                  parse: undefined,
+                  execution: undefined,
+                  location: undefined,
+                  inspect: undefined,
+                }),
+              })
+            }
+          >
+            <option value="">Choose a document</option>
+            {documents.map((item) => (
+              <option key={item.id} value={item.id}>
+                {item.filename} · {item.kind}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="space-y-2 text-sm font-medium">
+          Extraction run
+          <select
+            aria-label="Extraction run"
+            className="h-9 w-full rounded-md border bg-background px-3"
+            value={selectedRun?.id ?? ''}
+            disabled={!document}
+            onChange={(e) =>
+              void navigate({
+                search: (old) => ({
+                  ...old,
+                  run: e.target.value || undefined,
+                  parse: undefined,
+                  execution: undefined,
+                  inspect: undefined,
+                  location: undefined,
+                }),
+              })
+            }
+          >
+            <option value="">Choose a successful run</option>
+            {extractionRuns.map((item) => (
+              <option key={item.id} value={item.id}>
+                {item.id} · {item.started_at}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="space-y-2 text-sm font-medium">
+          Parse run
+          <select
+            aria-label="Parse run"
+            className="h-9 w-full rounded-md border bg-background px-3"
+            value={selectedParse?.id ?? ''}
+            disabled={!document}
+            onChange={(e) => void updateSearch({ parse: e.target.value || undefined })}
+          >
+            <option value="">Choose a parse artifact</option>
+            {parseRuns.map((item) => (
+              <option key={item.id} value={item.id}>
+                {item.id} · {item.started_at}
+              </option>
+            ))}
+          </select>
+        </label>
+      </div>
+      {document && (
+        <div className="flex items-center gap-3 rounded-md border p-4">
+          <FileText aria-hidden="true" className="size-4" />
+          {document.filename} <span className="font-mono text-xs">{document.id}</span>
+          {!selectedParse && (
+            <span className="text-xs text-muted-foreground">
+              Choose a parse run with an available artifact before verifying.
+            </span>
+          )}
+        </div>
+      )}
+      {selectedRun && (
+        <section className="space-y-3">
+          <div className="flex items-center gap-3">
+            <h2 className="font-semibold">Verification history</h2>
+            <span className="text-xs text-muted-foreground">
+              Ordered by execution ID; IDs are not chronological.
+            </span>
+          </div>
+          {history.isPending && <p role="status">Loading execution history…</p>}
+          {history.isError && (
+            <div role="alert">
+              History could not be loaded.{' '}
+              <Button onClick={() => void history.refetch()}>Retry history</Button>
+            </div>
+          )}
+          {historyRows.length > 0 && (
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-sm">
+                <thead>
+                  <tr>
+                    {[
+                      'Candidate path',
+                      'Execution ID',
+                      'Parse run',
+                      'Evidence resolution',
+                      'Source match',
+                      'Semantic',
+                      'Acceptance policy',
+                      '',
+                    ].map((item) => (
+                      <th key={item} className="p-2">
+                        {item}
+                      </th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {historyRows.map((item) => {
+                    const clue = clueFor(item);
+                    const v = item.verification;
+                    return (
+                      <tr key={item.id} className="border-t">
+                        <td className="p-2">
+                          {inputsPath(v.inputs)}
+                          {clue ? (
+                            'name' in clue.candidate && <div>{clue.candidate.name}</div>
+                          ) : (
+                            <div className="text-xs text-muted-foreground">
+                              Model clue not shown for this execution.
+                            </div>
+                          )}
+                        </td>
+                        <td className="p-2 font-mono text-xs">{item.id}</td>
+                        <td className="p-2 font-mono text-xs">
+                          {v.inputs.parse_artifact?.run_id ?? 'No parse run'}
+                        </td>
+                        <td className="p-2">
+                          {asPresentation(resolutionPresentation(v.resolution.status))}
+                        </td>
+                        <td className="p-2">
+                          {asPresentation(sourceMatchPresentation(v.source_match.status))}
+                        </td>
+                        <td className="p-2">
+                          {asPresentation(semanticPresentation(v.semantic.status))}
+                        </td>
+                        <td className="p-2">
+                          {asPresentation(policyPresentation(item.policy.status))}
+                        </td>
+                        <td>
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            onClick={(e) => {
+                              setTrigger(e.currentTarget);
+                              void updateSearch({
+                                execution: item.id,
+                                inspect: true,
+                                location: undefined,
+                              });
+                            }}
+                          >
+                            Inspect evidence
+                          </Button>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+          {historyRows.length === 0 && history.isSuccess && (
+            <p className="text-sm">No verification executions for this extraction run.</p>
+          )}
+          {history.hasNextPage && (
+            <p className="text-xs text-muted-foreground">More executions may exist.</p>
+          )}
+          {history.hasNextPage && (
+            <Button
+              variant="outline"
+              disabled={history.isFetchingNextPage}
+              onClick={() => void loadMore()}
+            >
+              Load more
+            </Button>
+          )}
+          {history.isFetchNextPageError && (
+            <div role="alert">
+              More execution history could not be loaded.{' '}
+              <Button variant="outline" onClick={() => void loadMore()}>
+                Retry loading more
+              </Button>
+            </div>
+          )}
+        </section>
+      )}
+      {selectedRun && (
+        <section className="space-y-3">
+          <div className="flex items-center gap-3">
+            <h2 className="font-semibold">Extraction candidates</h2>
+            <Button variant="outline" disabled={busy} onClick={() => void loadArtifact()}>
+              {artifact ? 'Reload extraction artifact' : 'Load candidates'}
+            </Button>
+          </div>
+          {artifactError && <p role="alert">{artifactError}</p>}
+          {!artifact && (
+            <p className="text-sm text-muted-foreground">
+              Load candidates to inspect model-suggested clues.
+            </p>
+          )}
+          {artifact &&
+            collections.map((collection) => {
+              const rows = artifact.output[collection];
+              if (!Array.isArray(rows)) return null;
+              const visibleRows = rows
+                .map((candidate, index) => ({ candidate, index }))
+                .filter(
+                  ({ candidate }) =>
+                    candidate && 'evidence' in candidate && Array.isArray(candidate.evidence),
+                );
+              if (!visibleRows.length) return null;
+              return (
+                <section key={collection} className="space-y-3 rounded-md border p-4">
+                  <h3 className="font-medium">{collection}</h3>
+                  {visibleRows.map(({ candidate, index }) => (
+                    <div key={index} className="border-t pt-3">
+                      <p className="font-medium">
+                        {'name' in candidate
+                          ? candidate.name
+                          : (candidate.target_description ?? candidate.intent)}{' '}
+                        · {candidate.category} ·{' '}
+                        {'status' in candidate ? candidate.status : candidate.intent} ·{' '}
+                        {'extracted_value' in candidate
+                          ? (candidate.extracted_value ?? 'No value provided')
+                          : (candidate.proposed_value ?? 'No value provided')}
+                      </p>
+                      {candidate.evidence.length === 0 && (
+                        <p className="mt-2 text-sm">No evidence clue provided</p>
+                      )}
+                      {candidate.evidence.map((evidence, evidenceIndex) => {
+                        const matching = historyRows.filter(
+                          (item) =>
+                            artifactMatches(item) &&
+                            sameInputs(item.verification.inputs.candidate, {
+                              collection,
+                              candidate_index: index,
+                              evidence_index: evidenceIndex,
+                            }),
+                        );
+                        const inputs: VerificationInputs | undefined =
+                          document && selectedParse && selectedRun
+                            ? {
+                                extraction_run_id: selectedRun.id,
+                                extraction_artifact_sha256: selectedRun.artifact_sha256!,
+                                document_kind: document.kind,
+                                candidate: {
+                                  collection,
+                                  candidate_index: index,
+                                  evidence_index: evidenceIndex,
+                                },
+                                source_document_id: document.id,
+                                source_sha256: document.content_sha256,
+                                parse_artifact: {
+                                  run_id: selectedParse.id,
+                                  artifact_sha256: selectedParse.artifact_sha256!,
+                                },
+                              }
+                            : undefined;
+                        return (
+                          <div key={evidenceIndex} className="mt-3 rounded-md bg-muted/40 p-3">
+                            <p className="text-xs font-medium">Evidence clue {evidenceIndex}</p>
+                            <p className="mt-1 text-sm">
+                              Model-suggested clue (not observed source text):{' '}
+                              {evidence.quote ?? 'No quote provided'}
+                            </p>
+                            <p className="text-xs text-muted-foreground">
+                              Model-suggested page {evidence.page_number ?? 'unknown'}
+                            </p>
+                            <Button
+                              className="mt-3"
+                              size="sm"
+                              disabled={!inputs || busy || verify.isPending}
+                              onClick={() => {
+                                setActionMessage('');
+                                if (inputs) verify.mutate(inputs);
+                              }}
+                            >
+                              Verify this clue
+                            </Button>
+                            {!selectedParse && (
+                              <p className="mt-2 text-xs">
+                                Select a parse run before verification.
+                              </p>
+                            )}
+                            <p className="mt-2 text-xs">
+                              {matching.length === 0
+                                ? 'Not verified'
+                                : `${matching.length} matching executions`}
+                            </p>
+                            {matching.map((item) => (
+                              <span key={item.id} className="mr-2 font-mono text-xs">
+                                {item.id}
+                              </span>
+                            ))}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  ))}
+                </section>
+              );
+            })}
+        </section>
+      )}
+      {actionMessage && <p role="status">{actionMessage}</p>}
+      {verify.isError &&
+        verify.error instanceof ApiError &&
+        verify.error.code === 'processing_capacity_exhausted' && (
+          <Button variant="outline" disabled={busy} onClick={retryVerify}>
+            Retry verification
+          </Button>
+        )}
+      {search.execution && executionQuery.isPending && (
+        <p role="status">Loading verification execution…</p>
+      )}
+      {search.execution && executionQuery.isError && (
+        <div role="alert">
+          {message(executionQuery.error, 'execution')}{' '}
+          <Button onClick={() => void executionQuery.refetch()}>Retry</Button>
+        </div>
+      )}
+      {executionQuery.isError &&
+        executionQuery.error instanceof ApiError &&
+        executionQuery.error.code === 'verification_not_found' && (
+          <p>This execution was not found in this tender.</p>
+        )}
+      {execution && !notPart && (
+        <ExecutionPanel
+          execution={execution}
+          decisions={decisions.data ?? []}
+          decisionsLoading={decisions.isPending}
+          decisionsError={decisions.isError ? message(decisions.error, 'decisions') : ''}
+          onInspect={(index, e) => {
+            setTrigger(e.currentTarget);
+            void updateSearch({ execution: execution.id, location: index, inspect: true });
+          }}
+        />
+      )}
+      {notPart && <p role="status">This execution is not part of the selected extraction run.</p>}
+      <EvidenceSheet
+        open={sheetOpen}
+        location={activeLocation}
+        clue={chosenClue}
+        execution={execution}
+        executionLoading={executionQuery.isPending}
+        executionError={
+          executionQuery.isError
+            ? executionQuery.error instanceof ApiError &&
+              executionQuery.error.code === 'verification_not_found'
+              ? 'This execution was not found in this tender.'
+              : message(executionQuery.error, 'execution')
+            : ''
+        }
+        onRetryExecution={() => void executionQuery.refetch()}
+        decisions={decisions.data ?? []}
+        decisionsLoading={decisions.isPending}
+        decisionsError={decisions.isError ? message(decisions.error, 'decisions') : ''}
+        onRetryDecisions={() => void decisions.refetch()}
+        onOpenChange={(next) => {
+          if (!next) {
+            void updateSearch({ inspect: undefined, location: undefined });
+            window.setTimeout(() => trigger?.focus(), 0);
+          }
+        }}
+      />
+    </section>
+  );
+}
+
+function ExecutionPanel({
+  execution,
+  decisions,
+  decisionsLoading,
+  decisionsError,
+  onInspect,
+}: {
+  execution: VerificationExecution;
+  decisions: ExecutionDecision[];
+  decisionsLoading: boolean;
+  decisionsError: string;
+  onInspect: (index: number, event: React.MouseEvent<HTMLButtonElement>) => void;
+}) {
+  const v = execution.verification;
+  const locations = v.source_match.locations;
+  return (
+    <section className="space-y-4 rounded-md border p-4" aria-label={`Execution ${execution.id}`}>
+      <h2 className="font-semibold">Verification outcome</h2>
+      <p className="font-mono text-xs break-all">{execution.id}</p>
+      <p className="text-sm">Verification does not accept the candidate or change tender state.</p>
+      <div className="grid gap-4 sm:grid-cols-2">
+        {[
+          [
+            'Evidence resolution',
+            resolutionPresentation(v.resolution.status),
+            v.resolution.diagnostic,
+          ],
+          [
+            'Source match',
+            sourceMatchPresentation(v.source_match.status),
+            v.source_match.diagnostic,
+          ],
+          ['Semantic', semanticPresentation(v.semantic.status), v.semantic.diagnostic],
+          [
+            'Acceptance policy',
+            policyPresentation(execution.policy.status),
+            execution.policy.reason,
+          ],
+        ].map(([label, presentation, diagnostic]) => (
+          <div key={String(label)}>
+            <h3 className="text-xs font-medium">{String(label)}</h3>
+            {asPresentation(presentation as Presentation)}
+            <p>{String(diagnostic ?? 'No diagnostic recorded')}</p>
+            {label === 'Semantic' && <p>Rule ID: {v.semantic.rule_id ?? 'Unknown'}</p>}
+            {label === 'Acceptance policy' && (
+              <p>Policy version: {execution.policy.verification_policy_version}</p>
+            )}
+          </div>
+        ))}
+      </div>
+      <h3 className="font-medium">Matched locations</h3>
+      {locations.length === 0 ? (
+        <p>Location unknown — no verified page or offsets</p>
+      ) : (
+        <ul>
+          {locations.map((loc, index) => (
+            <li key={`${loc.parse_run_id}-${index}`}>
+              Location {index + 1}: page {loc.location.page ?? 'unknown'}, code-point offsets [
+              {loc.location.start_offset ?? 'unknown'}, {loc.location.end_offset ?? 'unknown'}),
+              geometry {loc.geometry_mapping}
+              <Button size="sm" variant="outline" onClick={(event) => onInspect(index, event)}>
+                Inspect evidence
+              </Button>
+            </li>
+          ))}
+        </ul>
+      )}
+      <h3 className="font-medium">Recorded review decisions</h3>
+      {decisionsLoading ? (
+        <Skeleton className="h-6 w-48" />
+      ) : decisionsError ? (
+        <p role="alert">{decisionsError}</p>
+      ) : decisions.length === 0 ? (
+        <p>No review decisions recorded</p>
+      ) : (
+        <ul>
+          {decisions.map((item) => (
+            <li key={item.id}>
+              {item.decision.decision}: {item.decision.rationale}
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+}
+
+function EvidenceSheet({
+  open,
+  location,
+  clue,
+  execution,
+  executionLoading,
+  executionError,
+  onRetryExecution,
+  decisions,
+  decisionsLoading,
+  decisionsError,
+  onRetryDecisions,
+  onOpenChange,
+}: {
+  open: boolean;
+  location?: VerifiedLocation;
+  clue?: Clue;
+  execution?: VerificationExecution;
+  executionLoading: boolean;
+  executionError: string;
+  onRetryExecution: () => void;
+  decisions: ExecutionDecision[];
+  decisionsLoading: boolean;
+  decisionsError: string;
+  onRetryDecisions: () => void;
+  onOpenChange: (open: boolean) => void;
+}) {
+  const matchedLocation = location ?? execution?.verification.source_match.locations[0];
+  const unique =
+    execution?.verification.source_match.status === 'unique' &&
+    !!matchedLocation &&
+    matchedLocation.location.page !== null &&
+    matchedLocation.location.start_offset !== null &&
+    matchedLocation.location.end_offset !== null;
+  const ambiguous = execution?.verification.source_match.status === 'ambiguous';
+  const locations = execution?.verification.source_match.locations ?? [];
+  const sourceId =
+    location?.source_document_id ?? execution?.verification.inputs.source_document_id;
+  return (
+    <Sheet open={open} onOpenChange={onOpenChange}>
+      <SheetContent
+        className="w-full overflow-y-auto sm:max-w-xl"
+        aria-describedby="evidence-description"
+      >
+        <SheetHeader>
+          <SheetTitle>Evidence inspector</SheetTitle>
+          <SheetDescription id="evidence-description">
+            Verification evidence and outcomes for this execution.
+          </SheetDescription>
+        </SheetHeader>
+        {executionLoading ? (
+          <div role="status" className="space-y-3 p-4">
+            <Skeleton className="h-5 w-40" />
+            <Skeleton className="h-16 w-full" />
+          </div>
+        ) : executionError ? (
+          <div role="alert" className="p-4">
+            {executionError === 'This execution was not found in this tender.'
+              ? executionError
+              : `Execution could not be loaded. ${executionError}`}{' '}
+            <Button onClick={onRetryExecution}>Retry execution</Button>
+          </div>
+        ) : execution ? (
+          <div className="space-y-4 px-4 pb-6 text-sm">
+            <p className="font-mono break-all">{execution.id}</p>
+            <p className="font-mono break-all">
+              Document: {execution.verification.inputs.source_document_id}
+            </p>
+            <p className="font-mono break-all">
+              Extraction run: {execution.verification.inputs.extraction_run_id} · artifact{' '}
+              {execution.verification.inputs.extraction_artifact_sha256}
+            </p>
+            <p className="break-all">Candidate path: {inputsPath(execution.verification.inputs)}</p>
+            <p className="font-mono break-all">
+              {execution.verification.inputs.parse_artifact
+                ? `Parse run: ${execution.verification.inputs.parse_artifact.run_id} · artifact ${execution.verification.inputs.parse_artifact.artifact_sha256}`
+                : 'No parse run'}
+            </p>
+            {clue ? (
+              <div>
+                <h3 className="font-medium">Model-suggested clue (not observed source text)</h3>
+                <p className="whitespace-pre-wrap">{clue.quote ?? 'No quote provided'}</p>
+                {clue.page !== null && <p>Model-suggested page {clue.page} (unverified)</p>}
+              </div>
+            ) : (
+              <p>Model clue is not shown for this execution.</p>
+            )}
+            {unique && (
+              <p>
+                The clue text was found exactly (exact-v1) once on page{' '}
+                {matchedLocation!.location.page} at code-point offsets{' '}
+                {matchedLocation!.location.start_offset}–{matchedLocation!.location.end_offset}.
+              </p>
+            )}
+            {ambiguous && (
+              <div>
+                <p>The clue text occurs at multiple locations:</p>
+                <ul>
+                  {locations.map((loc, index) => (
+                    <li key={index}>
+                      Page {loc.location.page ?? 'unknown'}, code-point offsets [
+                      {loc.location.start_offset ?? 'unknown'},{' '}
+                      {loc.location.end_offset ?? 'unknown'})
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+            {locations.length === 0 ? (
+              <p>Location unknown — no verified page or offsets</p>
+            ) : location ? (
+              <p>
+                Selected matched location: page {location.location.page ?? 'unknown'}, offsets [
+                {location.location.start_offset ?? 'unknown'},{' '}
+                {location.location.end_offset ?? 'unknown'}), geometry {location.geometry_mapping}
+              </p>
+            ) : null}
+            {locations.length > 0 && !location && (
+              <ul>
+                {locations.map((item, index) => (
+                  <li key={`${item.parse_run_id}-${index}`}>
+                    Matched location {index + 1}: page {item.location.page ?? 'unknown'}, offsets [
+                    {item.location.start_offset ?? 'unknown'},{' '}
+                    {item.location.end_offset ?? 'unknown'})
+                  </li>
+                ))}
+              </ul>
+            )}
+            {locations.length > 0
+              ? locations.map((item, index) => (
+                  <a
+                    key={`${item.source_document_id}-${index}`}
+                    className="inline-flex min-h-11 items-center gap-2 underline"
+                    href={documentContentUrl(
+                      item.source_document_id,
+                      item.location.page ?? undefined,
+                    )}
+                    target="_blank"
+                    rel="noreferrer"
+                    aria-label={`Open source PDF${item.location.page === null ? '' : ` at page ${item.location.page}`} (opens in a new tab)`}
+                  >
+                    <FileSearch aria-hidden="true" className="size-4" />
+                    Open source PDF
+                    {item.location.page === null ? '' : ` at page ${item.location.page}`}
+                  </a>
+                ))
+              : sourceId && (
+                  <a
+                    className="inline-flex min-h-11 items-center gap-2 underline"
+                    href={documentContentUrl(sourceId)}
+                    target="_blank"
+                    rel="noreferrer"
+                    aria-label="Open source PDF (opens in a new tab)"
+                  >
+                    <FileSearch aria-hidden="true" className="size-4" />
+                    Open source PDF
+                  </a>
+                )}
+            <h3 className="font-medium">Recorded review decisions</h3>
+            {decisionsError ? (
+              <div role="alert">
+                {decisionsError} <Button onClick={onRetryDecisions}>Retry decisions</Button>
+              </div>
+            ) : decisionsLoading ? (
+              <Skeleton className="h-6 w-48" />
+            ) : decisions.length ? (
+              decisions.map((item) => (
+                <p key={item.id}>
+                  {item.decision.decision}: {item.decision.rationale}
+                </p>
+              ))
+            ) : (
+              <p>No review decisions recorded</p>
+            )}
+          </div>
+        ) : null}
+      </SheetContent>
+    </Sheet>
+  );
+}
