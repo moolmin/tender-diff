@@ -92,6 +92,21 @@ class MissingTenderError(ValueError):
     """A source document references a tender that does not exist."""
 
 
+@dataclass(frozen=True)
+class ProposalApplication:
+    decision: Any
+    change: ChangeRecordORM
+    state_id: UUID
+    state_version: int
+    state_as_of_order: int
+
+
+@dataclass(frozen=True)
+class ProposalApplicationLookup:
+    status: str
+    applications: tuple[ProposalApplication, ...]
+
+
 def _value_json(value: ProcurementValue) -> dict[str, Any]:
     return value.model_dump(mode="json")
 
@@ -688,6 +703,72 @@ class AmendmentRepository:
         if record is None or record.decision_snapshot != decision.model_dump(mode="json"):
             return None
         return record.operation_id
+
+    def proposal_applications(self, tender_id: UUID, inputs: Any) -> ProposalApplicationLookup:
+        from app.reconciliation.operations import AmendmentReviewDecision
+
+        rows = self.session.execute(
+            select(AmendmentAcceptanceRecord, ChangeRecordORM, TenderStateRecord)
+            .outerjoin(
+                ChangeRecordORM,
+                (ChangeRecordORM.operation_id == AmendmentAcceptanceRecord.operation_id)
+                & (ChangeRecordORM.tender_id == AmendmentAcceptanceRecord.tender_id),
+            )
+            .outerjoin(
+                TenderStateRecord,
+                (TenderStateRecord.id == ChangeRecordORM.to_state_id)
+                & (TenderStateRecord.tender_id == ChangeRecordORM.tender_id),
+            )
+            .where(
+                AmendmentAcceptanceRecord.tender_id == tender_id,
+                AmendmentAcceptanceRecord.source_document_id == inputs.source_document_id,
+            )
+            .order_by(TenderStateRecord.version, TenderStateRecord.as_of_order)
+        ).all()
+        applied = []
+        ambiguous = False
+        for acceptance, change, state in rows:
+            if change is None or state is None:
+                raise PersistedDataIntegrityError("Applied amendment has no resulting change")
+            try:
+                decision = AmendmentReviewDecision.model_validate_json(
+                    json.dumps(acceptance.decision_snapshot)
+                )
+            except ValidationError as exc:
+                raise PersistedDataIntegrityError(
+                    "Persisted amendment acceptance is invalid"
+                ) from exc
+            stored_inputs = decision.verification_inputs
+            if (
+                decision.id != acceptance.decision_id
+                or decision.verification_execution_id != acceptance.verification_execution_id
+                or decision.source_document_id != acceptance.source_document_id
+                or decision.source_sha256 != acceptance.source_sha256
+                or stored_inputs.source_document_id != acceptance.source_document_id
+                or stored_inputs.source_sha256 != acceptance.source_sha256
+            ):
+                raise PersistedDataIntegrityError("Persisted amendment acceptance is inconsistent")
+            same = (
+                stored_inputs.extraction_run_id == inputs.extraction_run_id
+                and stored_inputs.extraction_artifact_sha256 == inputs.extraction_artifact_sha256
+                and stored_inputs.candidate.collection == "proposals"
+                and inputs.candidate.collection == "proposals"
+                and stored_inputs.candidate.candidate_index == inputs.candidate.candidate_index
+            )
+            if same:
+                applied.append(
+                    ProposalApplication(
+                        decision, change, state.id, state.version, state.as_of_order
+                    )
+                )
+            elif (
+                stored_inputs.extraction_run_id != inputs.extraction_run_id
+                or stored_inputs.extraction_artifact_sha256 != inputs.extraction_artifact_sha256
+            ):
+                ambiguous = True
+        if applied:
+            return ProposalApplicationLookup("applied", tuple(applied))
+        return ProposalApplicationLookup("ambiguous" if ambiguous else "not_applied", ())
 
     def add_acceptance(
         self, operation_id: UUID, tender_id: UUID, decision: Any, operation_sha256: str

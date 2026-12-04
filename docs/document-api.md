@@ -162,7 +162,46 @@ The server owns every fingerprint. Clients pass the values below verbatim and ne
 
 None of these values authorize anything. Apply-time validation against authoritative state is unchanged. Resending an identical apply body for a decision that was already applied returns `already_applied` without a `resulting_state`.
 
-All three endpoints are read-only and outside the processing capacity gate. Their errors are:
+### Proposal application identity and status
+
+A new decision ID mints a new operation ID, so decision replay alone cannot stop a second application of the same proposal. `/amendments/apply` therefore also checks the **logical proposal identity**:
+
+- tender;
+- amendment `source_document_id` and `source_sha256`;
+- `extraction_run_id` and `extraction_artifact_sha256`;
+- the `proposals` candidate index.
+
+Every field comes from the persisted acceptance decision snapshot, so no migration is needed. The identity deliberately excludes:
+
+- the decision ID;
+- the verification execution;
+- the evidence index;
+- the parse run;
+- state, values, and text.
+
+So another execution of the same proposal, for example one with identical inputs or one re-verified against a different parse run, maps to the same identity. A different proposal index in the same run, or another amendment, remains a distinct operation even when the text is identical.
+
+Inside its tender lock, before resolving or recording anything, apply returns HTTP 409 `ApplicationBatchResult` with `status: "conflict"` and no `operation_ids` when:
+
+- `proposal_already_applied`: the same identity was already applied by another decision. The response does not present the new decision as the one that succeeded.
+- `application_identity_ambiguous`: an operation from the same amendment source was applied from a *different* extraction run. No content matching decides whether a re-extracted proposal is the same one, so the request fails closed. Proposals of the run that was already used remain applicable.
+
+Exact replay of an applied decision keeps returning `already_applied`. A blocked request writes nothing.
+
+`GET /verification-executions/{execution_id}/amendment-application` reports the persisted status for an amendment proposal execution:
+
+- `not_applied`: `applications: []`.
+- `applied`: one entry per persisted application of that identity, ordered by resulting state version. Each entry has:
+  - `operation_id`, `decision_id`, the applying `verification_execution_id`, `operation_kind`, `requirement_id`, and `change_id`;
+  - `resulting_state`;
+  - `superseded_review_decision_ids`.
+
+  Applications recorded before this check existed are listed as they are, not deduplicated.
+- `ambiguous`: `reason_code: "application_identity_ambiguous"` and `applications: null`.
+
+The endpoint is informational and read-only. It records no decision, runs no provider, is outside the capacity gate, and uses the same tender isolation, trusted-local boundary, and error codes as the endpoints above. A malformed or inconsistent stored acceptance returns a sanitized HTTP 500. Apply enforces the identity independently under its lock; a prior read is never required for correctness.
+
+The proposal, blockers, application-status, and resolve endpoints are read-only and outside the processing capacity gate. Their errors are:
 
 | Status | Code | When |
 |---|---|---|

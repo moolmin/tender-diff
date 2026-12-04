@@ -166,6 +166,19 @@ def apply_amendment(
                 if all(operation_id is not None for operation_id in applied):
                     return outcome(BatchStatus.ALREADY_APPLIED, "decision_in_history", applied)
                 return outcome(BatchStatus.STALE_STATE, "expected_state_mismatch")
+            amendments = AmendmentRepository(session)
+            exact = tuple(
+                amendments.applied_operation_for_decision(tender_id, decision)
+                for decision in decisions
+            )
+            for decision, operation_id in zip(decisions, exact, strict=True):
+                if operation_id is not None:
+                    continue
+                lookup = amendments.proposal_applications(tender_id, decision.verification_inputs)
+                if lookup.status == "applied":
+                    return outcome(BatchStatus.CONFLICT, "proposal_already_applied")
+                if lookup.status == "ambiguous":
+                    return outcome(BatchStatus.CONFLICT, "application_identity_ambiguous")
             sources_repo = SourceDocumentRepository(session)
             sources = []
             while True:
@@ -221,7 +234,6 @@ def apply_amendment(
             )
             if gated is not None:
                 return outcome(BatchStatus.CONFLICT, gated[1], operation_ids, (gated[0],))
-            amendments = AmendmentRepository(session)
             if any(
                 amendments.was_applied(tender_id, operation_id) for operation_id in operation_ids
             ):

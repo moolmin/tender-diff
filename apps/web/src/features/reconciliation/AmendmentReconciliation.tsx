@@ -13,6 +13,7 @@ import { ApiError } from '@/lib/api/client';
 import {
   applyAmendment,
   getBlockers,
+  getApplication,
   getProposal,
   isPreconditions,
   listAllDocuments,
@@ -66,6 +67,11 @@ export function AmendmentReconciliation({
     queryFn: () => getBlockers(tenderId, execution.id),
     retry: false,
   });
+  const applicationQuery = useQuery({
+    queryKey: reconciliationKeys.application(tenderId, execution.id),
+    queryFn: () => getApplication(tenderId, execution.id),
+    retry: false,
+  });
   const docsQuery = useQuery({
     queryKey: reconciliationKeys.documents(tenderId),
     queryFn: () => listAllDocuments(tenderId),
@@ -102,24 +108,68 @@ export function AmendmentReconciliation({
   const opener = useRef<HTMLButtonElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   const lock = useRef(false);
+  const resending = useRef(false);
   const proposal = proposalQuery.data;
   const state = stateQuery.data;
   const blockers = blockersQuery.data;
+  const application = applicationQuery.data;
+  const applicationAllowsAction =
+    applicationQuery.isSuccess && application?.status === 'not_applied';
+  const appliedSupersededIds = new Set(
+    (application?.status === 'applied' ? application.applications : [])?.flatMap(
+      (item) => item.superseded_review_decision_ids,
+    ) ?? [],
+  );
   const ids = blockers?.status === 'blocked' ? (blockers.blocking_decision_ids ?? []) : [];
   const blockerSetMatches =
     !!confirmedBlockerIds &&
     confirmedBlockerIds.length === ids.length &&
     confirmedBlockerIds.every((id, index) => id === ids[index]);
   const confirmedSupersession = supersede && blockerSetMatches && !blockersQuery.isFetching;
-  const outcomePending = !!storedBody;
+  const pendingDecisionApplied = (() => {
+    if (application?.status !== 'applied' || !storedBody) return false;
+    try {
+      const decisionId = (JSON.parse(storedBody) as { decisions?: { id?: string }[] })
+        .decisions?.[0]?.id;
+      return (
+        !!decisionId &&
+        (application.applications ?? []).some((item) => item.decision_id === decisionId)
+      );
+    } catch {
+      return false;
+    }
+  })();
+  const outcomePending = !!storedBody && !pendingDecisionApplied;
   const applicationComplete = outcomeStatus === 'applied' || outcomeStatus === 'already_applied';
+  useEffect(() => {
+    if (pendingDecisionApplied) writePendingBody(bodyKey, undefined);
+  }, [bodyKey, pendingDecisionApplied]);
   useEffect(() => {
     return client.getQueryCache().subscribe((event) => {
       if (event.type !== 'updated' || event.action.type !== 'success') return;
       const stateKey = reviewKeys.state(tenderId).join('/');
       const blockersKey = reconciliationKeys.blockers(tenderId, execution.id).join('/');
+      const applicationKey = reconciliationKeys.application(tenderId, execution.id).join('/');
       const key = event.query.queryKey.join('/');
-      if (key !== stateKey && key !== blockersKey) return;
+      if (key !== stateKey && key !== blockersKey && key !== applicationKey) return;
+      if (key === applicationKey && storedBody) {
+        const status = event.query.state.data as typeof application;
+        if (status?.status === 'applied') {
+          try {
+            const decisionId = (JSON.parse(storedBody) as { decisions?: { id?: string }[] })
+              .decisions?.[0]?.id;
+            if (
+              decisionId &&
+              status.applications?.some((item) => item.decision_id === decisionId)
+            ) {
+              setStoredBody(undefined);
+              writePendingBody(bodyKey, undefined);
+            }
+          } catch {
+            // Keep an unreadable pending request available for an explicit recovery attempt.
+          }
+        }
+      }
       const next = event.query.state.data as typeof blockers;
       const nextIds = next?.status === 'blocked' ? (next.blocking_decision_ids ?? []) : [];
       if (
@@ -166,18 +216,30 @@ export function AmendmentReconciliation({
         }
       }
     });
-  }, [client, confirmedBlockerIds, execution.id, outcomePending, preview, supersede, tenderId]);
+  }, [
+    bodyKey,
+    client,
+    confirmedBlockerIds,
+    execution.id,
+    outcomePending,
+    preview,
+    storedBody,
+    supersede,
+    tenderId,
+  ]);
   const isReady =
     (!!proposal &&
       !!state &&
       docsQuery.isSuccess &&
       blockersQuery.isSuccess &&
+      applicationAllowsAction &&
       !blockersQuery.isFetching &&
       blockers?.status === 'clear') ||
     (!!proposal &&
       !!state &&
       docsQuery.isSuccess &&
       blockersQuery.isSuccess &&
+      applicationAllowsAction &&
       blockers?.status === 'blocked' &&
       confirmedSupersession);
   const canTarget = !!proposal && (proposal.proposal.intent === 'add' || !!selectedTarget);
@@ -187,6 +249,7 @@ export function AmendmentReconciliation({
       reviewKeys.history(tenderId),
       ...(refreshConflicts ? [reviewKeys.conflicts(tenderId), reviewKeys.issues(tenderId)] : []),
       reconciliationKeys.blockers(tenderId, execution.id),
+      reconciliationKeys.application(tenderId, execution.id),
       reviewKeys.decisions(tenderId, execution.id),
       verificationKeys.decisions(tenderId, execution.id),
     ];
@@ -305,10 +368,14 @@ export function AmendmentReconciliation({
     retry: false,
     onSuccess: async (result: ApplyResult) => {
       lock.current = false;
+      resending.current = false;
       setStoredBody(undefined);
       writePendingBody(bodyKey, undefined);
       setApplyError('');
       setApplyOpen(false);
+      await client.invalidateQueries({
+        queryKey: reconciliationKeys.application(tenderId, execution.id),
+      });
       if (result.status === 'applied' && result.resulting_state) {
         setOutcome(`Applied — new state version ${result.resulting_state.version}.`);
         setOutcomeStatus(result.status);
@@ -368,7 +435,10 @@ export function AmendmentReconciliation({
     onError: async (error) => {
       lock.current = false;
       setApplyOpen(false);
+      const isResend = resending.current;
+      resending.current = false;
       if (
+        !isResend &&
         error instanceof ApiError &&
         error.status >= 400 &&
         error.status < 500 &&
@@ -392,9 +462,10 @@ export function AmendmentReconciliation({
       ]);
     },
   });
-  const submitApply = (body: string) => {
+  const submitApply = (body: string, recovery = false) => {
     if (lock.current) return;
     lock.current = true;
+    resending.current = recovery;
     applyMutation.mutate(body);
   };
   const conflictsQuery = useQuery({
@@ -455,6 +526,29 @@ export function AmendmentReconciliation({
           </p>
         </section>
       )}
+      {applicationQuery.isPending && (
+        <p role="status">Checking whether this proposal has already been applied…</p>
+      )}
+      {applicationQuery.isError && (
+        <p role="alert">Application status is unavailable. Preview is unavailable.</p>
+      )}
+      {application?.status === 'ambiguous' && (
+        <p role="alert">Application identity is ambiguous. Preview is unavailable.</p>
+      )}
+      {application?.status === 'applied' &&
+        (application.applications ?? []).map((item) => (
+          <div key={item.change_id} role="status" className="space-y-1 rounded-md border p-3">
+            <p>Already applied in state version {item.resulting_state.version}.</p>
+            <p className="break-all">Applying decision ID: {item.decision_id}</p>
+            <Link
+              to="/tenders/$tenderId/current-state"
+              params={{ tenderId }}
+              search={{ revision: undefined, item: undefined }}
+            >
+              Current state
+            </Link>
+          </div>
+        ))}
       {blockersQuery.isPending && <p role="status">Checking effective review blockers…</p>}
       {blockersQuery.isError && (
         <p role="alert">
@@ -468,9 +562,18 @@ export function AmendmentReconciliation({
       )}
       {blockers?.status === 'blocked' && (
         <div className="space-y-2">
-          <p>Effective review decisions block application:</p>
+          <p>
+            {application?.status === 'applied'
+              ? 'Recorded review decisions:'
+              : 'Effective review decisions block application:'}
+          </p>
           {(blockers.blocking_decisions ?? []).map((decision) => (
             <article key={decision.id} className="rounded-md border p-2">
+              {appliedSupersededIds.has(decision.id) ? (
+                <p>Superseded by the applied decision.</p>
+              ) : application?.status === 'applied' ? (
+                <p>Recorded review decision; not superseded by the applied decision.</p>
+              ) : null}
               <p>Type: {decision.decision.decision}</p>
               <p>Rationale: {decision.decision.rationale}</p>
               <p>Decided at: {decision.decision.decided_at}</p>
@@ -481,20 +584,22 @@ export function AmendmentReconciliation({
               )}
             </article>
           ))}
-          <label className="flex items-start gap-2">
-            <input
-              type="checkbox"
-              checked={supersede}
-              disabled={outcomePending || applicationComplete}
-              onChange={(event) => {
-                setSupersede(event.target.checked);
-                setConfirmedBlockerIds(event.target.checked ? [...ids] : undefined);
-                setBlockerSetChanged(false);
-                discardPreview();
-              }}
-            />
-            Supersede these {ids.length} decisions for this application only; history is kept
-          </label>
+          {application?.status !== 'applied' && (
+            <label className="flex items-start gap-2">
+              <input
+                type="checkbox"
+                checked={supersede}
+                disabled={outcomePending || applicationComplete || !applicationAllowsAction}
+                onChange={(event) => {
+                  setSupersede(event.target.checked);
+                  setConfirmedBlockerIds(event.target.checked ? [...ids] : undefined);
+                  setBlockerSetChanged(false);
+                  discardPreview();
+                }}
+              />
+              Supersede these {ids.length} decisions for this application only; history is kept
+            </label>
+          )}
           {blockerSetChanged && !outcomePending && (
             <p role="alert">The blocker set changed and must be reviewed again.</p>
           )}
@@ -517,6 +622,7 @@ export function AmendmentReconciliation({
             variant="outline"
             disabled={
               outcomePending ||
+              !applicationAllowsAction ||
               applicationComplete ||
               !docsQuery.isSuccess ||
               discoveryMutation.isPending
@@ -540,7 +646,7 @@ export function AmendmentReconciliation({
                         type="radio"
                         name={`target-${execution.id}`}
                         checked={selectedTarget === id}
-                        disabled={outcomePending || applicationComplete}
+                        disabled={outcomePending || applicationComplete || !applicationAllowsAction}
                         onChange={() => {
                           setSelectedTarget(id);
                           discardPreview();
@@ -567,7 +673,7 @@ export function AmendmentReconciliation({
           <Input
             id={`addition-name-${execution.id}`}
             value={additionName}
-            disabled={outcomePending || applicationComplete}
+            disabled={outcomePending || applicationComplete || !applicationAllowsAction}
             onChange={(event) => {
               setAdditionName(event.target.value);
               discardPreview();
@@ -582,7 +688,7 @@ export function AmendmentReconciliation({
             id={`amendment-rationale-${execution.id}`}
             className="min-h-20 w-full rounded-md border bg-background p-2"
             value={rationale}
-            disabled={outcomePending || applicationComplete}
+            disabled={outcomePending || applicationComplete || !applicationAllowsAction}
             onChange={(event) => {
               setRationale(event.target.value);
               discardPreview();
@@ -622,7 +728,7 @@ export function AmendmentReconciliation({
         </p>
       )}
       {previewNotice && !outcomePending && <p role="status">{previewNotice}</p>}
-      {preview && !outcomePending && (
+      {preview && !outcomePending && applicationAllowsAction && (
         <section className="space-y-2 rounded-md border p-3">
           <p>Resolution status: {preview.resolution.status}</p>
           <p>Reason: {preview.resolution.reason}</p>
@@ -703,7 +809,7 @@ export function AmendmentReconciliation({
           type="button"
           variant="outline"
           disabled={applyMutation.isPending}
-          onClick={() => submitApply(storedBody)}
+          onClick={() => submitApply(storedBody, true)}
         >
           Resend the identical request
         </Button>
@@ -716,7 +822,7 @@ export function AmendmentReconciliation({
           onSave={saveConflict}
         />
       )}
-      <Dialog open={applyOpen} onOpenChange={setApplyOpen}>
+      <Dialog open={applyOpen && applicationAllowsAction} onOpenChange={setApplyOpen}>
         <DialogContent
           onCloseAutoFocus={(event) => {
             event.preventDefault();

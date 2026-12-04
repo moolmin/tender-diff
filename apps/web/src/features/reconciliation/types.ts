@@ -25,6 +25,23 @@ export type AmendmentBlockers = {
   blocking_decisions: ReviewDecision[] | null;
   reason_code?: string | null;
 };
+export type AmendmentApplication = {
+  verification_execution_id: string;
+  status: 'not_applied' | 'applied' | 'ambiguous';
+  reason_code: 'application_identity_ambiguous' | null;
+  applications:
+    | {
+        operation_id: string;
+        decision_id: string;
+        verification_execution_id: string;
+        operation_kind: 'add' | 'update' | 'remove';
+        requirement_id: string;
+        change_id: string;
+        resulting_state: StateReference;
+        superseded_review_decision_ids: string[];
+      }[]
+    | null;
+};
 export type StateReference = Pick<State, 'id' | 'version' | 'as_of_order'>;
 export type AmendmentDecision = {
   version: 'amendment-review-v1';

@@ -2,9 +2,7 @@
 
 import json
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import replace
 from datetime import UTC, datetime
-from hashlib import sha256
 from threading import Barrier, Event
 from time import monotonic
 from uuid import uuid4
@@ -32,7 +30,6 @@ from app.db.models import (
     ReviewDecisionRecord,
 )
 from app.db.repositories import (
-    ExtractionRunRepository,
     PersistedDataIntegrityError,
     PersistedVerificationExecution,
     ReviewDecisionRepository,
@@ -40,14 +37,11 @@ from app.db.repositories import (
     TenderStateRepository,
     VerificationExecutionRepository,
 )
-from app.extraction.artifacts import canonical_artifact_bytes
-from app.extraction.models import AmendmentDocumentExtraction
 from app.main import create_app
 from app.reconciliation.application import BatchStatus, apply_amendment
 from app.reconciliation.models import ApplicationPreconditions, superseded_operation_fingerprint
 from app.reconciliation.operations import (
     AmendmentReviewDecision,
-    proposal_fingerprint,
     resolve_amendment_operation,
 )
 from app.verification.policy import HumanDecisionKind, HumanReviewDecision
@@ -761,11 +755,13 @@ def test_superseding_metadata_operation_preserves_metadata_and_still_requires_it
     monkeypatch, migrated_schema
 ):
     engine, _ = migrated_schema
-    tender, _, _, requirement, decision, run, execution = _seed_unapplied_amendment(
-        monkeypatch, engine, order=1
-    )
+    data = _seed_case(monkeypatch, engine, apply_first=False, second_update=True)
+    tender_id = data["tender_id"]
+    requirement = data["requirement"]
+    decision = data["decision_one"]
+    execution = data["execution"]
     with Session(engine) as session, session.begin():
-        blocker_id = _stored_decision(session, tender.id, execution, HumanDecisionKind.REJECT)
+        blocker_id = _stored_decision(session, tender_id, execution, HumanDecisionKind.REJECT)
     metadata_decision = AmendmentReviewDecision.model_validate_json(
         json.dumps(
             decision.model_dump(mode="json")
@@ -780,14 +776,14 @@ def test_superseding_metadata_operation_preserves_metadata_and_still_requires_it
         )
     )
     with Session(engine) as session:
-        resolution, precondition = _ready(session, tender.id, metadata_decision)
+        resolution, precondition = _ready(session, tender_id, metadata_decision)
     assert resolution.accepted is not None
     assert resolution.accepted.operation_version == "3"
     assert resolution.accepted.metadata is not None
     with Session(engine) as session:
         applied = apply_amendment(
             session,
-            tender_id=tender.id,
+            tender_id=tender_id,
             expected=metadata_decision.prior_state,
             decisions=(metadata_decision,),
             preconditions=(precondition,),
@@ -795,55 +791,24 @@ def test_superseding_metadata_operation_preserves_metadata_and_still_requires_it
     assert applied.status == BatchStatus.APPLIED
     with Session(engine) as session:
         revisions = TenderStateRepository(session).revision_map(
-            tender.id, applied.resulting_state.id
+            tender_id, applied.resulting_state.id
         )
         revision = session.get(RequirementRevision, revisions[requirement.id])
         assert revision is not None and revision.approved_metadata is not None
-        current = TenderStateRepository(session).get(tender.id)
+        current = TenderStateRepository(session).get(tender_id)
         assert current is not None
-    proposal = AmendmentDocumentExtraction.model_validate_json(
-        canonical_artifact_bytes(run.result_artifact["output"])
-    ).proposals[0]
-    next_proposal = proposal.model_copy(
-        update={
-            "previous_value": "June",
-            "proposed_value": "July",
-        }
-    )
-    artifact = {
-        **run.result_artifact,
-        "output": AmendmentDocumentExtraction(proposals=(next_proposal,)).model_dump(mode="json"),
-    }
-    artifact_bytes = canonical_artifact_bytes(artifact)
-    digest = sha256(artifact_bytes).hexdigest()
-    next_run = replace(
-        run,
-        id=uuid4(),
-        result_artifact=artifact,
-        configuration={
-            **run.configuration,
-            "artifact_sha256": digest,
-            "artifact_size_bytes": len(artifact_bytes),
-        },
-    )
-    next_inputs = execution.verification.inputs.model_copy(
-        update={"extraction_run_id": next_run.id, "extraction_artifact_sha256": digest}
-    )
-    next_execution = PersistedVerificationExecution(
-        id=uuid4(),
-        tender_id=tender.id,
-        verification=execution.verification.model_copy(update={"inputs": next_inputs}),
-        policy=execution.policy.model_copy(update={"inputs": next_inputs}),
-    )
+    with Session(engine) as session:
+        next_execution = VerificationExecutionRepository(session).get(
+            tender_id, data["decision_two"].verification_execution_id
+        )
+        assert next_execution is not None
     with Session(engine) as session, session.begin():
-        ExtractionRunRepository(session).add(next_run)
-        VerificationExecutionRepository(session).add(next_execution)
         second_blocker = _stored_decision(
-            session, tender.id, next_execution, HumanDecisionKind.REJECT
+            session, tender_id, next_execution, HumanDecisionKind.REJECT
         )
     missing_metadata = AmendmentReviewDecision.model_validate_json(
         json.dumps(
-            decision.model_dump(mode="json")
+            data["decision_two"].model_dump(mode="json")
             | {
                 "id": str(uuid4()),
                 "prior_state": {
@@ -851,19 +816,16 @@ def test_superseding_metadata_operation_preserves_metadata_and_still_requires_it
                     "version": current.version,
                     "as_of_order": current.as_of_order,
                 },
-                "verification_execution_id": str(next_execution.id),
-                "verification_inputs": next_inputs.model_dump(mode="json"),
-                "proposal_sha256": proposal_fingerprint(next_proposal),
                 "supersedes_review_decision_ids": [str(second_blocker)],
             }
         )
     )
     with Session(engine) as session:
-        _, missing_metadata_precondition = _ready(session, tender.id, missing_metadata)
+        _, missing_metadata_precondition = _ready(session, tender_id, missing_metadata)
     with Session(engine) as session:
         result = apply_amendment(
             session,
-            tender_id=tender.id,
+            tender_id=tender_id,
             expected=missing_metadata.prior_state,
             decisions=(missing_metadata,),
             preconditions=(missing_metadata_precondition,),
@@ -909,78 +871,27 @@ def test_mixed_authorization_batch_writes_nothing_when_one_item_is_blocked(
     monkeypatch, migrated_schema
 ):
     engine, _ = migrated_schema
-    data = _seed_case(monkeypatch, engine)
-    first_proposal, second_proposal = AmendmentDocumentExtraction.model_validate_json(
-        canonical_artifact_bytes(data["run"].result_artifact["output"])
-    ).proposals
-    first_proposal = first_proposal.model_copy(
-        update={
-            "previous_value": "June",
-            "proposed_value": "July",
-        }
-    )
-    artifact = {
-        **data["run"].result_artifact,
-        "output": AmendmentDocumentExtraction(
-            proposals=(first_proposal, second_proposal)
-        ).model_dump(mode="json"),
-    }
-    artifact_bytes = canonical_artifact_bytes(artifact)
-    artifact_digest = sha256(artifact_bytes).hexdigest()
-    changed_run = replace(
-        data["run"],
-        id=uuid4(),
-        result_artifact=artifact,
-        configuration={
-            **data["run"].configuration,
-            "artifact_sha256": artifact_digest,
-            "artifact_size_bytes": len(artifact_bytes),
-        },
-    )
-    inputs = data["execution"].verification.inputs.model_copy(
-        update={
-            "extraction_run_id": changed_run.id,
-            "extraction_artifact_sha256": artifact_digest,
-        }
-    )
-    changed_execution = PersistedVerificationExecution(
-        id=uuid4(),
-        tender_id=data["tender_id"],
-        verification=data["execution"].verification.model_copy(update={"inputs": inputs}),
-        policy=data["execution"].policy.model_copy(update={"inputs": inputs}),
-    )
+    data = _seed_case(monkeypatch, engine, apply_first=False)
     with Session(engine) as session, session.begin():
-        ExtractionRunRepository(session).add(changed_run)
-        VerificationExecutionRepository(session).add(changed_execution)
-        blocked_execution = VerificationExecutionRepository(session).get(
-            data["tender_id"], data["decision_two"].verification_execution_id
+        _stored_decision(
+            session,
+            data["tender_id"],
+            VerificationExecutionRepository(session).get(
+                data["tender_id"], data["decision_two"].verification_execution_id
+            ),
+            HumanDecisionKind.REJECT,
         )
-        assert blocked_execution is not None
-        _stored_decision(session, data["tender_id"], blocked_execution, HumanDecisionKind.REJECT)
-    decision_one = AmendmentReviewDecision.model_validate_json(
-        json.dumps(
-            data["decision_two"].model_dump(mode="json")
-            | {
-                "id": str(uuid4()),
-                "verification_execution_id": str(changed_execution.id),
-                "verification_inputs": inputs.model_dump(mode="json"),
-                "proposal_sha256": proposal_fingerprint(first_proposal),
-                "selected_target_id": str(data["requirement"].id),
-                "approved_addition_name": None,
-            }
-        )
-    )
     with Session(engine) as session:
         before = _tender_write_inventory(session, data["tender_id"])
     with Session(engine) as session:
         result = apply_amendment(
             session,
             tender_id=data["tender_id"],
-            expected=data["target_two"],
-            decisions=(decision_one, data["decision_two"]),
+            expected=data["decision_one"].prior_state,
+            decisions=(data["decision_one"], data["decision_two"]),
             preconditions=(),
         )
-    assert result.status == BatchStatus.CONFLICT
+    assert result.status == BatchStatus.CONFLICT, result.reason_code
     assert result.reason_code == "review_decision_blocks_acceptance"
     with Session(engine) as session:
         assert _tender_write_inventory(session, data["tender_id"]) == before

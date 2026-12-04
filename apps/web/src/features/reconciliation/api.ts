@@ -2,6 +2,7 @@ import { ApiError, apiFetch, apiFetchWithStatus } from '@/lib/api/client';
 import type { DocumentResponse } from '@/features/documents/types';
 import type {
   AmendmentBlockers,
+  AmendmentApplication,
   AmendmentDecision,
   AmendmentProposal,
   ApplyResult,
@@ -18,6 +19,8 @@ export const reconciliationKeys = {
     ['tenders', t, 'executions', e, 'amendment-proposal'] as const,
   blockers: (t: string, e: string) =>
     ['tenders', t, 'executions', e, 'amendment-blockers'] as const,
+  application: (t: string, e: string) =>
+    ['tenders', t, 'executions', e, 'amendment-application'] as const,
   documents: (t: string) => ['tenders', t, 'reconciliation-documents'] as const,
   resolve: (t: string, e: string, s: string, decision: string) =>
     ['tenders', t, 'executions', e, 'resolve', s, decision] as const,
@@ -30,6 +33,54 @@ export const getBlockers = (t: string, e: string) =>
   apiFetch<AmendmentBlockers>(
     `${base(t)}/verification-executions/${encodeURIComponent(e)}/amendment-blockers`,
   );
+export async function getApplication(t: string, e: string): Promise<AmendmentApplication> {
+  const value: unknown = await apiFetch<unknown>(
+    `${base(t)}/verification-executions/${encodeURIComponent(e)}/amendment-application`,
+  );
+  if (!validApplication(value))
+    throw new ApiError(
+      200,
+      'invalid_response',
+      'The amendment application status is invalid.',
+      value,
+    );
+  return value;
+}
+function validApplication(value: unknown): value is AmendmentApplication {
+  if (
+    !isRecord(value) ||
+    typeof value.verification_execution_id !== 'string' ||
+    !['not_applied', 'applied', 'ambiguous'].includes(String(value.status))
+  )
+    return false;
+  if (value.status === 'ambiguous')
+    return value.reason_code === 'application_identity_ambiguous' && value.applications === null;
+  if (value.reason_code !== null || !Array.isArray(value.applications)) return false;
+  return (
+    value.applications.every((item) => {
+      if (
+        !isRecord(item) ||
+        typeof item.operation_id !== 'string' ||
+        typeof item.decision_id !== 'string' ||
+        typeof item.verification_execution_id !== 'string' ||
+        !['add', 'update', 'remove'].includes(String(item.operation_kind)) ||
+        typeof item.requirement_id !== 'string' ||
+        typeof item.change_id !== 'string' ||
+        !Array.isArray(item.superseded_review_decision_ids) ||
+        !item.superseded_review_decision_ids.every((id) => typeof id === 'string') ||
+        !isRecord(item.resulting_state)
+      )
+        return false;
+      const state = item.resulting_state;
+      return (
+        typeof state.id === 'string' &&
+        typeof state.version === 'number' &&
+        typeof state.as_of_order === 'number'
+      );
+    }) &&
+    (value.status !== 'applied' || value.applications.length > 0)
+  );
+}
 export async function listAllDocuments(tenderId: string): Promise<DocumentResponse[]> {
   const all: DocumentResponse[] = [];
   for (let offset = 0; ; offset += 100) {

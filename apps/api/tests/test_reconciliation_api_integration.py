@@ -1,3 +1,4 @@
+import hashlib
 import json
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
@@ -37,6 +38,8 @@ from app.db.models import (
     RequirementRevision,
     RequirementRevisionEvidence,
     ReviewDecisionRecord,
+    ReviewIssueEvidence,
+    ReviewIssueRecord,
     SourceDocumentRecord,
     TenderStateChange,
     TenderStateRecord,
@@ -58,7 +61,15 @@ from app.db.repositories import (
     VerificationExecutionRepository,
 )
 from app.domain.metadata import MetadataApproval, MetadataChoice, NormalizationChoice
-from app.domain.models import DecimalValue, EvidenceLocation, EvidenceSpan, ParseRun, Tender
+from app.domain.models import (
+    DecimalValue,
+    EvidenceLocation,
+    EvidenceSpan,
+    OperationKind,
+    ParseRun,
+    Tender,
+)
+from app.extraction.artifacts import canonical_artifact_bytes
 from app.extraction.models import AmendmentProposal, ProcurementCategory
 from app.main import create_app
 from app.parsing.config import ParsingConfig
@@ -161,6 +172,9 @@ def _baseline_write_inventory(session: Session, tender_id: UUID) -> dict[str, tu
         ExtractionRunRecord,
         VerificationExecutionRecord,
         ReviewDecisionRecord,
+        ReconciliationConflictRecord,
+        ReviewIssueEvidence,
+        ReviewIssueRecord,
     )
     return {
         model.__tablename__: tuple(
@@ -230,6 +244,12 @@ def test_verification_review_retrieval_and_cross_tender_rejection(migrated_schem
             headers={"host": "localhost:8000"},
         )
         assert retrieved.status_code == 200
+        foreign_application = client.get(
+            f"/api/tenders/{other_tender.id}/verification-executions/{execution.id}/amendment-application",
+            headers={"host": "localhost:8000"},
+        )
+        assert foreign_application.status_code == 404
+        assert foreign_application.json()["error"]["code"] == "verification_not_found"
         with Session(engine) as session:
             stored_execution = VerificationExecutionRepository(session).get(
                 tender_id, UUID(created_id)
@@ -965,6 +985,35 @@ def test_tampered_server_precondition_returns_conflict_without_appending_state(
     headers = {"host": "localhost:8000"}
     base = f"/api/tenders/{decision.tender_id}"
     with _client(monkeypatch, engine, raise_server_exceptions=False) as client:
+        initial_status = client.get(
+            f"{base}/verification-executions/{decision.verification_execution_id}/amendment-application",
+            headers=headers,
+        )
+        assert initial_status.status_code == 200
+        assert initial_status.json() == {
+            "verification_execution_id": str(decision.verification_execution_id),
+            "status": "not_applied",
+            "reason_code": None,
+            "applications": [],
+        }
+        # B3 is a read-only lookup and must not consume the document processing slot.
+        capacity = BoundedSemaphore(1)
+        assert capacity.acquire(blocking=False)
+        with _client(monkeypatch, engine, capacity=capacity) as capacity_client:
+            held_status = capacity_client.get(
+                f"{base}/verification-executions/{decision.verification_execution_id}/amendment-application",
+                headers=headers,
+            )
+        capacity.release()
+        assert held_status.status_code == 200
+        disabled = TestClient(
+            create_app(DocumentAPISettings(enabled=False)),
+            client=("127.0.0.1", 50000),
+        ).get(
+            f"{base}/verification-executions/{decision.verification_execution_id}/amendment-application",
+            headers=headers,
+        )
+        assert disabled.status_code == 404
         resolved = client.post(
             f"{base}/amendments/resolve",
             headers=headers,
@@ -1235,6 +1284,30 @@ def test_amendment_api_conflict_rollback_apply_stale_and_history(migrated_schema
         assert current.json()["version"] == 2
         assert [item["version"] for item in history.json()] == [1, 2]
 
+        with Session(engine) as session, session.begin():
+            applied_state = TenderStateRepository(session).get(decision.tender_id)
+            assert applied_state is not None
+            revision_ids = dict(
+                session.execute(
+                    select(
+                        TenderStateRequirement.requirement_id,
+                        TenderStateRequirement.revision_id,
+                    ).where(TenderStateRequirement.state_id == applied_state.id)
+                ).all()
+            )
+            TenderStateRepository(session).append(
+                applied_state.model_copy(
+                    update={"id": uuid4(), "version": 3, "applied_change_ids": ()}
+                ),
+                revision_ids,
+            )
+        later_state = client.get(f"{base}/state", headers=headers)
+        assert later_state.status_code == 200 and later_state.json()["version"] == 3
+        exact_replay = client.post(f"{base}/amendments/apply", headers=headers, json=apply_body)
+        assert exact_replay.status_code == 200
+        assert exact_replay.json()["status"] == "already_applied"
+        assert client.get(f"{base}/state", headers=headers).json() == later_state.json()
+
         stale_decision = decision.model_copy(update={"id": uuid4()})
         stale_body = {**apply_body, "decisions": [stale_decision.model_dump(mode="json")]}
         stale = client.post(f"{base}/amendments/apply", headers=headers, json=stale_body)
@@ -1268,6 +1341,7 @@ def test_amendment_api_conflict_rollback_apply_stale_and_history(migrated_schema
                     .where(ExtractionRunRecord.id == run.id)
                     .values(configuration=run.configuration)
                 )
+
         duplicate_decision, duplicate_baseline, _ = _persist_amendment_api_case(
             engine, amendment_case(monkeypatch, records=True)
         )
@@ -1291,3 +1365,647 @@ def test_amendment_api_conflict_rollback_apply_stale_and_history(migrated_schema
         assert conflict.status_code == 409
         assert conflict.json()["status"] == "conflict"
         capacity.release()
+
+
+@pytest.mark.integration
+def test_new_decision_cannot_reapply_same_add_proposal(migrated_schema, monkeypatch):
+    engine, _ = migrated_schema
+    case = amendment_case(
+        monkeypatch, intent=OperationKind.ADD, target=False, previous=None, records=True
+    )
+    monkeypatch.undo()
+    decision, baseline, sources = _persist_amendment_api_case(engine, case)
+    run = case[-2]
+    execution = case[-1]
+    expected = StateReference(
+        id=baseline.id, version=baseline.version, as_of_order=baseline.as_of_order
+    )
+    base = f"/api/tenders/{decision.tender_id}"
+    headers = {"host": "localhost:8000"}
+    with _client(monkeypatch, engine, raise_server_exceptions=False) as client:
+        resolved = client.post(
+            f"{base}/amendments/resolve",
+            headers=headers,
+            json={
+                "prior_state": expected.model_dump(mode="json"),
+                "source_document_ids": [str(item.id) for item in sources],
+                "decision": decision.model_dump(mode="json"),
+            },
+        )
+        assert resolved.status_code == 200 and resolved.json()["preconditions"] is not None
+        first_body = {
+            "expected": expected.model_dump(mode="json"),
+            "decisions": [decision.model_dump(mode="json")],
+            "preconditions": [resolved.json()["preconditions"]],
+        }
+        first = client.post(f"{base}/amendments/apply", headers=headers, json=first_body)
+        assert first.status_code == 200 and first.json()["status"] == "applied"
+        with Session(engine) as session:
+            before_application_read = _baseline_write_inventory(session, decision.tender_id)
+        application_status = client.get(
+            f"{base}/verification-executions/{decision.verification_execution_id}/amendment-application",
+            headers=headers,
+        )
+        assert application_status.status_code == 200
+        assert application_status.json()["status"] == "applied"
+        assert application_status.json()["applications"][0]["decision_id"] == str(decision.id)
+        with Session(engine) as session:
+            assert _baseline_write_inventory(session, decision.tender_id) == before_application_read
+        second_execution_id = uuid4()
+        with Session(engine) as session, session.begin():
+            VerificationExecutionRepository(session).add(
+                PersistedVerificationExecution(
+                    second_execution_id,
+                    execution.tender_id,
+                    execution.verification,
+                    execution.policy,
+                )
+            )
+        before_state = client.get(f"{base}/state", headers=headers).json()
+        current = StateReference.model_validate_json(
+            json.dumps({key: before_state[key] for key in ("id", "version", "as_of_order")})
+        )
+        parse_variant_id = uuid4()
+        parse_variant_sha = "e" * 64
+        parse_variant_inputs = decision.verification_inputs.model_copy(
+            update={
+                "parse_artifact": decision.verification_inputs.parse_artifact.model_copy(
+                    update={"run_id": parse_variant_id, "artifact_sha256": parse_variant_sha}
+                )
+            }
+        )
+        parse_variant_execution_id = uuid4()
+        parse_variant_location = execution.verification.source_match.locations[0].model_copy(
+            update={"parse_run_id": parse_variant_id, "parse_artifact_sha256": parse_variant_sha}
+        )
+        parse_variant_verification = execution.verification.model_copy(
+            update={
+                "inputs": parse_variant_inputs,
+                "source_match": execution.verification.source_match.model_copy(
+                    update={"locations": (parse_variant_location,)}
+                ),
+            }
+        )
+        assert (
+            parse_variant_verification.inputs.source_document_id,
+            parse_variant_verification.source_match.locations[0].source_document_id,
+            parse_variant_verification.inputs.parse_artifact.run_id,
+            parse_variant_verification.source_match.locations[0].parse_run_id,
+            parse_variant_verification.inputs.parse_artifact.artifact_sha256,
+            parse_variant_verification.source_match.locations[0].parse_artifact_sha256,
+        ) == (
+            decision.source_document_id,
+            decision.source_document_id,
+            parse_variant_id,
+            parse_variant_id,
+            parse_variant_sha,
+            parse_variant_sha,
+        )
+        with Session(engine) as session, session.begin():
+            DocumentParseRunRepository(session).add(
+                ParseRun(
+                    id=parse_variant_id,
+                    source_document_id=decision.source_document_id,
+                    source_sha256=decision.source_sha256,
+                    metadata=parser_metadata(ParsingConfig()),
+                    outcome=ParsingStatus.SUCCESS,
+                    artifact_sha256=parse_variant_sha,
+                    artifact_size_bytes=1,
+                    started_at=run.started_at,
+                    finished_at=run.finished_at,
+                )
+            )
+            VerificationExecutionRepository(session).add(
+                PersistedVerificationExecution(
+                    parse_variant_execution_id,
+                    execution.tender_id,
+                    parse_variant_verification,
+                    execution.policy.model_copy(update={"inputs": parse_variant_inputs}),
+                )
+            )
+        parse_variant_status = client.get(
+            f"{base}/verification-executions/{parse_variant_execution_id}/amendment-application",
+            headers=headers,
+        )
+        assert parse_variant_status.status_code == 200
+        assert parse_variant_status.json()["status"] == "applied"
+        assert parse_variant_status.json()["applications"][0]["decision_id"] == str(decision.id)
+        parse_variant_decision = decision.model_copy(
+            update={
+                "id": uuid4(),
+                "verification_execution_id": parse_variant_execution_id,
+                "verification_inputs": parse_variant_inputs,
+                "prior_state": current,
+            }
+        )
+        with Session(engine) as session:
+            before_parse_variant_apply = _baseline_write_inventory(session, decision.tender_id)
+        parse_variant_apply = client.post(
+            f"{base}/amendments/apply",
+            headers=headers,
+            json={
+                "expected": current.model_dump(mode="json"),
+                "decisions": [parse_variant_decision.model_dump(mode="json")],
+                "preconditions": [],
+            },
+        )
+        assert parse_variant_apply.status_code == 409
+        assert parse_variant_apply.json()["reason_code"] == "proposal_already_applied"
+        with Session(engine) as session:
+            assert (
+                _baseline_write_inventory(session, decision.tender_id) == before_parse_variant_apply
+            )
+
+        source_y = sources[1].model_copy(
+            update={
+                "id": uuid4(),
+                "filename": "amendment-y.pdf",
+                "content_sha256": "d" * 64,
+                "amendment_order": 2,
+            }
+        )
+        artifact_y = json.loads(json.dumps(run.result_artifact))
+        artifact_y["normalization"]["source_document_id"] = str(source_y.id)
+        artifact_y["normalization"]["source_sha256"] = source_y.content_sha256
+        content_y = canonical_artifact_bytes(artifact_y)
+        digest_y = hashlib.sha256(content_y).hexdigest()
+        run_y = replace(
+            run,
+            id=uuid4(),
+            source_document_id=source_y.id,
+            source_sha256=source_y.content_sha256,
+            configuration={
+                **run.configuration,
+                "artifact_sha256": digest_y,
+                "artifact_size_bytes": len(content_y),
+            },
+            result_artifact=artifact_y,
+        )
+        parse_y_id = uuid4()
+        parse_y_sha = "f" * 64
+        inputs_y = decision.verification_inputs.model_copy(
+            update={
+                "extraction_run_id": run_y.id,
+                "extraction_artifact_sha256": digest_y,
+                "source_document_id": source_y.id,
+                "source_sha256": source_y.content_sha256,
+                "parse_artifact": decision.verification_inputs.parse_artifact.model_copy(
+                    update={"run_id": parse_y_id, "artifact_sha256": parse_y_sha}
+                ),
+            }
+        )
+        location_y = execution.verification.source_match.locations[0].model_copy(
+            update={
+                "source_document_id": source_y.id,
+                "parse_run_id": parse_y_id,
+                "parse_artifact_sha256": parse_y_sha,
+            }
+        )
+        verification_y = execution.verification.model_copy(
+            update={
+                "inputs": inputs_y,
+                "source_match": execution.verification.source_match.model_copy(
+                    update={"locations": (location_y,)}
+                ),
+            }
+        )
+        execution_y_id = uuid4()
+        with Session(engine) as session, session.begin():
+            SourceDocumentRepository(session).add(source_y)
+            ExtractionRunRepository(session).add(run_y)
+            DocumentParseRunRepository(session).add(
+                ParseRun(
+                    id=parse_y_id,
+                    source_document_id=source_y.id,
+                    source_sha256=source_y.content_sha256,
+                    metadata=parser_metadata(ParsingConfig()),
+                    outcome=ParsingStatus.SUCCESS,
+                    artifact_sha256=parse_y_sha,
+                    artifact_size_bytes=1,
+                    started_at=run_y.started_at,
+                    finished_at=run_y.finished_at,
+                )
+            )
+            VerificationExecutionRepository(session).add(
+                PersistedVerificationExecution(
+                    execution_y_id,
+                    execution.tender_id,
+                    verification_y,
+                    execution.policy.model_copy(update={"inputs": inputs_y}),
+                )
+            )
+        status_y = client.get(
+            f"{base}/verification-executions/{execution_y_id}/amendment-application",
+            headers=headers,
+        )
+        assert status_y.status_code == 200
+        assert status_y.json() == {
+            "verification_execution_id": str(execution_y_id),
+            "status": "not_applied",
+            "reason_code": None,
+            "applications": [],
+        }
+        redecided = decision.model_copy(update={"id": uuid4(), "prior_state": current})
+        re_resolved = client.post(
+            f"{base}/amendments/resolve",
+            headers=headers,
+            json={
+                "prior_state": current.model_dump(mode="json"),
+                "source_document_ids": [str(item.id) for item in sources],
+                "decision": redecided.model_dump(mode="json"),
+            },
+        )
+        assert re_resolved.status_code == 200
+        assert re_resolved.json()["preconditions"] is not None
+        with Session(engine) as session:
+            before = _baseline_write_inventory(session, decision.tender_id)
+        second = client.post(
+            f"{base}/amendments/apply",
+            headers=headers,
+            json={
+                "expected": current.model_dump(mode="json"),
+                "decisions": [redecided.model_dump(mode="json")],
+                "preconditions": [re_resolved.json()["preconditions"]],
+            },
+        )
+        assert second.status_code == 409, second.text
+        assert second.json()["status"] == "conflict"
+        assert second.json()["reason_code"] == "proposal_already_applied"
+        assert second.json()["operation_ids"] == []
+        assert client.get(f"{base}/state", headers=headers).json() == before_state
+        with Session(engine) as session:
+            assert _baseline_write_inventory(session, decision.tender_id) == before
+            state = TenderStateRepository(session).get(decision.tender_id)
+        assert state is not None and len(state.requirements) == len(baseline.requirements) + 1
+        second_execution_decision = decision.model_copy(
+            update={
+                "id": uuid4(),
+                "verification_execution_id": second_execution_id,
+                "prior_state": current,
+            }
+        )
+        second_execution_resolved = client.post(
+            f"{base}/amendments/resolve",
+            headers=headers,
+            json={
+                "prior_state": current.model_dump(mode="json"),
+                "source_document_ids": [str(item.id) for item in sources],
+                "decision": second_execution_decision.model_dump(mode="json"),
+            },
+        )
+        assert second_execution_resolved.status_code == 200
+        assert second_execution_resolved.json()["preconditions"] is not None
+        second_execution_apply = client.post(
+            f"{base}/amendments/apply",
+            headers=headers,
+            json={
+                "expected": current.model_dump(mode="json"),
+                "decisions": [second_execution_decision.model_dump(mode="json")],
+                "preconditions": [second_execution_resolved.json()["preconditions"]],
+            },
+        )
+        assert second_execution_apply.status_code == 409
+        assert second_execution_apply.json()["reason_code"] == "proposal_already_applied"
+        run_b = replace(run, id=uuid4())
+        inputs_b = decision.verification_inputs.model_copy(update={"extraction_run_id": run_b.id})
+        execution_b_id = uuid4()
+        verification_b = execution.verification.model_copy(update={"inputs": inputs_b})
+        policy_b = execution.policy.model_copy(update={"inputs": inputs_b})
+        with Session(engine) as session, session.begin():
+            ExtractionRunRepository(session).add(run_b)
+            VerificationExecutionRepository(session).add(
+                PersistedVerificationExecution(
+                    execution_b_id, execution.tender_id, verification_b, policy_b
+                )
+            )
+        ambiguous_status = client.get(
+            f"{base}/verification-executions/{execution_b_id}/amendment-application",
+            headers=headers,
+        )
+        assert ambiguous_status.status_code == 200
+        assert ambiguous_status.json()["status"] == "ambiguous"
+        assert ambiguous_status.json()["reason_code"] == "application_identity_ambiguous"
+        decision_b = decision.model_copy(
+            update={
+                "id": uuid4(),
+                "verification_execution_id": execution_b_id,
+                "verification_inputs": inputs_b,
+                "prior_state": current,
+            }
+        )
+        resolved_b = client.post(
+            f"{base}/amendments/resolve",
+            headers=headers,
+            json={
+                "prior_state": current.model_dump(mode="json"),
+                "source_document_ids": [str(item.id) for item in sources],
+                "decision": decision_b.model_dump(mode="json"),
+            },
+        )
+        assert resolved_b.status_code == 200 and resolved_b.json()["preconditions"] is not None
+        with Session(engine) as session:
+            before_ambiguous_apply = _baseline_write_inventory(session, decision.tender_id)
+        blocked_b = client.post(
+            f"{base}/amendments/apply",
+            headers=headers,
+            json={
+                "expected": current.model_dump(mode="json"),
+                "decisions": [decision_b.model_dump(mode="json")],
+                "preconditions": [resolved_b.json()["preconditions"]],
+            },
+        )
+        assert blocked_b.status_code == 409
+        assert blocked_b.json()["reason_code"] == "application_identity_ambiguous"
+        with Session(engine) as session:
+            assert _baseline_write_inventory(session, decision.tender_id) == before_ambiguous_apply
+        with Session(engine) as session, session.begin():
+            session.execute(
+                update(AmendmentAcceptanceRecord)
+                .where(AmendmentAcceptanceRecord.decision_id == decision.id)
+                .values(decision_snapshot={"corruption": "integrity-test"})
+            )
+        corrupted_read = client.get(
+            f"{base}/verification-executions/{decision.verification_execution_id}/amendment-application",
+            headers=headers,
+        )
+        assert corrupted_read.status_code == 500
+        assert corrupted_read.json() == {
+            "error": {"code": "internal_error", "message": "Request failed"}
+        }
+        assert "integrity-test" not in corrupted_read.text
+        with Session(engine) as session:
+            before_corrupt_apply = _baseline_write_inventory(session, decision.tender_id)
+        corrupted_apply = client.post(
+            f"{base}/amendments/apply",
+            headers=headers,
+            json={
+                "expected": current.model_dump(mode="json"),
+                "decisions": [redecided.model_dump(mode="json")],
+                "preconditions": [re_resolved.json()["preconditions"]],
+            },
+        )
+        assert corrupted_apply.status_code == 500
+        assert corrupted_apply.json() == {
+            "error": {"code": "internal_error", "message": "Request failed"}
+        }
+        with Session(engine) as session:
+            assert _baseline_write_inventory(session, decision.tender_id) == before_corrupt_apply
+
+
+@pytest.mark.integration
+def test_concurrent_new_decisions_apply_one_add_proposal_once(migrated_schema, monkeypatch):
+    engine, _ = migrated_schema
+    case = amendment_case(
+        monkeypatch, intent=OperationKind.ADD, target=False, previous=None, records=True
+    )
+    monkeypatch.undo()
+    decision, baseline, sources = _persist_amendment_api_case(engine, case)
+    expected = StateReference(id=baseline.id, version=baseline.version, as_of_order=0)
+    headers = {"host": "localhost:8000"}
+    base = f"/api/tenders/{decision.tender_id}"
+    decisions = [decision, decision.model_copy(update={"id": uuid4()})]
+    with _client(monkeypatch, engine) as client:
+        bodies = []
+        for selected in decisions:
+            resolved = client.post(
+                f"{base}/amendments/resolve",
+                headers=headers,
+                json={
+                    "prior_state": expected.model_dump(mode="json"),
+                    "source_document_ids": [str(item.id) for item in sources],
+                    "decision": selected.model_dump(mode="json"),
+                },
+            )
+            assert resolved.status_code == 200
+            bodies.append(
+                {
+                    "expected": expected.model_dump(mode="json"),
+                    "decisions": [selected.model_dump(mode="json")],
+                    "preconditions": [resolved.json()["preconditions"]],
+                }
+            )
+        start = Event()
+
+        def apply(body):
+            assert start.wait(timeout=5)
+            return client.post(f"{base}/amendments/apply", headers=headers, json=body)
+
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            futures = [executor.submit(apply, body) for body in bodies]
+            start.set()
+            responses = [future.result(timeout=15) for future in futures]
+    applied_count = sum(
+        response.status_code == 200 and response.json()["status"] == "applied"
+        for response in responses
+    )
+    assert applied_count == 1
+    assert all(response.status_code in {200, 409} for response in responses)
+    with Session(engine) as session:
+        state = TenderStateRepository(session).get(decision.tender_id)
+        versions = session.scalars(
+            select(TenderStateRecord.version).where(
+                TenderStateRecord.tender_id == decision.tender_id
+            )
+        ).all()
+        assert versions == [1, 2]
+        assert state is not None and len(state.requirements) == len(baseline.requirements) + 1
+
+
+@pytest.mark.integration
+def test_update_with_null_previous_value_cannot_be_reapplied(migrated_schema, monkeypatch):
+    engine, _ = migrated_schema
+    case = amendment_case(monkeypatch, intent=OperationKind.UPDATE, previous=None, records=True)
+    monkeypatch.undo()
+    decision, baseline, sources = _persist_amendment_api_case(engine, case)
+    headers = {"host": "localhost:8000"}
+    base = f"/api/tenders/{decision.tender_id}"
+    with _client(monkeypatch, engine) as client:
+        expected = StateReference(id=baseline.id, version=1, as_of_order=0)
+        resolved = client.post(
+            f"{base}/amendments/resolve",
+            headers=headers,
+            json={
+                "prior_state": expected.model_dump(mode="json"),
+                "source_document_ids": [str(item.id) for item in sources],
+                "decision": decision.model_dump(mode="json"),
+            },
+        )
+        assert resolved.status_code == 200
+        first_body = {
+            "expected": expected.model_dump(mode="json"),
+            "decisions": [decision.model_dump(mode="json")],
+            "preconditions": [resolved.json()["preconditions"]],
+        }
+        applied = client.post(f"{base}/amendments/apply", headers=headers, json=first_body)
+        assert applied.status_code == 200 and applied.json()["status"] == "applied"
+        current_data = client.get(f"{base}/state", headers=headers).json()
+        current = StateReference(
+            id=UUID(current_data["id"]),
+            version=current_data["version"],
+            as_of_order=current_data["as_of_order"],
+        )
+        replay = decision.model_copy(update={"id": uuid4(), "prior_state": current})
+        resolved_replay = client.post(
+            f"{base}/amendments/resolve",
+            headers=headers,
+            json={
+                "prior_state": current.model_dump(mode="json"),
+                "source_document_ids": [str(item.id) for item in sources],
+                "decision": replay.model_dump(mode="json"),
+            },
+        )
+        assert resolved_replay.status_code == 200
+        with Session(engine) as session:
+            before = _baseline_write_inventory(session, decision.tender_id)
+        blocked = client.post(
+            f"{base}/amendments/apply",
+            headers=headers,
+            json={
+                "expected": current.model_dump(mode="json"),
+                "decisions": [replay.model_dump(mode="json")],
+                "preconditions": [resolved_replay.json()["preconditions"]],
+            },
+        )
+        assert blocked.status_code == 409
+        assert blocked.json()["reason_code"] == "proposal_already_applied"
+        assert client.get(f"{base}/state", headers=headers).json() == current_data
+        with Session(engine) as session:
+            assert _baseline_write_inventory(session, decision.tender_id) == before
+
+
+@pytest.mark.integration
+def test_distinct_candidates_in_one_run_apply_and_report_separately(migrated_schema, monkeypatch):
+    engine, _ = migrated_schema
+    decision, baseline, sources, requirement, run, execution = amendment_case(
+        monkeypatch, intent=OperationKind.ADD, target=False, previous=None, records=True
+    )
+    artifact = json.loads(json.dumps(run.result_artifact))
+    artifact["output"]["proposals"].append(artifact["output"]["proposals"][0])
+    content = canonical_artifact_bytes(artifact)
+    digest = hashlib.sha256(content).hexdigest()
+    run = replace(
+        run,
+        result_artifact=artifact,
+        configuration={
+            **run.configuration,
+            "artifact_sha256": digest,
+            "artifact_size_bytes": len(content),
+        },
+    )
+    first_inputs = decision.verification_inputs.model_copy(
+        update={"extraction_artifact_sha256": digest}
+    )
+    first_execution = replace(
+        execution,
+        verification=execution.verification.model_copy(update={"inputs": first_inputs}),
+        policy=execution.policy.model_copy(update={"inputs": first_inputs}),
+    )
+    first_decision = decision.model_copy(
+        update={"verification_inputs": first_inputs, "verification_execution_id": execution.id}
+    )
+    monkeypatch.undo()
+    decision, baseline, sources = _persist_amendment_api_case(
+        engine, (first_decision, baseline, sources, requirement, run, first_execution)
+    )
+    second_inputs = first_inputs.model_copy(
+        update={"candidate": first_inputs.candidate.model_copy(update={"candidate_index": 1})}
+    )
+    second_execution_id = uuid4()
+    second_execution = replace(
+        first_execution,
+        id=second_execution_id,
+        verification=first_execution.verification.model_copy(update={"inputs": second_inputs}),
+        policy=first_execution.policy.model_copy(update={"inputs": second_inputs}),
+    )
+    second_decision = first_decision.model_copy(
+        update={
+            "id": uuid4(),
+            "verification_execution_id": second_execution_id,
+            "verification_inputs": second_inputs,
+        }
+    )
+    with Session(engine) as session, session.begin():
+        VerificationExecutionRepository(session).add(second_execution)
+
+    headers = {"host": "localhost:8000"}
+    base = f"/api/tenders/{decision.tender_id}"
+    with _client(monkeypatch, engine) as client:
+        for original_decision in (first_decision, second_decision):
+            state_data = client.get(f"{base}/state", headers=headers).json()
+            expected = StateReference(
+                id=UUID(state_data["id"]),
+                version=state_data["version"],
+                as_of_order=state_data["as_of_order"],
+            )
+            selected = original_decision.model_copy(update={"prior_state": expected})
+            resolved = client.post(
+                f"{base}/amendments/resolve",
+                headers=headers,
+                json={
+                    "prior_state": expected.model_dump(mode="json"),
+                    "source_document_ids": [str(item.id) for item in sources],
+                    "decision": selected.model_dump(mode="json"),
+                },
+            )
+            assert resolved.status_code == 200 and resolved.json()["preconditions"] is not None
+            applied = client.post(
+                f"{base}/amendments/apply",
+                headers=headers,
+                json={
+                    "expected": expected.model_dump(mode="json"),
+                    "decisions": [selected.model_dump(mode="json")],
+                    "preconditions": [resolved.json()["preconditions"]],
+                },
+            )
+            assert applied.status_code == 200 and applied.json()["status"] == "applied"
+        for selected in (first_decision, second_decision):
+            status = client.get(
+                f"{base}/verification-executions/{selected.verification_execution_id}/amendment-application",
+                headers=headers,
+            )
+            assert status.status_code == 200 and status.json()["status"] == "applied"
+            assert [item["decision_id"] for item in status.json()["applications"]] == [
+                str(selected.id)
+            ]
+
+
+@pytest.mark.integration
+def test_identical_add_proposal_text_from_distinct_amendment_sources_applies(
+    migrated_schema, monkeypatch
+):
+    engine, _ = migrated_schema
+    persisted = []
+    for _ in range(2):
+        amendment = amendment_case(
+            monkeypatch, intent=OperationKind.ADD, target=False, previous=None, records=True
+        )
+        monkeypatch.undo()
+        persisted.append(_persist_amendment_api_case(engine, amendment))
+
+    headers = {"host": "localhost:8000"}
+    with _client(monkeypatch, engine) as client:
+        for decision, baseline, sources in persisted:
+            expected = StateReference(
+                id=baseline.id, version=baseline.version, as_of_order=baseline.as_of_order
+            )
+            base = f"/api/tenders/{decision.tender_id}"
+            resolved = client.post(
+                f"{base}/amendments/resolve",
+                headers=headers,
+                json={
+                    "prior_state": expected.model_dump(mode="json"),
+                    "source_document_ids": [str(item.id) for item in sources],
+                    "decision": decision.model_dump(mode="json"),
+                },
+            )
+            assert resolved.status_code == 200 and resolved.json()["preconditions"] is not None
+            applied = client.post(
+                f"{base}/amendments/apply",
+                headers=headers,
+                json={
+                    "expected": expected.model_dump(mode="json"),
+                    "decisions": [decision.model_dump(mode="json")],
+                    "preconditions": [resolved.json()["preconditions"]],
+                },
+            )
+            assert applied.status_code == 200 and applied.json()["status"] == "applied"

@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query';
-import { act, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { DecisionForm } from '@/features/review/ReviewSections';
@@ -90,7 +90,22 @@ function harness(ui: React.ReactNode) {
 }
 const json = (body: unknown, status = 200) => Response.json(body, { status });
 function apiFetchMock(resolve: (url: string, init?: RequestInit) => Response | Promise<Response>) {
-  const fn = vi.fn((input: RequestInfo | URL, init?: RequestInit) => resolve(String(input), init));
+  const fn = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    if (url.endsWith('/amendment-application')) {
+      try {
+        return resolve(url, init);
+      } catch {
+        return json({
+          verification_execution_id: executionId,
+          status: 'not_applied',
+          reason_code: null,
+          applications: [],
+        });
+      }
+    }
+    return resolve(url, init);
+  });
   vi.stubGlobal('fetch', fn);
   return fn;
 }
@@ -106,25 +121,33 @@ function standard(
     proposal_sha256: proposal.proposal_sha256,
     preconditions: null,
   },
+  applicationBody: unknown = {
+    verification_execution_id: executionId,
+    status: 'not_applied',
+    reason_code: null,
+    applications: [],
+  },
+  blockerBody: unknown = {
+    verification_execution_id: executionId,
+    status: 'clear',
+    blocking_decision_ids: [],
+    blocking_decisions: [],
+  },
+  applyBody: unknown = {
+    status: 'applied',
+    reason_code: 'applied',
+    resulting_state: { id: 's2', version: 2, as_of_order: 1 },
+  },
+  applyStatus = 200,
 ) {
   return apiFetchMock((url, init) => {
     if (url.endsWith('/amendment-proposal')) return json(proposal);
-    if (url.endsWith('/amendment-blockers'))
-      return json({
-        verification_execution_id: executionId,
-        status: 'clear',
-        blocking_decision_ids: [],
-        blocking_decisions: [],
-      });
+    if (url.endsWith('/amendment-blockers')) return json(blockerBody);
+    if (url.endsWith('/amendment-application')) return json(applicationBody);
     if (url.includes('/documents?')) return json([doc]);
     if (url.endsWith('/state')) return json(state);
     if (url.endsWith('/amendments/resolve')) return json(resolveBody);
-    if (url.endsWith('/amendments/apply'))
-      return json({
-        status: 'applied',
-        reason_code: 'applied',
-        resulting_state: { id: 's2', version: 2, as_of_order: 1 },
-      });
+    if (url.endsWith('/amendments/apply')) return json(applyBody, applyStatus);
     throw new Error(`Unexpected request ${url} ${init?.method ?? 'GET'}`);
   });
 }
@@ -1106,5 +1129,330 @@ describe('amendment reconciliation', () => {
     expect(await screen.findByText('Proposal is unavailable')).toHaveAttribute('role', 'alert');
     expect(screen.queryByRole('button', { name: 'Preview amendment' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Preview amendment' })).toBeDisabled();
+  });
+
+  it('U1 shows an applied proposal on mount and makes review actions unavailable', async () => {
+    const calls = standard(resolvedPreview, {
+      verification_execution_id: executionId,
+      status: 'applied',
+      reason_code: null,
+      applications: [
+        {
+          operation_id: 'op-1',
+          decision_id: 'decision-1',
+          verification_execution_id: executionId,
+          operation_kind: 'add',
+          requirement_id: 'req-1',
+          change_id: 'change-1',
+          resulting_state: { id: 'state-2', version: 2, as_of_order: 1 },
+          superseded_review_decision_ids: [],
+        },
+      ],
+    });
+    harness(<DecisionForm tenderId={tender} execution={execution()} />);
+    expect(await screen.findByText('Already applied in state version 2.')).toBeInTheDocument();
+    const discover = screen.getByRole('button', { name: 'Find server-matched targets' });
+    expect(discover).toBeDisabled();
+    await userEvent.setup().click(discover);
+    expect(screen.getByRole('button', { name: 'Preview amendment' })).toBeDisabled();
+    expect(screen.getByLabelText('Rationale')).toBeDisabled();
+    expect(calls.mock.calls.some(([url]) => String(url).endsWith('/amendments/resolve'))).toBe(
+      false,
+    );
+    expect(calls.mock.calls.some(([url]) => String(url).endsWith('/amendments/apply'))).toBe(false);
+  });
+
+  it('U2 keeps preview unavailable when application status is loading, invalid, failed, or ambiguous', async () => {
+    let releaseApplication!: (response: Response) => void;
+    apiFetchMock((url) => {
+      if (url.endsWith('/amendment-proposal')) return json(proposal);
+      if (url.endsWith('/amendment-blockers'))
+        return json({
+          verification_execution_id: executionId,
+          status: 'clear',
+          blocking_decision_ids: [],
+          blocking_decisions: [],
+        });
+      if (url.endsWith('/amendment-application'))
+        return new Promise<Response>((resolve) => {
+          releaseApplication = resolve;
+        });
+      if (url.includes('/documents?')) return json([doc]);
+      if (url.endsWith('/state')) return json(state);
+      throw new Error(`Unexpected ${url}`);
+    });
+    harness(<DecisionForm tenderId={tender} execution={execution()} />);
+    expect(
+      await screen.findByText('Checking whether this proposal has already been applied…'),
+    ).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Preview amendment' })).toBeDisabled();
+    await act(async () => {
+      releaseApplication(
+        json({
+          verification_execution_id: executionId,
+          status: 'not_applied',
+          reason_code: null,
+          applications: [],
+        }),
+      );
+    });
+    await waitFor(() =>
+      expect(
+        screen.queryByText('Checking whether this proposal has already been applied…'),
+      ).not.toBeInTheDocument(),
+    );
+    cleanup();
+    window.sessionStorage.clear();
+
+    for (const applicationResult of [
+      json({ bad: true }),
+      json({
+        verification_execution_id: executionId,
+        status: 'ambiguous',
+        reason_code: 'application_identity_ambiguous',
+        applications: null,
+      }),
+      json({ error: { code: 'persistence_unavailable', message: 'Unavailable' } }, 503),
+    ]) {
+      apiFetchMock((url) => {
+        if (url.endsWith('/amendment-proposal')) return json(proposal);
+        if (url.endsWith('/amendment-blockers'))
+          return json({
+            verification_execution_id: executionId,
+            status: 'clear',
+            blocking_decision_ids: [],
+            blocking_decisions: [],
+          });
+        if (url.endsWith('/amendment-application')) return applicationResult;
+        if (url.includes('/documents?')) return json([doc]);
+        if (url.endsWith('/state')) return json(state);
+        throw new Error(`Unexpected ${url}`);
+      });
+      harness(<DecisionForm tenderId={tender} execution={execution()} />);
+      const previewButton = await screen.findByRole('button', { name: 'Preview amendment' });
+      await waitFor(() => expect(previewButton).toBeDisabled());
+      expect(screen.queryByText('Resolution status: resolved')).not.toBeInTheDocument();
+      cleanup();
+      window.sessionStorage.clear();
+    }
+  });
+
+  it('U3 labels superseded blockers while retaining other review decisions', async () => {
+    standard(
+      resolvedPreview,
+      {
+        verification_execution_id: executionId,
+        status: 'applied',
+        reason_code: null,
+        applications: [
+          {
+            operation_id: 'op',
+            decision_id: 'applied-decision',
+            verification_execution_id: executionId,
+            operation_kind: 'update',
+            requirement_id: 'r',
+            change_id: 'c',
+            resulting_state: { id: 's2', version: 2, as_of_order: 1 },
+            superseded_review_decision_ids: ['blocker-1'],
+          },
+        ],
+      },
+      {
+        verification_execution_id: executionId,
+        status: 'blocked',
+        blocking_decision_ids: ['blocker-1', 'blocker-2'],
+        blocking_decisions: ['blocker-1', 'blocker-2'].map((id) => ({
+          id,
+          tender_id: tender,
+          source_document_id: sourceId,
+          verification_execution_id: executionId,
+          decision: {
+            decision: 'defer',
+            rationale: 'Recorded',
+            decided_at: '2026-01-01T00:00:00Z',
+          },
+        })),
+      },
+    );
+    harness(<DecisionForm tenderId={tender} execution={execution()} />);
+    expect(await screen.findByText('Already applied in state version 2.')).toBeInTheDocument();
+    expect(await screen.findByText('Superseded by the applied decision.')).toBeInTheDocument();
+    expect(
+      screen.getByText('Recorded review decision; not superseded by the applied decision.'),
+    ).toBeInTheDocument();
+  });
+
+  it('U4 clears a pending body only when B3 identifies that decision as applied', async () => {
+    const pending = JSON.stringify({ decisions: [{ id: 'pending-decision' }] });
+    window.sessionStorage.setItem(
+      `tenderdiff:pending-amendment-apply:${tender}:${executionId}`,
+      pending,
+    );
+    standard(resolvedPreview, {
+      verification_execution_id: executionId,
+      status: 'applied',
+      reason_code: null,
+      applications: [
+        {
+          operation_id: 'op',
+          decision_id: 'pending-decision',
+          verification_execution_id: executionId,
+          operation_kind: 'update',
+          requirement_id: 'r',
+          change_id: 'c',
+          resulting_state: { id: 's2', version: 2, as_of_order: 1 },
+          superseded_review_decision_ids: [],
+        },
+      ],
+    });
+    harness(<DecisionForm tenderId={tender} execution={execution()} />);
+    expect(await screen.findByText('Already applied in state version 2.')).toBeInTheDocument();
+    await waitFor(() =>
+      expect(
+        window.sessionStorage.getItem(
+          `tenderdiff:pending-amendment-apply:${tender}:${executionId}`,
+        ),
+      ).toBeNull(),
+    );
+    expect(screen.queryByText(/The application outcome is unknown/)).not.toBeInTheDocument();
+  });
+
+  it('keeps pending recovery when B3 reports another decision as applied', async () => {
+    const body = JSON.stringify({ decisions: [{ id: 'pending-decision' }] });
+    const key = `tenderdiff:pending-amendment-apply:${tender}:${executionId}`;
+    window.sessionStorage.setItem(key, body);
+    standard(resolvedPreview, {
+      verification_execution_id: executionId,
+      status: 'applied',
+      reason_code: null,
+      applications: [
+        {
+          operation_id: 'op',
+          decision_id: 'other-decision',
+          verification_execution_id: executionId,
+          operation_kind: 'update',
+          requirement_id: 'r',
+          change_id: 'c',
+          resulting_state: { id: 's2', version: 2, as_of_order: 1 },
+          superseded_review_decision_ids: [],
+        },
+      ],
+    });
+    harness(<DecisionForm tenderId={tender} execution={execution()} />);
+    expect(await screen.findByText('Already applied in state version 2.')).toBeInTheDocument();
+    expect(
+      await screen.findByRole('button', { name: 'Resend the identical request' }),
+    ).toBeInTheDocument();
+    expect(window.sessionStorage.getItem(key)).toBe(body);
+    expect(screen.getByRole('button', { name: 'Preview amendment' })).toBeDisabled();
+  });
+
+  it('U5 preserves a pending body when B3 says not applied and resends it byte-for-byte', async () => {
+    const body = JSON.stringify({ exact: 'stored bytes', decisions: [{ id: 'pending' }] });
+    window.sessionStorage.setItem(
+      `tenderdiff:pending-amendment-apply:${tender}:${executionId}`,
+      body,
+    );
+    const calls = standard();
+    harness(<DecisionForm tenderId={tender} execution={execution()} />);
+    const resend = await screen.findByRole('button', { name: 'Resend the identical request' });
+    await waitFor(() =>
+      expect(
+        window.sessionStorage.getItem(
+          `tenderdiff:pending-amendment-apply:${tender}:${executionId}`,
+        ),
+      ).toBe(body),
+    );
+    await userEvent.setup().click(resend);
+    await waitFor(() =>
+      expect(
+        calls.mock.calls.some(
+          ([url, init]) => String(url).endsWith('/amendments/apply') && init?.body === body,
+        ),
+      ).toBe(true),
+    );
+  });
+
+  it('U6 retains pending recovery after a resend returns a 4xx error envelope', async () => {
+    const body = JSON.stringify({ decisions: [{ id: 'pending' }] });
+    const key = `tenderdiff:pending-amendment-apply:${tender}:${executionId}`;
+    window.sessionStorage.setItem(key, body);
+    apiFetchMock((url) => {
+      if (url.endsWith('/amendment-proposal')) return json(proposal);
+      if (url.endsWith('/amendment-blockers'))
+        return json({
+          verification_execution_id: executionId,
+          status: 'clear',
+          blocking_decision_ids: [],
+          blocking_decisions: [],
+        });
+      if (url.endsWith('/amendment-application'))
+        return json({
+          verification_execution_id: executionId,
+          status: 'not_applied',
+          reason_code: null,
+          applications: [],
+        });
+      if (url.includes('/documents?')) return json([doc]);
+      if (url.endsWith('/state')) return json(state);
+      if (url.endsWith('/amendments/apply'))
+        return json({ error: { code: 'expected_state_mismatch', message: 'Rejected' } }, 409);
+      throw new Error(`Unexpected ${url}`);
+    });
+    harness(<DecisionForm tenderId={tender} execution={execution()} />);
+    await userEvent
+      .setup()
+      .click(await screen.findByRole('button', { name: 'Resend the identical request' }));
+    await waitFor(() => expect(window.sessionStorage.getItem(key)).toBe(body));
+    expect(await screen.findByText(/The application outcome is unknown/)).toBeInTheDocument();
+  });
+
+  it('U7 shows proposal_already_applied as not applied and refetches B3', async () => {
+    let applicationReads = 0;
+    const calls = apiFetchMock((url) => {
+      if (url.endsWith('/amendment-proposal')) return json(proposal);
+      if (url.endsWith('/amendment-blockers'))
+        return json({
+          verification_execution_id: executionId,
+          status: 'clear',
+          blocking_decision_ids: [],
+          blocking_decisions: [],
+        });
+      if (url.endsWith('/amendment-application')) {
+        applicationReads += 1;
+        return json({
+          verification_execution_id: executionId,
+          status: 'not_applied',
+          reason_code: null,
+          applications: [],
+        });
+      }
+      if (url.includes('/documents?')) return json([doc]);
+      if (url.endsWith('/state')) return json(state);
+      if (url.endsWith('/amendments/resolve')) return json(resolvedPreview);
+      if (url.endsWith('/amendments/apply'))
+        return json(
+          {
+            status: 'conflict',
+            reason_code: 'proposal_already_applied',
+            operation_ids: [],
+            prior_state: { id: state.id, version: 1, as_of_order: 0 },
+          },
+          409,
+        );
+      if (url.endsWith('/history')) return json([state]);
+      throw new Error(`Unexpected ${url}`);
+    });
+    const user = userEvent.setup();
+    harness(<DecisionForm tenderId={tender} execution={execution()} />);
+    await user.click(await screen.findByRole('button', { name: 'Find server-matched targets' }));
+    await user.click(await screen.findByRole('radio', { name: /Bond requirement-1/ }));
+    await user.type(screen.getByLabelText('Rationale'), 'Reviewed');
+    await user.click(screen.getByRole('button', { name: 'Preview amendment' }));
+    await user.click(await screen.findByRole('button', { name: 'Apply amendment' }));
+    await user.click(screen.getByRole('button', { name: 'Confirm apply' }));
+    expect(await screen.findByText(/conflict — proposal_already_applied/)).toBeInTheDocument();
+    await waitFor(() => expect(applicationReads).toBeGreaterThan(1));
+    expect(calls.mock.calls.some(([url]) => String(url).endsWith('/amendments/apply'))).toBe(true);
   });
 });

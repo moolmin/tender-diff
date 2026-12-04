@@ -83,7 +83,7 @@ The following routes are mounted only when `DOCUMENT_API_ENABLED=true`. Otherwis
 | Original review decisions | `POST/GET …/verification-executions/{id}/decisions`. Append-only. Rationale required. `accept` is limited to eligible, resolved, uniquely matched, semantically supported **original** evidence | ready |
 | Baseline | `POST /api/tenders/{id}/baseline` returns `conflict` or `initialized`. **One-shot:** once state v1 exists, every later request, including an identical retry, returns 409 `baseline_unavailable` | ready |
 | Conflicts / issues / coverage | `GET /conflicts`, `POST /conflicts/{id}/decisions`, `GET /issues` (unresolved only), `GET /coverage` (always `unknown`, `explicit_processing_selection_required`) | ready |
-| Amendment resolve / apply | `POST /amendments/resolve` (no persistence), `POST /amendments/apply` (locked, atomic; returns `already_applied` for a repeated operation) | **G5** shipped (8.6): `GET …/verification-executions/{id}/amendment-proposal` returns the server `proposal_sha256`; resolve returns server-built `preconditions`; `GET …/amendment-blockers` returns effective blockers |
+| Amendment resolve / apply | `POST /amendments/resolve` (no persistence), `POST /amendments/apply` (locked, atomic; returns `already_applied` for a repeated operation and, since the 8.6 integrity follow-up, `proposal_already_applied` for a new decision on an applied proposal) | **G5** shipped (8.6): `GET …/verification-executions/{id}/amendment-proposal` returns the server `proposal_sha256`; resolve returns server-built `preconditions`; `GET …/amendment-blockers` returns effective blockers |
 | State / history | `GET /state` (404 `baseline_missing`), `GET /history` (v1..current); requirement IDs are stable across versions | ready |
 | Analysis | `POST /api/tenders/{id}/analysis` with distinct `baseline_state_id` and `target_state_id`; read-only, not persisted. Includes `applied_revision_events`, findings, summary, actions, current issues and coverage, and optionally selected proposals | ready; needs at least two snapshots |
 
@@ -113,7 +113,7 @@ The local boundary is enforced by `DocumentAPIBoundary` in `apps/api/app/api/sec
   - Today a client must reproduce `proposal_fingerprint` (`reconciliation/operations.py`) and `_value_sha` (`reconciliation/application.py`). Both are Python `json.dumps(..., sort_keys=True, separators=(",", ":"))` with ASCII escaping, applied over Pydantic JSON.
   - Per D2, the server exposes these values additively: the proposal fingerprint for proposal candidates, and server-built `ApplicationPreconditions` on a `resolved` `OperationResolution`.
   - Apply-time validation stays unchanged.
-  - **Shipped in 8.6**; see the 8.6 status for the exact contracts.
+  - **Shipped in 8.6**; see the 8.6 status for the exact contracts. The 8.6 integrity follow-up added the read-only `GET …/amendment-application` status.
 
 ## Decision gate before 8.6 — review decision supersession
 
@@ -443,11 +443,118 @@ Delivered with these recorded decisions:
     - **Browser:** the real app, API, and PostgreSQL. An add proposal's response was failed through DevTools after the server committed (200). The unknown state persisted through refetch, tab navigation, and a full reload, with no "Preview again" and Preview and the form disabled. The single identical resend returned `already_applied`, and both bodies were byte-identical with one decision ID. Persisted rows show two states, one amendment operation, and "Site visit" once. With nothing pending, an out-of-band apply still produced `stale_state`, a discarded preview, and a working re-preview.
     - **Independent re-review:** no findings. The reviewer's read-only sandbox could not run Vitest.
 - **Recorded for 8.8:**
-  - an amendment reject/defer recording UI (D-B). The 8.8 end-to-end step "Amendment 1: defer, supersede, then apply" needs it, so it is required before Phase 8 acceptance. The existing `POST …/decisions` already accepts reject and defer for amendment executions; it needs a decision on how invariant 5 applies, not a new backend contract;
-  - a per-execution "already applied" indicator: the blocker read keeps reporting historical blockers after application. The pending-outcome lock is per browser tab, and the post-application lock lasts only for the mounted panel. Another tab, cleared storage, a later visit, or a second execution with identical inputs can still preview a new decision for an applied add proposal and duplicate it. Closing this needs a server read that reports whether a proposal was applied, because `/history` exposes operation IDs but not their decision or execution;
+  - an amendment reject/defer recording UI (D-B). **Approved for 8.8** (see the integrity follow-up below);
+  - ~~a per-execution "already applied" indicator~~: resolved by the application integrity follow-up below;
   - V18 in `verification.test.tsx` is load-sensitive at its 5 s timeout;
-  - metadata approval in reconciliation;
+  - metadata approval in reconciliation (D-C, deferred);
   - target choice beyond server candidates.
+
+### 8.6 follow-up — Amendment application integrity (high)
+
+**Status: accepted.** This is a separately authorized follow-up after 8.6. It has one implementation pass and at most one repair round, and does not reset the 8.6 repair accounting.
+
+**Issue.** The final 8.6 report left a duplicate-application gap:
+- operation and requirement IDs derive from the decision ID (`uuid5(decision.id, proposal_sha256)`), so every new decision minted a new operation;
+- apply deduplicated only by an exact decision snapshot or an operation ID.
+
+A new decision for an applied add proposal, sent with `expected` equal to the current state, therefore appended a second requirement. An update with `previous_value: null` re-applied the same way. The new decision could come from:
+- a reload, a later visit, or another tab;
+- cleared storage;
+- a second execution with identical inputs.
+
+The regression test failed at the baseline: the second request returned `applied` (HTTP 200, state version 3).
+
+**Approved logical operation identity (user decision).**
+- **Fields:** tender; amendment `source_document_id` and `source_sha256`; `extraction_run_id` and `extraction_artifact_sha256`; the `proposals` candidate index.
+- **Sufficiency:** these fields are already persisted in every `amendment_acceptances.decision_snapshot`, so no migration is needed. They suffice because an extraction artifact is immutable and digest-checked.
+- **Excluded:** the decision ID, verification execution, evidence index, parse run, snapshot, values, and text. Equivalent or re-verified executions of the same proposal therefore map to the same identity.
+- **Not deduplicated:** a distinct proposal index in the same run, or another amendment, stays a distinct operation even when its text is identical.
+- **Re-extraction:** a proposal from a different extraction run of an amendment that already has applications is **ambiguous** and fails closed (the user chose "ambiguous: block run B"). No content matching is used. Proposals of the run already used stay applicable.
+- **Unchanged:** operation and requirement ID derivation.
+
+**Server-side protection.**
+- **Lookup:** `AmendmentRepository.proposal_applications` classifies the identity from the acceptance snapshots joined to change records. Undecodable or inconsistent snapshots, and acceptances without a change record, raise persisted-data integrity errors.
+- **Guard:** `apply_amendment` runs the lookup inside the tender `FOR UPDATE` transaction, after the existing exact-replay and stale branches and before resolve, the conflict gate, and any write.
+- **Outcomes:** HTTP 409 `conflict` with no `operation_ids`, reason `proposal_already_applied` or `application_identity_ambiguous`.
+- **Effects:**
+  - blocked requests write nothing;
+  - exact replay still returns `already_applied`;
+  - existing rows are never rewritten;
+  - historical duplicates are reported, not hidden.
+
+**Status contract.** `GET …/verification-executions/{id}/amendment-application` returns one of:
+- `not_applied`;
+- `applied`, with every persisted application: decision, applying execution, operation, change, requirement, resulting state, and superseded blocker IDs;
+- `ambiguous`.
+
+It is read-only and informational, with the E1/E2 error mapping and boundary; apply enforces the identity independently. See `docs/document-api.md`.
+
+**Frontend.** The reconciliation panel reads the status through TanStack Query.
+- **Applied:**
+  - the panel shows "Already applied in state version N" with the applying decision;
+  - Preview, discovery, the form, supersession, and Apply are unavailable;
+  - blockers superseded by the applied decision are labelled as superseded, and other recorded decisions stay visible.
+- **Unavailable status:** loading, error, invalid, or `ambiguous` keeps Preview unavailable and is never treated as not applied.
+- **S1 recovery:**
+  - The exact retained body, the explicit identical resend, and no automatic retry are kept.
+  - A pending body clears when the status reports this decision ID as applied. It does not clear for `not_applied`, or for an application by another decision.
+  - A 4xx error envelope received for an explicit *resend* no longer clears the pending body, because it does not prove that the original request failed. A first submission's 4xx envelope is still definitive.
+
+**Validation.**
+- **PostgreSQL integration** (new cases in `test_reconciliation_api_integration.py`):
+  - first apply;
+  - exact replay, including after a later snapshot;
+  - a new decision on the same execution, on an identical-inputs execution, and on a parse-run variant: blocked with an unchanged row inventory;
+  - two real threads with different decisions: exactly one version;
+  - a re-decided update with a null previous value: blocked;
+  - two proposal indexes in one run: both apply;
+  - identical text from distinct amendment sources: both apply;
+  - same-tender amendment Y stays `not_applied`, and a cross-tender read is 404;
+  - run B: ambiguous with no writes;
+  - a corrupt snapshot: sanitized 500;
+  - status read-only, capacity, disabled-API, and Host boundaries.
+- **Vitest:** U1–U8 plus the different-decision pending case.
+- **Guard removal** (supervisor, scratch copies). The tests failed with each of these removed or weakened:
+  - the apply guard;
+  - candidate-index matching;
+  - run matching;
+  - the evidence and parse-run exclusion;
+  - source scoping;
+  - the frontend status gate;
+  - the resend-4xx rule;
+  - the decision-specific pending clear.
+- **`make check` and `make db-test`:** passed after the last change.
+- **Browser:** headless Chrome over DevTools with real mouse and keyboard input, against the real Vite app, API, and PostgreSQL, using synthetic data from `FakeExtractionProvider` (no LLM call).
+  - An add proposal was applied, and "Already applied in state version 2" persisted after a reload, in a fresh tab, and on an identical-inputs execution. Preview and inputs were disabled.
+  - The run-B execution showed ambiguous.
+  - A different proposal applied (v3).
+  - An apply response was dropped by DevTools after the server committed. The page showed the unknown outcome and kept the exact body. After a reload, the status identified the same decision as applied and cleared the pending body, and the history ended at v4.
+  - Persisted rows show 4 states, 3 changes, 3 operations, 3 acceptances, and 0 conflicts per validated tender.
+- **Live concurrency:** two concurrent different decisions sent to the running API resulted in one `applied` and one `stale_state`. A later fresh decision got 409 `proposal_already_applied`, the history stayed `[1, 2]`, and "Site visit" appears once.
+
+**Repair accounting** (separate from the 8.6 budget). Implementation pass, then repair round 1 of 1:
+- **Trigger:** the `make db-test` validation and supervisor gate.
+- **Scope:** test-only.
+- **Changes:**
+  - two authorization tests no longer reach their target via a cross-run setup, which the approved policy now blocks as ambiguous. Their assertions are unchanged;
+  - a Vitest case was added for a pending decision that differs from the applied one.
+- **Result:** revalidated.
+
+**Independent review.** One finding: the identity comparison omits the redundant `source_sha256`. The supervisor and reviewer confirmed it is unreachable without corrupt rows, because composite foreign keys bind the run and the execution to the source digest; with a corrupt row it fails closed. Final severity: non-blocking, deferred hardening.
+
+**Decisions recorded.**
+- **D-B — approved for 8.8.**
+  - Amendment reject and defer may be recorded through the existing `POST …/verification-executions/{id}/decisions`, reusing the original-review components.
+  - Standalone amendment acceptance remains prohibited; amendment acceptance continues only through reconciliation.
+  - Blocker information is refreshed after a recorded decision.
+- **D-C — deferred.** Metadata approval in reconciliation remains out of scope. API-created metadata-bearing requirements still show `metadata_decision_required` as a not-applied outcome.
+- **Amendment conflict experience (8.8).** Verify which conflict paths users can reach through the normal UI, separately from API-seeded or simulated cases.
+
+**Remaining limitations.**
+- Applying run-B proposals after run A has applications needs a future explicit policy.
+- Pre-existing duplicate applications are reported, not repaired.
+- The acceptance snapshot's digest is not foreign-key-bound (deferred hardening).
+- U2 alone would not detect a removed status gate; U1 does.
 
 ### 8.7 — Changes and analysis (medium)
 
