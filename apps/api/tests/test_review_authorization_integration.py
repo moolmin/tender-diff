@@ -10,6 +10,7 @@ from time import monotonic
 from uuid import uuid4
 
 import pytest
+from fastapi.encoders import jsonable_encoder
 from sqlalchemy import func, select, text, update
 from sqlalchemy.orm import Session, sessionmaker
 from test_amendment_ordering_integration import (
@@ -31,6 +32,7 @@ from app.db.repositories import (
     ExtractionRunRepository,
     PersistedVerificationExecution,
     ReviewDecisionRepository,
+    SourceDocumentRepository,
     TenderStateRepository,
     VerificationExecutionRepository,
 )
@@ -41,6 +43,7 @@ from app.reconciliation.models import ApplicationPreconditions, superseded_opera
 from app.reconciliation.operations import (
     AmendmentReviewDecision,
     proposal_fingerprint,
+    resolve_amendment_operation,
 )
 from app.verification.policy import HumanDecisionKind, HumanReviewDecision
 
@@ -185,6 +188,54 @@ def test_explicit_supersession_persists_v3_fingerprint_and_keeps_history(
         assert acceptance.operation_sha256 == resolution.accepted.operation_sha256
         row = session.get(ReviewDecisionRecord, review_id)
         assert row is not None and (row.decision, row.decision_order) == stored_snapshot
+
+
+@pytest.mark.integration
+def test_resolve_endpoint_preserves_empty_and_superseding_authorization_json(
+    monkeypatch, migrated_schema
+):
+    engine, _ = migrated_schema
+    tender, _, _, _, decision, _, execution = _seed_unapplied_amendment(
+        monkeypatch, engine, order=1
+    )
+    with Session(engine) as session:
+        sources = SourceDocumentRepository(session).list_for_tender(tender.id)
+    headers = {"host": "localhost:8000"}
+    path = f"/api/tenders/{tender.id}/amendments/resolve"
+    body = {
+        "prior_state": decision.prior_state.model_dump(mode="json"),
+        "source_document_ids": [str(source.id) for source in sources],
+        "decision": decision.model_dump(mode="json"),
+    }
+    with _client(monkeypatch, engine) as client:
+        ordinary = client.post(path, headers=headers, json=body)
+        assert ordinary.status_code == 200
+        with Session(engine) as session:
+            prior_state = TenderStateRepository(session).get(tender.id)
+            expected = resolve_amendment_operation(
+                session, decision=decision, prior_state=prior_state, sources=tuple(sources)
+            )
+        assert ordinary.json() == jsonable_encoder(expected)
+        authorization = ordinary.json()["accepted"]["authorization"]
+        assert "superseded_review_decision_ids" not in authorization
+
+        with Session(engine) as session, session.begin():
+            blocker_id = _stored_decision(session, tender.id, execution, HumanDecisionKind.REJECT)
+        superseding = _superseding(decision, blocker_id)
+        superseding_body = {**body, "decision": superseding.model_dump(mode="json")}
+        response = client.post(path, headers=headers, json=superseding_body)
+        assert response.status_code == 200
+        with Session(engine) as session:
+            prior_state = TenderStateRepository(session).get(tender.id)
+            expected_superseding = resolve_amendment_operation(
+                session,
+                decision=superseding,
+                prior_state=prior_state,
+                sources=tuple(sources),
+            )
+        assert response.json() == jsonable_encoder(expected_superseding)
+        auth_ids = response.json()["accepted"]["authorization"]["superseded_review_decision_ids"]
+        assert auth_ids == [str(blocker_id)]
 
 
 @pytest.mark.integration

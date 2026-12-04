@@ -69,6 +69,54 @@ def test_reconciliation_openapi_matches_runtime_response_contracts() -> None:
     decision_name = apply_schema["properties"]["decisions"]["items"]["$ref"].rsplit("/", 1)[-1]
     assert "supersedes_review_decision_ids" in apply_schema["$defs"][decision_name]["properties"]
 
+    expected = {
+        ("/api/tenders/{tender_id}/verification-executions", "post"): (
+            "VerificationExecutionResponse",
+            "201",
+        ),
+        ("/api/tenders/{tender_id}/verification-executions/{execution_id}", "get"): (
+            "VerificationExecutionResponse",
+            "200",
+        ),
+        ("/api/tenders/{tender_id}/verification-executions/{execution_id}/decisions", "post"): (
+            "ReviewDecisionResponse",
+            "201",
+        ),
+        ("/api/tenders/{tender_id}/verification-executions/{execution_id}/decisions", "get"): (
+            "ReviewDecisionResponse",
+            "200",
+        ),
+        ("/api/tenders/{tender_id}/amendments/resolve", "post"): (
+            "OperationResolution",
+            "200",
+        ),
+        ("/api/tenders/{tender_id}/state", "get"): ("TenderState", "200"),
+        ("/api/tenders/{tender_id}/history", "get"): ("TenderState", "200"),
+        ("/api/tenders/{tender_id}/conflicts", "get"): ("ConflictResponseItem", "200"),
+        ("/api/tenders/{tender_id}/conflicts/{conflict_id}/decisions", "post"): (
+            "ConflictDecisionResponse",
+            "200",
+        ),
+        ("/api/tenders/{tender_id}/issues", "get"): ("ReviewIssue", "200"),
+        ("/api/tenders/{tender_id}/coverage", "get"): ("DocumentCoverage", "200"),
+    }
+    for (path, method), (component, success_code) in expected.items():
+        response = paths[path][method]["responses"][success_code]
+        response_schema = response["content"]["application/json"]["schema"]
+        actual = response_schema.get("$ref") or response_schema.get("items", {}).get("$ref")
+        assert actual.endswith(f"/{component}")
+    for path, path_item in paths.items():
+        if not path.startswith("/api/tenders/{tender_id}/") or path.endswith("/documents"):
+            continue
+        for operation in path_item.values():
+            if not isinstance(operation, dict):
+                continue
+            for code, response in operation.get("responses", {}).items():
+                if not code.startswith("2"):
+                    continue
+                if "application/json" in response.get("content", {}):
+                    assert "schema" in response["content"]["application/json"]
+
 
 def test_strict_json_boundary_rejects_bad_nested_values_before_route_work(monkeypatch) -> None:
     def route_work_must_not_start(*args, **kwargs):

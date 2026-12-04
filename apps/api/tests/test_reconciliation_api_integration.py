@@ -1,3 +1,4 @@
+import json
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 from decimal import Decimal
@@ -5,6 +6,7 @@ from threading import Event
 from uuid import UUID, uuid4
 
 import pytest
+from fastapi.encoders import jsonable_encoder
 from fastapi.testclient import TestClient
 from sqlalchemy import func, select
 from sqlalchemy.exc import OperationalError
@@ -26,6 +28,7 @@ from app.db.models import (
     ChangeRecordORM,
     EvidenceSpanRecord,
     ExtractionRunRecord,
+    ReconciliationConflictRecord,
     RequirementIdentity,
     RequirementRevision,
     RequirementRevisionEvidence,
@@ -43,6 +46,7 @@ from app.db.repositories import (
     ExtractionRunRepository,
     PersistedReviewDecision,
     ReviewDecisionRepository,
+    ReviewIssueRepository,
     SourceDocumentRepository,
     TenderRepository,
     TenderStateRepository,
@@ -56,11 +60,15 @@ from app.parsing.config import ParsingConfig
 from app.parsing.models import ParsingStatus
 from app.parsing.pdfplumber_adapter import parser_metadata
 from app.reconciliation import (
+    AmendmentReviewDecision,
     ApplicationPreconditions,
     BaselineError,
+    CoverageStatus,
+    DocumentCoverage,
     StateReference,
     TargetExpectation,
     build_baseline,
+    resolve_amendment_operation,
 )
 from app.verification.policy import HumanDecisionKind
 
@@ -156,11 +164,21 @@ def test_verification_review_retrieval_and_cross_tender_rejection(migrated_schem
         )
         assert created.status_code == 201
         created_id = created.json()["id"]
+        with Session(engine) as session:
+            stored_execution = VerificationExecutionRepository(session).get(
+                tender_id, UUID(created_id)
+            )
+        assert created.json() == jsonable_encoder(stored_execution)
         retrieved = client.get(
             f"/api/tenders/{tender_id}/verification-executions/{created_id}",
             headers={"host": "localhost:8000"},
         )
         assert retrieved.status_code == 200
+        with Session(engine) as session:
+            stored_execution = VerificationExecutionRepository(session).get(
+                tender_id, UUID(created_id)
+            )
+        assert retrieved.json() == jsonable_encoder(stored_execution)
         assert retrieved.json()["verification"]["resolution"]["diagnostic"] == (
             "parse_artifact_required"
         )
@@ -190,12 +208,18 @@ def test_verification_review_retrieval_and_cross_tender_rejection(migrated_schem
             },
         )
         assert decision.status_code == 201
+        with Session(engine) as session:
+            stored_decisions = ReviewDecisionRepository(session).history(
+                tender_id, UUID(created_id)
+            )
+        assert decision.json() == jsonable_encoder(stored_decisions[-1])
         history = client.get(
             f"/api/tenders/{tender_id}/verification-executions/{created_id}/decisions",
             headers={"host": "localhost:8000"},
         )
         assert history.status_code == 200
         assert len(history.json()) == 1
+        assert history.json() == jsonable_encoder(stored_decisions)
         cross_tender = client.post(
             f"/api/tenders/{other_tender.id}/verification-executions",
             headers={"host": "localhost:8000"},
@@ -292,6 +316,11 @@ def test_baseline_api_persists_accepted_lineage_and_retrieves_state(migrated_sch
         assert current.json()["version"] == 1
         assert len(history.json()) == 1
         assert current.json()["requirements"][0]["evidence_ids"]
+        with Session(engine) as session:
+            stored_state = TenderStateRepository(session).get(request.tender_id)
+            stored_history = [stored_state]
+        assert current.json() == jsonable_encoder(stored_state)
+        assert history.json() == jsonable_encoder(stored_history)
         precise_value = Decimal("12345678901234567890.12345678901234567890")
         with Session(engine) as session, session.begin():
             current_state = TenderStateRepository(session).get(request.tender_id)
@@ -316,7 +345,8 @@ def test_baseline_api_persists_accepted_lineage_and_retrieves_state(migrated_sch
         )
         assert precise_response.status_code == 200
         encoded_decimal = precise_response.json()["requirements"][0]["value"]["value"]
-        assert Decimal(encoded_decimal) == precise_value
+        assert encoded_decimal == str(precise_value)
+        assert precise_response.text.count(str(precise_value)) == 1
 
 
 @pytest.mark.integration
@@ -509,24 +539,59 @@ def test_baseline_api_requires_reviewed_conflict_selection(migrated_schema, monk
         assert conflict_response.json()["status"] == "conflict"
         conflict = conflict_response.json()["conflicts"][0]
         selected_input_id = conflict["inputs"][0]["input_id"]
+        with Session(engine) as session:
+            expected_issues = ReviewIssueRepository(session).list_unresolved(request.tender_id)
+            expected_sources = SourceDocumentRepository(session).list_for_tender(
+                request.tender_id, limit=100, offset=0
+            )
+        assert expected_issues
+        issues = client.get(f"/api/tenders/{request.tender_id}/issues", headers=headers)
+        assert issues.status_code == 200
+        assert issues.json() == jsonable_encoder(expected_issues)
+        coverage = client.get(f"/api/tenders/{request.tender_id}/coverage", headers=headers)
+        assert coverage.status_code == 200
+        assert coverage.json() == jsonable_encoder(
+            tuple(
+                DocumentCoverage(
+                    source_document_id=source.id,
+                    status=CoverageStatus.UNKNOWN,
+                    reason="explicit_processing_selection_required",
+                )
+                for source in expected_sources
+            )
+        )
+        # Idempotency requires the identical review payload, including its timestamp.
+        review_payload = {
+            "conflict_id": conflict["identity"],
+            "action": "accept",
+            "selected_input_id": selected_input_id,
+            "rationale": "Reviewed the selected source evidence.",
+            "decided_at": datetime.now(UTC).isoformat(),
+        }
         resolution = client.post(
             f"/api/tenders/{request.tender_id}/conflicts/{conflict['identity']}/decisions",
             headers=headers,
-            json={
-                "review": {
-                    "conflict_id": conflict["identity"],
-                    "action": "accept",
-                    "selected_input_id": selected_input_id,
-                    "rationale": "Reviewed the selected source evidence.",
-                    "decided_at": datetime.now(UTC).isoformat(),
-                }
-            },
+            json={"review": review_payload},
         )
         assert resolution.status_code == 200
         assert resolution.json() == {"status": "recorded"}
+        assert client.post(
+            f"/api/tenders/{request.tender_id}/conflicts/{conflict['identity']}/decisions",
+            headers=headers,
+            json={"review": review_payload},
+        ).json() == {"status": "already_recorded"}
         unresolved = client.get(f"/api/tenders/{request.tender_id}/conflicts", headers=headers)
         assert unresolved.status_code == 200
         assert unresolved.json()[0]["status"] == "resolved"
+        with Session(engine) as session:
+            conflict_row = session.get(ReconciliationConflictRecord, conflict["identity"])
+            expected_conflict = {
+                "id": conflict_row.id,
+                "kind": conflict_row.kind,
+                "status": conflict_row.status,
+                "snapshot": conflict_row.snapshot,
+            }
+        assert unresolved.json() == [expected_conflict]
 
         initialized = client.post(
             path,
@@ -615,6 +680,43 @@ def test_amendment_api_conflict_rollback_apply_stale_and_history(migrated_schema
         resolved = client.post(f"{base}/amendments/resolve", headers=headers, json=resolve_body)
         assert resolved.status_code == 200
         assert resolved.json()["status"] == "resolved"
+        with Session(engine) as session:
+            expected_resolved = resolve_amendment_operation(
+                session,
+                decision=decision,
+                prior_state=baseline,
+                sources=tuple(sources),
+            )
+        assert resolved.json() == jsonable_encoder(expected_resolved)
+        if expected_resolved.accepted:
+            auth = expected_resolved.accepted.authorization.model_dump(mode="json")
+            assert "superseded_review_decision_ids" not in auth
+        unresolved_decision = AmendmentReviewDecision.model_validate_json(
+            json.dumps(
+                decision.model_dump(mode="json")
+                | {
+                    "decision": "defer",
+                    "selected_target_id": None,
+                    "approved_addition_name": None,
+                    "metadata_approval": None,
+                    "version": "amendment-review-v1",
+                }
+            )
+        )
+        unresolved_body = {**resolve_body, "decision": unresolved_decision.model_dump(mode="json")}
+        unresolved_response = client.post(
+            f"{base}/amendments/resolve", headers=headers, json=unresolved_body
+        )
+        assert unresolved_response.status_code == 200
+        with Session(engine) as session:
+            expected_unresolved = resolve_amendment_operation(
+                session,
+                decision=unresolved_decision,
+                prior_state=baseline,
+                sources=tuple(sources),
+            )
+        assert expected_unresolved.issue is not None
+        assert unresolved_response.json() == jsonable_encoder(expected_unresolved)
         accepted = resolved.json()["accepted"]
         precondition = ApplicationPreconditions(
             prior_state=expected,
