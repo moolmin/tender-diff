@@ -8,7 +8,7 @@ from uuid import UUID, uuid4
 import pytest
 from fastapi.encoders import jsonable_encoder
 from fastapi.testclient import TestClient
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session, sessionmaker
 from test_persistence_integration import _create_verification_case
@@ -16,7 +16,9 @@ from test_reconciliation_baseline import case as baseline_case
 from test_reconciliation_baseline import persist_case
 from test_reconciliation_operations import case as amendment_case
 
+from app.api import analysis as analysis_api
 from app.api import reconciliation as reconciliation_api
+from app.api import router as document_api
 from app.api.config import DocumentAPISettings
 from app.db.models import (
     AcceptedFactEvidence,
@@ -78,11 +80,45 @@ pytest_plugins = ("test_persistence_integration",)
 def _client(monkeypatch, engine, *, raise_server_exceptions=True):
     factory = sessionmaker(engine, class_=Session, expire_on_commit=False)
     monkeypatch.setattr(reconciliation_api, "get_session_factory", lambda: factory)
+    monkeypatch.setattr(analysis_api, "get_session_factory", lambda: factory)
+    monkeypatch.setattr(document_api, "get_session_factory", lambda: factory)
     return TestClient(
         create_app(DocumentAPISettings(enabled=True)),
         client=("127.0.0.1", 50000),
         raise_server_exceptions=raise_server_exceptions,
     )
+
+
+@pytest.mark.integration
+def test_corrupt_stored_verification_returns_sanitized_internal_error(migrated_schema, monkeypatch):
+    engine, _ = migrated_schema
+    tender_id, _, _, _, execution = _create_verification_case(engine, include_parse=False)
+    marker = "R4_DISTINCTIVE_CORRUPTION_MARKER"
+    with Session(engine) as session, session.begin():
+        VerificationExecutionRepository(session).add(execution)
+    with Session(engine) as session, session.begin():
+        result = session.execute(
+            update(VerificationExecutionRecord)
+            .where(VerificationExecutionRecord.id == execution.id)
+            .values(verification={"corruption": marker})
+        )
+        assert result.rowcount == 1
+
+    with _client(monkeypatch, engine, raise_server_exceptions=False) as client:
+        response = client.post(
+            f"/api/tenders/{tender_id}/verification-executions/{execution.id}/decisions",
+            headers={"host": "localhost:8000"},
+            json={
+                "decision": "defer",
+                "rationale": "Review stored verification.",
+                "decided_at": datetime.now(UTC).isoformat(),
+            },
+        )
+
+    assert response.status_code == 500
+    assert response.json() == {"error": {"code": "internal_error", "message": "Request failed"}}
+    assert marker not in response.text
+    assert "Persisted verification snapshot is invalid" not in response.text
 
 
 def _baseline_write_inventory(session: Session, tender_id: UUID) -> dict[str, tuple[tuple, ...]]:

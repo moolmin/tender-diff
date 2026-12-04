@@ -16,6 +16,7 @@ from app.api.schemas import ErrorResponse
 from app.db.models import ReconciliationConflictRecord, TenderRecord
 from app.db.repositories import (
     EvidenceRepository,
+    PersistedDataIntegrityError,
     PersistedVerificationExecution,
     RepositoryIntegrityError,
     ReviewDecisionRepository,
@@ -237,6 +238,9 @@ def create_reconciliation_router(settings) -> APIRouter:
                 VerificationExecutionRepository(session).add(execution)
         except APIError:
             raise
+        except PersistedDataIntegrityError:
+            logger.exception("Persisted verification data integrity failure")
+            raise
         except RepositoryIntegrityError as exc:
             raise APIError(
                 409, "provenance_mismatch", "Verification provenance is invalid"
@@ -297,6 +301,9 @@ def create_reconciliation_router(settings) -> APIRouter:
                 )
                 result = ReviewDecisionRepository(session).get(tender_id, decision_id)
         except APIError:
+            raise
+        except PersistedDataIntegrityError:
+            logger.exception("Persisted data integrity failure")
             raise
         except ValueError as exc:
             raise APIError(
@@ -378,6 +385,9 @@ def create_reconciliation_router(settings) -> APIRouter:
                     revision_metadata=result.revision_metadata,
                 )
             return {"status": "initialized", "result": result}
+        except PersistedDataIntegrityError:
+            logger.exception("Persisted data integrity failure")
+            raise
         except ValueError as exc:
             logger.info("Baseline rejected: %s", type(exc).__name__)
             raise APIError(
@@ -405,6 +415,9 @@ def create_reconciliation_router(settings) -> APIRouter:
                     decisions=body.decisions,
                     preconditions=body.preconditions,
                 )
+        except PersistedDataIntegrityError:
+            logger.exception("Persisted data integrity failure")
+            raise
         except ValueError as exc:
             raise APIError(
                 409, "amendment_unresolved", "Amendment references are unresolved"
@@ -450,6 +463,9 @@ def create_reconciliation_router(settings) -> APIRouter:
             raise
         except OperationResolutionError as exc:
             raise APIError(409, "amendment_unresolved", "Amendment review is unresolved") from exc
+        except PersistedDataIntegrityError:
+            logger.exception("Persisted data integrity failure")
+            raise
         except ValueError as exc:
             raise APIError(409, "amendment_unresolved", "Amendment review is invalid") from exc
         except SQLAlchemyError as exc:
@@ -542,6 +558,9 @@ def create_reconciliation_router(settings) -> APIRouter:
             with factory()() as session:
                 outcome = resolve_conflict(session, tender_id=tender_id, review=body.review)
             return {"status": outcome}
+        except PersistedDataIntegrityError:
+            logger.exception("Persisted data integrity failure")
+            raise
         except ValueError as exc:
             raise APIError(
                 409, "conflict_unresolved", "Conflict decision is stale or invalid"

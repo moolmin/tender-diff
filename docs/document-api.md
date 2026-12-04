@@ -142,6 +142,6 @@ This is trusted-local development functionality, not a public service. Before pu
 
 ## HTTP errors
 
-Errors use `{"error":{"code":"...","message":"..."}}`. Expected status codes are `400` malformed multipart, `404` missing tender/document/run, `409` logical conflicts or unavailable artifacts, `413` request/PDF size limits, `415` unsupported media or file type, `422` invalid metadata/PDF, `503` persistence unavailability or capacity exhaustion, and `500` unexpected storage/application failures. Error messages do not include storage paths, SQL, document text, or stack traces.
+Errors use `{"error":{"code":"...","message":"..."}}`. Expected status codes are `400` malformed multipart, `404` missing tender/document/run, `409` logical conflicts or unavailable artifacts (including incomplete authoritative analysis history), `413` request/PDF size limits, `415` unsupported media or file type, `422` invalid metadata/PDF, `503` persistence unavailability or capacity exhaustion, and `500` unexpected storage/application failures, including corrupt persisted data outside analysis history. Error messages do not include storage paths, SQL, document text, corruption details, or stack traces.
 
 Interactive OpenAPI is available at `/docs` while the local API is running.

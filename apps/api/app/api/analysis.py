@@ -21,7 +21,7 @@ from app.analysis.summaries import AnalysisSummary, build_analysis_summary
 from app.api.config import DocumentAPISettings
 from app.api.router import APIError
 from app.api.schemas import ErrorResponse
-from app.db.repositories import TenderStateRepository
+from app.db.repositories import PersistedDataIntegrityError, TenderStateRepository
 from app.db.session import get_session_factory
 from app.domain.models import ReviewIssue
 from app.extraction.models import AmendmentProposal
@@ -171,6 +171,9 @@ def create_analysis_router(settings: DocumentAPISettings) -> APIRouter:
         except SQLAlchemyError as exc:
             logger.exception("Analysis persistence read failed")
             raise APIError(503, "persistence_unavailable", "Analysis data is unavailable") from exc
+        except PersistedDataIntegrityError:
+            logger.exception("Persisted data integrity failure during analysis")
+            raise
         except ValueError as exc:
             raise APIError(
                 422, "analysis_invalid", "Analysis request could not be evaluated"

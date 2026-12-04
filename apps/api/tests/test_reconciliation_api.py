@@ -2,10 +2,26 @@ from fastapi.testclient import TestClient
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.api import reconciliation as reconciliation_api
+from app.api.analysis import _analysis_error
 from app.api.config import DocumentAPISettings
+from app.db.repositories import PersistedDataIntegrityError, RepositoryIntegrityError
 from app.main import create_app
 
 _TENDER = "00000000-0000-0000-0000-000000000001"
+
+
+def test_persisted_integrity_error_is_repository_integrity_error() -> None:
+    assert issubclass(PersistedDataIntegrityError, RepositoryIntegrityError)
+    assert issubclass(PersistedDataIntegrityError, ValueError)
+
+
+def test_analysis_maps_incomplete_snapshot_range_to_broken_history() -> None:
+    error = _analysis_error("broken_history:selected_snapshot_range_incomplete")
+    assert (error.status, error.code, error.message) == (
+        409,
+        "broken_history",
+        "The selected tender history is incomplete",
+    )
 
 
 def test_reconciliation_routes_are_opt_in_and_registered() -> None:

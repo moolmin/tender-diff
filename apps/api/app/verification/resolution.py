@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from app.db.repositories import (
     DocumentParseRunRepository,
     ExtractionRunRepository,
+    PersistedDataIntegrityError,
     RepositoryIntegrityError,
     SourceDocumentRepository,
 )
@@ -60,6 +61,8 @@ def resolve_evidence(
             source = SourceDocumentRepository(session).get_by_id(inputs.source_document_id)
             extraction = ExtractionRunRepository(session).get(inputs.extraction_run_id)
             parse = DocumentParseRunRepository(session).get(inputs.parse_artifact.run_id)
+    except PersistedDataIntegrityError:
+        raise
     except RepositoryIntegrityError:
         return _outcome(inputs, EvidenceResolutionStatus.ARTIFACT_UNAVAILABLE, "run_record_invalid")
 

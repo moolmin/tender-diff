@@ -132,11 +132,11 @@ def _load_analysis_context(
         raise AnalysisContextError("invalid_snapshot_range")
     rows = tuple(row for row in state_records if row.version <= selected_record.version)
     if not rows or rows[-1].version != selected_record.version:
-        raise AnalysisContextError("selected_snapshot_range_incomplete")
+        raise AnalysisContextError("broken_history:selected_snapshot_range_incomplete")
     states = TenderStateRepository(session)
     snapshots = tuple(states.get(tender_id, row.version) for row in rows)
     if any(state is None for state in snapshots):
-        raise AnalysisContextError("selected_snapshot_range_incomplete")
+        raise AnalysisContextError("broken_history:selected_snapshot_range_incomplete")
     snapshots = tuple(state for state in snapshots if state is not None)
     # Detect incomplete revision lineage before operation resolution consumes prior states.
     for state in snapshots:
@@ -352,7 +352,7 @@ def build_analysis_context(
         raise AnalysisContextError("invalid_snapshot_range")
     history = tuple(state for state in snapshots if state.version <= target.version)
     if not history or history[-1].id != target.id:
-        raise AnalysisContextError("selected_snapshot_range_incomplete")
+        raise AnalysisContextError("broken_history:selected_snapshot_range_incomplete")
     history_ids = {state.id for state in history}
     change_ids = {change_id for state in history for change_id in state.applied_change_ids}
     operations_by_change = {change.id: change.operation_id for change in inputs.changes}
