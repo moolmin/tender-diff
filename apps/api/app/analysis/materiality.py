@@ -389,8 +389,8 @@ def assemble_observations(
         for run_id in sorted(unresolved_artifact_ids, key=str)
     )
     return AnalysisObservations(
-        current_issues=context.reconstruction.issues,
-        current_coverage=context.reconstruction.coverage,
+        current_issues=context.current_issues,
+        current_coverage=context.current_coverage,
         historical_issue_coverage=AnalysisCoverage(
             status=AnalysisCoverageStatus.UNKNOWN,
             reasons=("historical_review_issue_history_unavailable",),

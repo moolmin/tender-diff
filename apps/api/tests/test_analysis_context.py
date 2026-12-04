@@ -116,6 +116,8 @@ def test_build_analysis_context_derives_net_changes_and_ordered_events(monkeypat
         tender_id=baseline.tender_id,
         baseline_state_id=baseline.id,
         target_state_id=target.id,
+        current_issues=(),
+        current_coverage=(),
     )
     assert result.baseline_state == baseline
     assert result.target_state == target
@@ -130,6 +132,8 @@ def test_build_analysis_context_derives_net_changes_and_ordered_events(monkeypat
             tender_id=baseline.tender_id,
             baseline_state_id=baseline.id,
             target_state_id=target.id,
+            current_issues=(),
+            current_coverage=(),
         )
         == result
     )
@@ -149,4 +153,6 @@ def test_build_analysis_context_rejects_invalid_explicit_range(monkeypatch, sele
             tender_id=baseline.tender_id,
             baseline_state_id=baseline_id,
             target_state_id=target_id,
+            current_issues=(),
+            current_coverage=(),
         )

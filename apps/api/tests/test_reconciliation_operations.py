@@ -317,6 +317,29 @@ def test_omitted_registered_predecessor_cannot_resolve_order_two(monkeypatch):
     assert result.reason == "source_sequence_incomplete"
 
 
+def test_historical_replay_ignores_later_unordered_registration_but_default_stays_strict(
+    monkeypatch,
+):
+    decision, state, sources, _ = case(monkeypatch)
+    unordered = sources[1].model_copy(
+        update={"id": uuid4(), "filename": "later.pdf", "amendment_order": None}
+    )
+    monkeypatch.setattr(
+        SourceDocumentRepository,
+        "list_for_tender",
+        lambda self, tender, limit=20, offset=0: (sources + (unordered,))[offset : offset + limit],
+    )
+    strict = resolve_amendment_operation(
+        None, decision=decision, prior_state=state, sources=sources
+    )
+    replay = resolve_amendment_operation(
+        None, decision=decision, prior_state=state, sources=sources, historical_replay=True
+    )
+    assert strict.status == OperationResolutionStatus.UNRESOLVED_ORDER
+    assert strict.reason == "source_sequence_incomplete"
+    assert replay.status == OperationResolutionStatus.RESOLVED
+
+
 def test_stale_state_and_unaccepted_review_never_produce_operation(monkeypatch):
     decision, state, sources, _ = case(monkeypatch)
     with pytest.raises(OperationResolutionError, match="stale_prior_state"):

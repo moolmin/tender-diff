@@ -26,17 +26,20 @@ from app.db.repositories import (
     SourceDocumentRepository,
     TenderStateRepository,
 )
-from app.domain.models import ChangeRecord, EvidenceSpan, Requirement, TenderState
+from app.domain.models import ChangeRecord, EvidenceSpan, Requirement, ReviewIssue, TenderState
 from app.reconciliation.models import StateReference
 from app.reconciliation.operations import AmendmentReviewDecision, resolve_amendment_operation
 from app.reconciliation.reconstruction import (
+    DocumentCoverage,
     DocumentProcessingEvidence,
     ReconstructionInputs,
     ReconstructionIntegrityError,
     ReconstructionResult,
     RequirementRevision,
     RevisionMembership,
+    build_document_coverage,
     reconstruct_state,
+    validate_review_issues,
 )
 
 
@@ -66,6 +69,8 @@ class AnalysisContext:
     revision_memberships: tuple[RevisionMembership, ...]
     evidence: tuple[EvidenceSpan, ...]
     reconstruction: ReconstructionResult
+    current_issues: tuple[ReviewIssue, ...]
+    current_coverage: tuple[DocumentCoverage, ...]
 
 
 def begin_analysis_read(session: Session) -> None:
@@ -214,7 +219,11 @@ def _load_analysis_context(
             raise AnalysisContextError("broken_history:authorization_state_missing")
         try:
             resolved = resolve_amendment_operation(
-                session, decision=decision, prior_state=prior, sources=target_sources
+                session,
+                decision=decision,
+                prior_state=prior,
+                sources=target_sources,
+                historical_replay=True,
             )
         except (ValueError, RepositoryIntegrityError) as exc:
             raise AnalysisContextError("broken_history:operation_resolution_failed") from exc
@@ -225,12 +234,7 @@ def _load_analysis_context(
     revisions_by_id = {}
     memberships = []
     evidence_ids: set[UUID] = set()
-    scoped_source_ids = {source.id for source in target_sources}
-    current_issues = tuple(
-        issue
-        for issue in ReviewIssueRepository(session).list_unresolved(tender_id)
-        if set(issue.source_document_ids) <= scoped_source_ids
-    )
+    current_issues = ReviewIssueRepository(session).list_unresolved(tender_id)
     evidence_ids.update(
         evidence_id for issue in current_issues for evidence_id in issue.evidence_ids
     )
@@ -269,6 +273,30 @@ def _load_analysis_context(
     evidence = EvidenceRepository(session).list_by_ids(
         tender_id, tuple(sorted(evidence_ids, key=str))
     )
+    current_operation_map = {item.operation.id: item.operation for item in operations}
+    for issue in current_issues:
+        if issue.operation_id is not None and issue.operation_id not in current_operation_map:
+            operation = amendment_repository.get_operation(tender_id, issue.operation_id)
+            if operation is None:
+                continue
+            current_operation_map[operation.id] = operation
+    try:
+        validate_review_issues(
+            current_issues,
+            tender_id,
+            {source.id: source for source in sources},
+            {item.id: item for item in evidence},
+            current_operation_map,
+        )
+    except ReconstructionIntegrityError as exc:
+        raise AnalysisContextError(f"broken_history:{exc.reason}") from exc
+    current_coverage = build_document_coverage(
+        sources,
+        tuple(
+            DocumentProcessingEvidence(source_document_id=source.id, processed=False)
+            for source in sources
+        ),
+    )
     original = next((source for source in target_sources if source.kind.value == "original"), None)
     if original is None:
         raise AnalysisContextError("broken_history:original_source_missing")
@@ -287,7 +315,7 @@ def _load_analysis_context(
         memberships=tuple(memberships),
         evidence=evidence,
         unresolved_operations=(),
-        issues=current_issues,
+        issues=(),
         processing=processing,
     )
     return build_analysis_context(
@@ -295,6 +323,8 @@ def _load_analysis_context(
         tender_id=tender_id,
         baseline_state_id=baseline_state_id,
         target_state_id=target_state_id,
+        current_issues=current_issues,
+        current_coverage=current_coverage,
     )
 
 
@@ -304,6 +334,8 @@ def build_analysis_context(
     tender_id: UUID,
     baseline_state_id: UUID,
     target_state_id: UUID,
+    current_issues: tuple[ReviewIssue, ...],
+    current_coverage: tuple[DocumentCoverage, ...],
 ) -> AnalysisContext:
     """Validate explicit endpoints and derive net and event views from one history."""
     snapshots = sorted(inputs.snapshots, key=lambda state: state.version)
@@ -361,6 +393,7 @@ def build_analysis_context(
             "processing": tuple(
                 item for item in inputs.processing if item.source_document_id in allowed_sources
             ),
+            "issues": (),
         }
     )
     try:
@@ -432,4 +465,6 @@ def build_analysis_context(
         ),
         evidence=inputs.evidence,
         reconstruction=replay,
+        current_issues=current_issues,
+        current_coverage=current_coverage,
     )

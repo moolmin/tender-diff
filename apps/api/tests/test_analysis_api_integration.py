@@ -7,13 +7,14 @@ from uuid import UUID, uuid4
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.orm import Session, sessionmaker
 from test_reconciliation_operations import case as amendment_case
 
+from app.analysis.context import AnalysisContextError, load_analysis_context
 from app.api import analysis as analysis_api
 from app.api.config import DocumentAPISettings
-from app.db.models import ChangeRecordORM, TenderStateRecord
+from app.db.models import ChangeRecordORM, SourceDocumentRecord, TenderStateRecord
 from app.db.repositories import (
     AmendmentRepository,
     DocumentParseRunRepository,
@@ -29,11 +30,13 @@ from app.db.repositories import (
     VerificationExecutionRepository,
 )
 from app.domain.models import (
+    DocumentKind,
     EvidenceLocation,
     EvidenceSpan,
     OperationKind,
     ParseRun,
     ReviewIssue,
+    SourceDocument,
     Tender,
 )
 from app.extraction.artifacts import canonical_artifact_bytes
@@ -52,6 +55,7 @@ from app.reconciliation.application import BatchStatus, apply_amendment
 from app.reconciliation.models import CoverageStatus, TargetExpectation
 from app.reconciliation.operations import (
     AmendmentReviewKind,
+    OperationResolutionStatus,
     proposal_fingerprint,
     resolve_amendment_operation,
 )
@@ -254,6 +258,36 @@ def _append_decision(engine, tender_id, execution):
         )
 
 
+def _apply_seed_second_decision(engine, data):
+    decision = data["decision_two"]
+    with Session(engine) as session:
+        state = TenderStateRepository(session).get(data["tender_id"], decision.prior_state.version)
+        assert state is not None
+        resolution = resolve_amendment_operation(
+            session, decision=decision, prior_state=state, sources=data["sources"]
+        )
+        assert resolution.accepted is not None
+        accepted = resolution.accepted
+    with Session(engine) as session:
+        result = apply_amendment(
+            session,
+            tender_id=data["tender_id"],
+            expected=decision.prior_state,
+            decisions=(decision,),
+            preconditions=(
+                ApplicationPreconditions(
+                    prior_state=decision.prior_state,
+                    operation_id=accepted.operation.id,
+                    source_document_id=decision.source_document_id,
+                    source_sha256=decision.source_sha256,
+                    operation_sha256=accepted.operation_sha256,
+                ),
+            ),
+        )
+    assert result.status == BatchStatus.APPLIED, result.reason_code
+    return result
+
+
 def _assert_finding_lineage(findings, records):
     by_id = {record.id: record for record in records}
     finding_ids = {UUID(item["finding_id"]) for item in findings}
@@ -365,6 +399,215 @@ def test_analysis_api_uses_explicit_snapshots_and_proposal_unknown_statuses(
             )
             == before_change_count
         )
+
+
+def test_analysis_range_survives_later_registrations_and_reports_current_observations(
+    migrated_schema, monkeypatch
+):
+    engine, _ = migrated_schema
+    data = _seed_case(monkeypatch, engine)
+    _apply_seed_second_decision(engine, data)
+    body = {
+        "baseline_state_id": str(data["baseline"].id),
+        "target_state_id": str(data["target_two"].id),
+    }
+    with _client(monkeypatch, engine) as client:
+        url = f"/api/tenders/{data['tender_id']}/analysis"
+        headers = {"host": "localhost:8000"}
+        baseline = client.post(url, headers=headers, json=body)
+        assert baseline.status_code == 200, baseline.text
+        captured = baseline.json()
+        next_source = SourceDocument(
+            id=uuid4(),
+            tender_id=data["tender_id"],
+            kind=DocumentKind.AMENDMENT,
+            filename="next.pdf",
+            content_sha256="c" * 64,
+            amendment_order=2,
+        )
+        later_source = SourceDocument(
+            id=uuid4(),
+            tender_id=data["tender_id"],
+            kind=DocumentKind.AMENDMENT,
+            filename="later.pdf",
+            content_sha256="f" * 64,
+            amendment_order=3,
+        )
+        unordered_source = SourceDocument(
+            id=uuid4(),
+            tender_id=data["tender_id"],
+            kind=DocumentKind.AMENDMENT,
+            filename="unordered.pdf",
+            content_sha256="d" * 64,
+        )
+        next_issue = ReviewIssue(
+            id=uuid4(),
+            tender_id=data["tender_id"],
+            kind="ambiguity",
+            description="Review next amendment",
+            source_document_ids=(next_source.id,),
+            evidence_ids=(uuid4(),),
+        )
+        unordered_issue = ReviewIssue(
+            id=uuid4(),
+            tender_id=data["tender_id"],
+            kind="ambiguity",
+            description="Review unordered amendment",
+            source_document_ids=(unordered_source.id,),
+        )
+        with Session(engine) as session, session.begin():
+            SourceDocumentRepository(session).add(next_source)
+            SourceDocumentRepository(session).add(later_source)
+            SourceDocumentRepository(session).add(unordered_source)
+            EvidenceRepository(session).add(
+                EvidenceSpan(
+                    id=next_issue.evidence_ids[0],
+                    tender_id=data["tender_id"],
+                    source_document_id=next_source.id,
+                    quote="Next amendment evidence",
+                    location=EvidenceLocation(page=1),
+                )
+            )
+            ReviewIssueRepository(session).add(next_issue)
+            ReviewIssueRepository(session).add(unordered_issue)
+        with Session(engine) as session:
+            applied_state = TenderStateRepository(session).get(
+                data["tender_id"], data["target_two"].version
+            )
+            assert applied_state is not None
+            strict_resolution = resolve_amendment_operation(
+                session,
+                decision=data["decision_two"],
+                prior_state=applied_state,
+                sources=data["sources"],
+            )
+            assert strict_resolution.status == OperationResolutionStatus.UNRESOLVED_ORDER
+            assert strict_resolution.reason == "source_sequence_incomplete"
+        updated = client.post(url, headers=headers, json=body)
+        assert updated.status_code == 200, updated.text
+        result = updated.json()
+        assert result["finding_scope"] == "historical"
+        for key in (
+            "findings",
+            "applied_revision_events",
+            "baseline_state_id",
+            "baseline_version",
+            "target_state_id",
+            "target_version",
+        ):
+            assert result[key] == captured[key]
+        coverage = {item["source_document_id"]: item for item in result["current_coverage"]}
+        assert len(coverage) == len(data["sources"]) + 3
+        assert coverage[str(next_source.id)]["status"] == "unknown"
+        assert coverage[str(later_source.id)]["status"] == "unknown"
+        assert coverage[str(unordered_source.id)]["status"] == "unknown"
+        assert coverage[str(unordered_source.id)]["reason"] == "amendment_order_missing"
+        issue_actions = [item for item in result["actions"] if item["reference"]["issue_ids"]]
+        current_issue_ids = {item["id"] for item in result["current_issues"]}
+        assert all(item["scope"] == "current" for item in issue_actions)
+        cited_issue_ids = {
+            issue_id for action in issue_actions for issue_id in action["reference"]["issue_ids"]
+        }
+        assert cited_issue_ids >= {str(next_issue.id), str(unordered_issue.id)}
+        assert cited_issue_ids <= current_issue_ids
+        assert {item["id"] for item in result["current_issues"]} >= {
+            str(next_issue.id),
+            str(unordered_issue.id),
+        }
+
+
+def test_analysis_keeps_broken_applied_order_as_a_409_after_positive_replay(
+    migrated_schema, monkeypatch
+):
+    engine, _ = migrated_schema
+    data = _seed_case(monkeypatch, engine)
+    unordered = SourceDocument(
+        id=uuid4(),
+        tender_id=data["tender_id"],
+        kind=DocumentKind.AMENDMENT,
+        filename="unordered-positive-control.pdf",
+        content_sha256="e" * 64,
+    )
+    with Session(engine) as session, session.begin():
+        SourceDocumentRepository(session).add(unordered)
+    body = {
+        "baseline_state_id": str(data["baseline"].id),
+        "target_state_id": str(data["target_two"].id),
+    }
+    with _client(monkeypatch, engine) as client:
+        url = f"/api/tenders/{data['tender_id']}/analysis"
+        headers = {"host": "localhost:8000"}
+        positive = client.post(url, headers=headers, json=body)
+        assert positive.status_code == 200, positive.text
+        with Session(engine) as session, session.begin():
+            session.execute(
+                update(SourceDocumentRecord)
+                .where(SourceDocumentRecord.id == data["sources"][1].id)
+                .values(amendment_order=None)
+            )
+        damaged = client.post(url, headers=headers, json=body)
+        assert damaged.status_code == 409, damaged.text
+        assert damaged.json()["error"]["code"] == "broken_history"
+    with Session(engine) as session:
+        with pytest.raises(
+            AnalysisContextError, match="broken_history:operation_resolution_failed"
+        ):
+            # Null order omits the source from replay inputs, wrapping resolver validation.
+            load_analysis_context(
+                session,
+                tender_id=data["tender_id"],
+                baseline_state_id=data["baseline"].id,
+                target_state_id=data["target_two"].id,
+            )
+
+
+def test_apply_path_rejects_unordered_registration_without_writing_state(
+    migrated_schema, monkeypatch
+):
+    engine, _ = migrated_schema
+    data = _seed_case(monkeypatch, engine)
+    decision = data["decision_two"]
+    unordered = SourceDocument(
+        id=uuid4(),
+        tender_id=data["tender_id"],
+        kind=DocumentKind.AMENDMENT,
+        filename="unordered-application.pdf",
+        content_sha256="9" * 64,
+    )
+    with Session(engine) as session, session.begin():
+        SourceDocumentRepository(session).add(unordered)
+    with Session(engine) as session:
+        before = session.scalar(
+            select(func.count())
+            .select_from(TenderStateRecord)
+            .where(TenderStateRecord.tender_id == data["tender_id"])
+        )
+    # Strict resolution detects the unordered registration despite the selected order-1 source.
+    with Session(engine) as session:
+        result = apply_amendment(
+            session,
+            tender_id=data["tender_id"],
+            expected=decision.prior_state,
+            decisions=(decision,),
+            preconditions=(
+                ApplicationPreconditions(
+                    prior_state=decision.prior_state,
+                    operation_id=uuid4(),
+                    source_document_id=decision.source_document_id,
+                    source_sha256=decision.source_sha256,
+                    operation_sha256="0" * 64,
+                ),
+            ),
+        )
+    assert result.status == BatchStatus.UNRESOLVED
+    assert result.reason_code == "amendment_review_unresolved"
+    with Session(engine) as session:
+        after = session.scalar(
+            select(func.count())
+            .select_from(TenderStateRecord)
+            .where(TenderStateRecord.tender_id == data["tender_id"])
+        )
+    assert after == before
 
 
 def test_analysis_api_preserves_incomplete_current_coverage(migrated_schema, monkeypatch):

@@ -156,6 +156,7 @@ def resolve_amendment_operation(
     decision: AmendmentReviewDecision,
     prior_state: TenderState,
     sources: tuple[SourceDocument, ...],
+    historical_replay: bool = False,
 ) -> OperationResolution:
     """Resolve one reviewed proposal without persisting or applying it."""
     state = StateReference(
@@ -318,9 +319,13 @@ def resolve_amendment_operation(
         or (
             item.kind == DocumentKind.AMENDMENT
             and (
-                item.amendment_order is None
+                # Immutable orders make later registrations irrelevant to applied order identity.
+                (item.amendment_order is None and not historical_replay)
                 or source.amendment_order is None
-                or item.amendment_order <= source.amendment_order
+                or (
+                    item.amendment_order is not None
+                    and item.amendment_order <= source.amendment_order
+                )
             )
         )
     }

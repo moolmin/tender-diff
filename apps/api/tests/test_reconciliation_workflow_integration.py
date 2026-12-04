@@ -1465,11 +1465,10 @@ def test_sequential_amendments_are_atomic_idempotent_and_reconstructable(
                 event.remove(engine, "after_cursor_execute", coordinate_issue_snapshot)
             assert coherent_context.target_state.id == prior_state.id
             assert coherent_context.reconstruction.current_state == coherent_context.target_state
-            assert coherent_context.reconstruction.issues == expected_issues
-            assert snapshot_observations.current_issues == coherent_context.reconstruction.issues
-            assert (
-                snapshot_observations.current_coverage == coherent_context.reconstruction.coverage
-            )
+            assert coherent_context.current_issues == expected_issues
+            assert coherent_context.reconstruction.issues == ()
+            assert snapshot_observations.current_issues == coherent_context.current_issues
+            assert snapshot_observations.current_coverage == coherent_context.current_coverage
             assert snapshot_observations.historical_issue_coverage.status.value == "unknown"
             assert seeded_issue_id in {item.id for item in expected_issues}
             assert snapshot_issue is not None and snapshot_issue.resolved_at is None
@@ -1484,9 +1483,8 @@ def test_sequential_amendments_are_atomic_idempotent_and_reconstructable(
                 fresh_issue = fresh.get(ReviewIssueRecord, seeded_issue_id)
                 assert fresh_issue is not None
                 assert fresh_issue.resolved_at == conflict_review.decided_at
-                assert seeded_issue_id not in {
-                    item.id for item in fresh_context.reconstruction.issues
-                }
+                assert seeded_issue_id not in {item.id for item in fresh_context.current_issues}
+                assert fresh_context.reconstruction.issues == ()
                 assert seeded_issue_id not in {
                     item.id for item in fresh_observations.current_issues
                 }
@@ -2399,8 +2397,8 @@ def test_sequential_amendments_are_atomic_idempotent_and_reconstructable(
             )
         no_selected_proposals = assemble_observations(session, context)
         assert no_selected_proposals.selected_proposal_artifacts == ()
-        assert no_selected_proposals.current_issues == context.reconstruction.issues
-        assert no_selected_proposals.current_coverage == context.reconstruction.coverage
+        assert no_selected_proposals.current_issues == context.current_issues
+        assert no_selected_proposals.current_coverage == context.current_coverage
         assert no_selected_proposals.historical_issue_coverage.status.value == "unknown"
         assert no_selected_proposals.historical_document_coverage.status.value == "unknown"
         amendment_source_ids = tuple(
