@@ -12,22 +12,19 @@ describe('apiFetch', () => {
   });
 
   it('parses error envelopes and falls back safely for other bodies', async () => {
+    const envelope = { error: { code: 'validation_error', message: 'Request is invalid' } };
     vi.stubGlobal(
       'fetch',
       vi
         .fn()
-        .mockResolvedValueOnce(
-          new Response(
-            JSON.stringify({ error: { code: 'validation_error', message: 'Request is invalid' } }),
-            { status: 422 },
-          ),
-        )
+        .mockResolvedValueOnce(new Response(JSON.stringify(envelope), { status: 422 }))
         .mockResolvedValueOnce(new Response('oops', { status: 500 })),
     );
     await expect(apiFetch('/api/test')).rejects.toMatchObject({
       status: 422,
       code: 'validation_error',
       message: 'Request is invalid',
+      body: envelope,
     });
     await expect(apiFetch('/api/test')).rejects.toMatchObject({
       status: 500,

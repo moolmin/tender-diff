@@ -83,7 +83,7 @@ The following routes are mounted only when `DOCUMENT_API_ENABLED=true`. Otherwis
 | Original review decisions | `POST/GET …/verification-executions/{id}/decisions`. Append-only. Rationale required. `accept` is limited to eligible, resolved, uniquely matched, semantically supported **original** evidence | ready |
 | Baseline | `POST /api/tenders/{id}/baseline` returns `conflict` or `initialized`. **One-shot:** once state v1 exists, every later request, including an identical retry, returns 409 `baseline_unavailable` | ready |
 | Conflicts / issues / coverage | `GET /conflicts`, `POST /conflicts/{id}/decisions`, `GET /issues` (unresolved only), `GET /coverage` (always `unknown`, `explicit_processing_selection_required`) | ready |
-| Amendment resolve / apply | `POST /amendments/resolve` (no persistence), `POST /amendments/apply` (locked, atomic; returns `already_applied` for a repeated operation) | client must currently supply fingerprints: **G5** (8.6) |
+| Amendment resolve / apply | `POST /amendments/resolve` (no persistence), `POST /amendments/apply` (locked, atomic; returns `already_applied` for a repeated operation) | **G5** shipped (8.6): `GET …/verification-executions/{id}/amendment-proposal` returns the server `proposal_sha256`; resolve returns server-built `preconditions`; `GET …/amendment-blockers` returns effective blockers |
 | State / history | `GET /state` (404 `baseline_missing`), `GET /history` (v1..current); requirement IDs are stable across versions | ready |
 | Analysis | `POST /api/tenders/{id}/analysis` with distinct `baseline_state_id` and `target_state_id`; read-only, not persisted. Includes `applied_revision_events`, findings, summary, actions, current issues and coverage, and optionally selected proposals | ready; needs at least two snapshots |
 
@@ -113,8 +113,11 @@ The local boundary is enforced by `DocumentAPIBoundary` in `apps/api/app/api/sec
   - Today a client must reproduce `proposal_fingerprint` (`reconciliation/operations.py`) and `_value_sha` (`reconciliation/application.py`). Both are Python `json.dumps(..., sort_keys=True, separators=(",", ":"))` with ASCII escaping, applied over Pydantic JSON.
   - Per D2, the server exposes these values additively: the proposal fingerprint for proposal candidates, and server-built `ApplicationPreconditions` on a `resolved` `OperationResolution`.
   - Apply-time validation stays unchanged.
+  - **Shipped in 8.6**; see the 8.6 status for the exact contracts.
 
 ## Decision gate before 8.6 — review decision supersession
+
+**Resolved (approved for and shipped in 8.6).** The user approved G5 (server-owned fingerprints) and the read-only blocker contract below. The verified behavior in this section was reconfirmed against the implementation and is unchanged.
 
 Verified behavior (`ReviewDecisionRepository.effective_amendment_blockers`, `apply_amendment`):
 
@@ -357,6 +360,71 @@ Shared requirements for every milestone:
 **Commit.** `feat(reconciliation): add amendment reconciliation workflow`.
 
 **Roadmap.** "Implement human review and conflict resolution workflows".
+
+**Status: accepted.** Delivered with these recorded decisions:
+
+- **Backend contracts (additive; no migration, no apply/blocker/replay policy change).**
+  - **E1 — `GET /api/tenders/{tender_id}/verification-executions/{execution_id}/amendment-proposal`.** Returns:
+    - `verification_execution_id`, `tender_id`, `source_document_id`, `source_sha256`;
+    - the exact `verification_inputs`;
+    - the stored `proposal`;
+    - `proposal_sha256` from the existing `proposal_fingerprint`.
+
+    Resolve's run → artifact → proposal loading is extracted into one shared `load_amendment_proposal`, with resolve's check order, error codes, and evidence identity preserved. Errors:
+    - 404 `tender_not_found` or `verification_not_found` (including another tender's execution);
+    - 409 `amendment_proposal_required` for a non-amendment-proposal execution;
+    - 409 `amendment_proposal_unavailable` for loader failures;
+    - sanitized 500 for persisted integrity failures (a tampered stored digest is caught by the integrity-checked repository read);
+    - 503 `persistence_unavailable`.
+  - **E2 — `GET …/verification-executions/{execution_id}/amendment-blockers`.** Calls `effective_amendment_blockers` once with the execution's exact inputs and hydrates the IDs with the existing decision read. The response is one of:
+    - `clear` with `[]`;
+    - `blocked` with sorted IDs and decisions in the same order;
+    - `ambiguous` with `reason_code: review_history_ambiguous` and `null` lists.
+
+    Only the blocker call maps `RepositoryIntegrityError` to `ambiguous`; corrupt rows stay a sanitized 500. The response is informational: apply recomputes blockers under its lock.
+  - **E3 — `POST /amendments/resolve` gains `preconditions`.** It is non-null only for `resolved`. `build_application_preconditions` in `application.py` reuses `_value_sha` and `revision_map`, and sets both `revision_id` and `current_value_sha256` for updates and removals; additions get a `null` target. Preconditions are bound to the exact decision and prior state.
+  - All three endpoints are read-only, inside the trusted-local boundary, and outside the capacity gate.
+- **Frontend.** The Review tab replaces the amendment-execution pointer with an Amendment reconciliation panel (`features/reconciliation/`):
+  - **Inputs, all fetched from the server:** the proposal (labelled an unverified extracted candidate), effective blockers, the prior `/state`, and every tender document (paged until a short page) for `source_document_ids`.
+  - **Target discovery:** a non-persisting resolve without a target. The UI offers only server `candidate_target_ids`, labelled from the `/state` snapshot by ID; additions require an approved name.
+  - **Preview:** resolve with the final decision. The client-generated decision ID and `reviewed_at` are fixed at preview. The preview shows the status and reason verbatim, plus the proposed operation labelled as not applied.
+  - **Apply:** a confirmation names the previewed prior version and state ID. The request sends the previewed decision and server preconditions verbatim, with `expected` set to the previewed prior state. A synchronous lock allows one POST per submission, and there is no retry.
+  - **Supersession:** an unchecked checkbox bound to the exact confirmed blocker IDs. A different server blocker set unchecks it and requires renewed review.
+  - **Preview invalidation:** a preview is discarded when the form, state ID, blocker status, or blocker IDs change.
+  - **Outcomes,** judged from the body, never from HTTP status alone:
+    - `applied` refreshes state, history, conflicts, issues, blockers, and decisions, and links to Current state;
+    - `already_applied` shows no resulting snapshot and refetches state and history;
+    - a 409 batch result shows status and reason and states the amendment was not applied, then refetches what is affected (blockers for `review_*`, state and history for `stale_state`, conflicts and issues for `conflict_ids`);
+    - a 4xx error envelope is a definitive rejection;
+    - a network error, invalid 2xx, or 5xx is an unknown outcome: state and history are refetched, and only an explicit "Resend the identical request" sends the byte-identical body.
+  - **Amendment conflicts** reuse the existing conflict-decision endpoint, with no preselection.
+  - **API client:** `ApiError` now carries the parsed non-OK body so 409 batch results can be read; success-path behavior is unchanged.
+- **Scope decisions:**
+  - D-A: the UI applies one proposal per request. Amendment-N proposals become unapplicable (`amendment_order_not_next`) once N+1 is applied, under existing policy.
+  - D-B: no amendment reject/defer recording UI (invariant 5); blockers in validation were created through the existing `/decisions` API.
+  - D-C: metadata-approval UI is out of scope; `metadata_decision_required` is shown as a not-applied outcome.
+  - D-D: targets are limited to server candidates.
+- **Validation:**
+  - **Automated:** pytest covers P1–P8 and K1–K9, including a real two-thread concurrent identical apply (one new version) and stale blocker supersession. Vitest covers R1–R13 plus the repair regressions. Guard-removal checks confirmed the tests fail without each of these guards:
+    - the blocker input scope, generated `revision_id`, and the `amendment_proposal_required` guard (backend);
+    - the supersession gate, verbatim preconditions, the apply ref lock, the stale-response guard, and invalid-2xx handling (frontend).
+  - `make check` and `make db-test` passed after the last change.
+  - **Browser:** headless Google Chrome, driven through the DevTools protocol with real mouse and keyboard input, against the real Vite app, API, and PostgreSQL. Synthetic tenders were processed by the real extraction service with `FakeExtractionProvider` (no live provider call). Observed in the browser:
+    - an API-seeded defer blocker, explicit supersession, preview, and application of v2 (update), v3 (add), and v4 (amendment 2);
+    - current state and history v1–v4;
+    - evidence lineage: the changed requirement cites the amendment span, while unchanged requirements keep their original span;
+    - a competing defer between preview and apply, giving `review_decision_blocks_acceptance` with no state change and a renewed review;
+    - a competing apply, giving `stale_state`;
+    - an interrupted response (the server committed, but the browser connection was failed through DevTools interception), shown as an unknown outcome; the explicit identical resend returned `already_applied` with no duplicate version;
+    - a re-preview of an applied proposal, giving `conflict/previous_value_mismatch` with no Apply control;
+    - reload recovery, keyboard and focus behavior, and a 375px layout.
+
+    Amendment conflict decisions and the discard-on-refetch path were not exercised in the browser (the app disables focus refetch); Vitest covers them.
+- **Recorded for 8.8:**
+  - an amendment reject/defer recording UI, if wanted;
+  - a per-execution "already applied" indicator: the blocker read keeps reporting historical blockers after application;
+  - metadata approval in reconciliation;
+  - target choice beyond server candidates.
 
 ### 8.7 — Changes and analysis (medium)
 

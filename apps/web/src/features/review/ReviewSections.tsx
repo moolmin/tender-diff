@@ -23,6 +23,7 @@ import {
 } from './api';
 import type { BaselineConflict, BaselineRequest, ConflictRecord } from './types';
 import { ConflictStatus } from './presentation';
+import { AmendmentReconciliation } from '@/features/reconciliation/AmendmentReconciliation';
 
 export function DecisionForm({
   tenderId,
@@ -87,6 +88,17 @@ export function DecisionForm({
       }
     },
   });
+  if (
+    execution.verification.inputs.document_kind === 'amendment' &&
+    execution.verification.inputs.candidate.collection === 'proposals'
+  )
+    return (
+      <AmendmentReconciliation
+        key={`${tenderId}:${execution.id}:${execution.verification.inputs.source_document_id}:${execution.verification.inputs.extraction_run_id}`}
+        tenderId={tenderId}
+        execution={execution}
+      />
+    );
   if (execution.verification.inputs.document_kind !== 'original')
     return <p>Amendment decisions are recorded during amendment reconciliation.</p>;
   return (

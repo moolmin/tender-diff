@@ -1,0 +1,859 @@
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { Link } from '@tanstack/react-router';
+import { useEffect, useRef, useState } from 'react';
+import { Button } from '@/components/ui/button';
+import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
+import { getConflicts, decideConflict, getState, reviewKeys } from '@/features/review/api';
+import type { ConflictRecord } from '@/features/review/types';
+import { verificationKeys } from '@/features/verification/api';
+import type { VerificationExecution } from '@/features/verification/types';
+import { ApiError } from '@/lib/api/client';
+import {
+  applyAmendment,
+  getBlockers,
+  getProposal,
+  isPreconditions,
+  listAllDocuments,
+  reconciliationKeys,
+  resolveAmendment,
+} from './api';
+import type { AmendmentDecision, ApplyResult, Resolution, StateReference } from './types';
+
+const record = (x: unknown): x is Record<string, unknown> => !!x && typeof x === 'object';
+const refOf = (s: { id: string; version: number; as_of_order: number }): StateReference => ({
+  id: s.id,
+  version: s.version,
+  as_of_order: s.as_of_order,
+});
+const sameIds = (left: string[] | null, right: string[] | null) =>
+  left?.length === right?.length && left?.every((id, index) => id === right?.[index]);
+
+export function AmendmentReconciliation({
+  tenderId,
+  execution,
+}: {
+  tenderId: string;
+  execution: VerificationExecution;
+}) {
+  const client = useQueryClient();
+  const inputs = execution.verification.inputs;
+  const proposalQuery = useQuery({
+    queryKey: reconciliationKeys.proposal(tenderId, execution.id),
+    queryFn: () => getProposal(tenderId, execution.id),
+    retry: false,
+  });
+  const blockersQuery = useQuery({
+    queryKey: reconciliationKeys.blockers(tenderId, execution.id),
+    queryFn: () => getBlockers(tenderId, execution.id),
+    retry: false,
+  });
+  const docsQuery = useQuery({
+    queryKey: reconciliationKeys.documents(tenderId),
+    queryFn: () => listAllDocuments(tenderId),
+    retry: false,
+  });
+  const stateQuery = useQuery({
+    queryKey: reviewKeys.state(tenderId),
+    queryFn: () => getState(tenderId),
+    retry: false,
+  });
+  const [supersede, setSupersede] = useState(false);
+  const [confirmedBlockerIds, setConfirmedBlockerIds] = useState<string[]>();
+  const [blockerSetChanged, setBlockerSetChanged] = useState(false);
+  const [selectedTarget, setSelectedTarget] = useState('');
+  const [additionName, setAdditionName] = useState('');
+  const [rationale, setRationale] = useState('');
+  const [discovery, setDiscovery] = useState<string[] | undefined>();
+  const [preview, setPreview] = useState<{
+    decision: AmendmentDecision;
+    resolution: Resolution;
+    blockerSnapshot: { status: string; ids: string[] | null };
+  }>();
+  const [previewNotice, setPreviewNotice] = useState('');
+  const [applyOpen, setApplyOpen] = useState(false);
+  const [outcome, setOutcome] = useState('');
+  const [outcomeStatus, setOutcomeStatus] = useState('');
+  const [outcomeReason, setOutcomeReason] = useState('');
+  const [notApplied, setNotApplied] = useState(false);
+  const [applyError, setApplyError] = useState('');
+  const [storedBody, setStoredBody] = useState<string>();
+  const [conflictsVisible, setConflictsVisible] = useState(false);
+  const [conflictIds, setConflictIds] = useState<string[]>([]);
+  const opener = useRef<HTMLButtonElement>(null);
+  const heading = useRef<HTMLHeadingElement>(null);
+  const lock = useRef(false);
+  const proposal = proposalQuery.data;
+  const state = stateQuery.data;
+  const blockers = blockersQuery.data;
+  const ids = blockers?.status === 'blocked' ? (blockers.blocking_decision_ids ?? []) : [];
+  const blockerSetMatches =
+    !!confirmedBlockerIds &&
+    confirmedBlockerIds.length === ids.length &&
+    confirmedBlockerIds.every((id, index) => id === ids[index]);
+  const confirmedSupersession = supersede && blockerSetMatches && !blockersQuery.isFetching;
+  useEffect(() => {
+    return client.getQueryCache().subscribe((event) => {
+      if (event.type !== 'updated' || event.action.type !== 'success') return;
+      const stateKey = reviewKeys.state(tenderId).join('/');
+      const blockersKey = reconciliationKeys.blockers(tenderId, execution.id).join('/');
+      const key = event.query.queryKey.join('/');
+      if (key !== stateKey && key !== blockersKey) return;
+      const next = event.query.state.data as typeof blockers;
+      const nextIds = next?.status === 'blocked' ? (next.blocking_decision_ids ?? []) : [];
+      if (
+        key === blockersKey &&
+        supersede &&
+        confirmedBlockerIds &&
+        (next?.status !== 'blocked' ||
+          confirmedBlockerIds.length !== nextIds.length ||
+          !confirmedBlockerIds.every((id, index) => id === nextIds[index]))
+      ) {
+        setSupersede(false);
+        setConfirmedBlockerIds(undefined);
+        setBlockerSetChanged(true);
+        setPreview(undefined);
+        setApplyOpen(false);
+      }
+      if (preview) {
+        const currentState = (
+          key === stateKey
+            ? event.query.state.data
+            : client.getQueryData(reviewKeys.state(tenderId))
+        ) as typeof state;
+        const currentBlockers = (
+          key === blockersKey
+            ? event.query.state.data
+            : client.getQueryData(reconciliationKeys.blockers(tenderId, execution.id))
+        ) as typeof blockers;
+        const currentIds =
+          currentBlockers?.status === 'blocked'
+            ? (currentBlockers.blocking_decision_ids ?? [])
+            : currentBlockers?.status === 'clear'
+              ? []
+              : null;
+        if (
+          currentState?.id !== preview.decision.prior_state.id ||
+          currentBlockers?.status !== preview.blockerSnapshot.status ||
+          !sameIds(currentIds, preview.blockerSnapshot.ids)
+        ) {
+          setPreview(undefined);
+          setApplyOpen(false);
+          setPreviewNotice(
+            'Preview discarded because the state or blockers changed. Preview again.',
+          );
+        }
+      }
+    });
+  }, [client, confirmedBlockerIds, execution.id, preview, supersede, tenderId]);
+  const isReady =
+    (!!proposal &&
+      !!state &&
+      docsQuery.isSuccess &&
+      blockersQuery.isSuccess &&
+      !blockersQuery.isFetching &&
+      blockers?.status === 'clear') ||
+    (!!proposal &&
+      !!state &&
+      docsQuery.isSuccess &&
+      blockersQuery.isSuccess &&
+      blockers?.status === 'blocked' &&
+      confirmedSupersession);
+  const canTarget = !!proposal && (proposal.proposal.intent === 'add' || !!selectedTarget);
+  const invalidateAfterApply = async (refreshConflicts: boolean) => {
+    const keys = [
+      reviewKeys.state(tenderId),
+      reviewKeys.history(tenderId),
+      ...(refreshConflicts ? [reviewKeys.conflicts(tenderId), reviewKeys.issues(tenderId)] : []),
+      reconciliationKeys.blockers(tenderId, execution.id),
+      reviewKeys.decisions(tenderId, execution.id),
+      verificationKeys.decisions(tenderId, execution.id),
+    ];
+    await Promise.all(keys.map((queryKey) => client.invalidateQueries({ queryKey })));
+    await Promise.all(keys.map((queryKey) => client.refetchQueries({ queryKey })));
+  };
+  const discardPreview = () => {
+    setPreview(undefined);
+    setApplyOpen(false);
+  };
+  const discoveryMutation = useMutation({
+    mutationKey: reconciliationKeys.resolve(
+      tenderId,
+      execution.id,
+      state?.id ?? 'unavailable',
+      'discovery',
+    ),
+    mutationFn: async () => {
+      if (!state || !proposal) throw new Error('State unavailable');
+      const decision: AmendmentDecision = {
+        version: 'amendment-review-v1',
+        id: crypto.randomUUID(),
+        decision: 'accept',
+        tender_id: tenderId,
+        source_document_id: proposal.source_document_id,
+        source_sha256: proposal.source_sha256,
+        verification_execution_id: execution.id,
+        verification_inputs: inputs,
+        proposal_sha256: proposal.proposal_sha256,
+        prior_state: refOf(state),
+        rationale: 'Target discovery',
+        reviewed_at: new Date().toISOString(),
+        reviewer: 'local_unattributed',
+      };
+      return resolveAmendment(tenderId, {
+        prior_state: refOf(state),
+        source_document_ids: docsQuery.data!.map((doc) => doc.id),
+        decision,
+      });
+    },
+    retry: false,
+    onSuccess: (result) => setDiscovery(result.candidate_target_ids),
+    onError: (error) =>
+      setApplyError(error instanceof Error ? error.message : 'Target discovery failed.'),
+  });
+  const previewMutation = useMutation({
+    mutationKey: reconciliationKeys.resolve(
+      tenderId,
+      execution.id,
+      state?.id ?? 'unavailable',
+      'preview',
+    ),
+    mutationFn: async () => {
+      if (!proposal || !state || !docsQuery.data)
+        throw new Error('Reconciliation inputs are unavailable.');
+      const decision: AmendmentDecision = {
+        version: 'amendment-review-v1',
+        id: crypto.randomUUID(),
+        decision: 'accept',
+        tender_id: tenderId,
+        source_document_id: proposal.source_document_id,
+        source_sha256: proposal.source_sha256,
+        verification_execution_id: execution.id,
+        verification_inputs: inputs,
+        proposal_sha256: proposal.proposal_sha256,
+        prior_state: refOf(state),
+        ...(proposal.proposal.intent === 'add'
+          ? { approved_addition_name: additionName.trim() }
+          : { selected_target_id: selectedTarget }),
+        rationale: rationale.trim(),
+        reviewed_at: new Date().toISOString(),
+        reviewer: 'local_unattributed',
+        ...(confirmedSupersession ? { supersedes_review_decision_ids: confirmedBlockerIds } : {}),
+      };
+      const resolution = await resolveAmendment(tenderId, {
+        prior_state: refOf(state),
+        source_document_ids: docsQuery.data.map((doc) => doc.id),
+        decision,
+      });
+      return {
+        decision,
+        resolution,
+        blockerSnapshot: {
+          status: blockers!.status,
+          ids: blockers!.status === 'blocked' ? [...(blockers!.blocking_decision_ids ?? [])] : [],
+        },
+      };
+    },
+    retry: false,
+    onSuccess: (result) => {
+      const currentState = client.getQueryData(reviewKeys.state(tenderId)) as typeof state;
+      const currentBlockers = client.getQueryData(
+        reconciliationKeys.blockers(tenderId, execution.id),
+      ) as typeof blockers;
+      const currentBlockerIds =
+        currentBlockers?.status === 'blocked' ? currentBlockers.blocking_decision_ids : [];
+      if (
+        currentState?.id !== result.decision.prior_state.id ||
+        currentBlockers?.status !== result.blockerSnapshot.status ||
+        !sameIds(currentBlockerIds, result.blockerSnapshot.ids)
+      ) {
+        setPreview(undefined);
+        setApplyOpen(false);
+        setPreviewNotice('Preview discarded because the state or blockers changed. Preview again.');
+        return;
+      }
+      setPreview(result);
+      setPreviewNotice('');
+      setApplyError('');
+    },
+    onError: (error) =>
+      setApplyError(error instanceof ApiError ? error.message : 'Amendment preview failed.'),
+  });
+  const applyMutation = useMutation({
+    mutationFn: (body: string) => applyAmendment(tenderId, body),
+    retry: false,
+    onSuccess: async (result: ApplyResult) => {
+      lock.current = false;
+      setStoredBody(undefined);
+      setApplyError('');
+      setApplyOpen(false);
+      if (result.status === 'applied' && result.resulting_state) {
+        setOutcome(`Applied — new state version ${result.resulting_state.version}.`);
+        setOutcomeStatus(result.status);
+        setOutcomeReason(result.reason_code);
+        setNotApplied(false);
+        discardPreview();
+        await invalidateAfterApply(true);
+      } else if (result.status === 'already_applied') {
+        setOutcome('This decision was already applied earlier; no new version was created.');
+        setOutcomeStatus(result.status);
+        setOutcomeReason(result.reason_code);
+        setNotApplied(false);
+        discardPreview();
+        await Promise.all([
+          client.invalidateQueries({ queryKey: reviewKeys.state(tenderId) }),
+          client.invalidateQueries({ queryKey: reviewKeys.history(tenderId) }),
+        ]);
+        await Promise.all([
+          client.refetchQueries({ queryKey: reviewKeys.state(tenderId) }),
+          client.refetchQueries({ queryKey: reviewKeys.history(tenderId) }),
+        ]);
+      } else {
+        setOutcome(`${result.status} — ${result.reason_code}. The amendment was not applied.`);
+        setOutcomeStatus(result.status);
+        setOutcomeReason(result.reason_code);
+        setNotApplied(true);
+        if (result.status === 'stale_state') {
+          discardPreview();
+          const keys = [reviewKeys.state(tenderId), reviewKeys.history(tenderId)];
+          await Promise.all(keys.map((queryKey) => client.invalidateQueries({ queryKey })));
+          await Promise.all(keys.map((queryKey) => client.refetchQueries({ queryKey })));
+        }
+        if (
+          [
+            'review_supersession_mismatch',
+            'review_decision_blocks_acceptance',
+            'review_supersession_unnecessary',
+            'review_history_ambiguous',
+          ].includes(result.reason_code)
+        ) {
+          setSupersede(false);
+          discardPreview();
+          await client.invalidateQueries({
+            queryKey: reconciliationKeys.blockers(tenderId, execution.id),
+          });
+        }
+        if (result.conflict_ids?.length) {
+          setConflictIds(result.conflict_ids);
+          setConflictsVisible(true);
+          await Promise.all([
+            client.invalidateQueries({ queryKey: reviewKeys.conflicts(tenderId) }),
+            client.invalidateQueries({ queryKey: reviewKeys.issues(tenderId) }),
+          ]);
+        }
+      }
+    },
+    onError: async (error) => {
+      lock.current = false;
+      setApplyOpen(false);
+      if (
+        error instanceof ApiError &&
+        error.status >= 400 &&
+        error.status < 500 &&
+        !['network_error', 'http_error', 'invalid_response'].includes(error.code)
+      ) {
+        setOutcome(`The amendment was not applied. ${error.code}: ${error.message}`);
+        setOutcomeStatus(error.code);
+        setOutcomeReason(error.message);
+        setNotApplied(true);
+        setStoredBody(undefined);
+        return;
+      }
+      setOutcome('The application outcome is unknown. State and history are being refreshed.');
+      setOutcomeStatus('');
+      setOutcomeReason('');
+      setNotApplied(false);
+      await Promise.all([
+        client.invalidateQueries({ queryKey: reviewKeys.state(tenderId) }),
+        client.invalidateQueries({ queryKey: reviewKeys.history(tenderId) }),
+      ]);
+    },
+  });
+  const submitApply = (body: string) => {
+    if (lock.current) return;
+    lock.current = true;
+    applyMutation.mutate(body);
+  };
+  const conflictsQuery = useQuery({
+    queryKey: reviewKeys.conflicts(tenderId),
+    queryFn: () => getConflicts(tenderId),
+    enabled: conflictsVisible,
+    retry: false,
+  });
+  const saveConflict = async (
+    conflict: ConflictRecord,
+    action: string,
+    input: string,
+    reason: string,
+  ) => {
+    if (!reason.trim() || (action === 'accept' && !input)) return;
+    await decideConflict(tenderId, conflict.id, {
+      review: {
+        conflict_id: conflict.id,
+        action,
+        ...(action === 'accept' ? { selected_input_id: input } : {}),
+        rationale: reason.trim(),
+        reviewer: 'local_unattributed',
+        decided_at: new Date().toISOString(),
+      },
+    });
+    await Promise.all([
+      client.invalidateQueries({ queryKey: reviewKeys.conflicts(tenderId) }),
+      client.invalidateQueries({ queryKey: reviewKeys.issues(tenderId) }),
+    ]);
+  };
+  const intent = proposal?.proposal.intent;
+  const allowedTargets = discovery ?? [];
+
+  return (
+    <section className="space-y-4 border-t pt-4" aria-label="Amendment reconciliation">
+      <h3 ref={heading} tabIndex={-1} className="font-semibold">
+        Amendment reconciliation
+      </h3>
+      {proposalQuery.isPending && <p role="status">Loading amendment proposal…</p>}
+      {proposalQuery.isError && (
+        <p role="alert">
+          {proposalQuery.error instanceof ApiError
+            ? proposalQuery.error.message
+            : 'Amendment proposal could not be loaded.'}
+        </p>
+      )}
+      {proposal && (
+        <section className="space-y-2 rounded-md border p-3">
+          <h4 className="font-medium">
+            Extracted amendment proposal — unverified candidate, not applied
+          </h4>
+          <p>Intent: {proposal.proposal.intent}</p>
+          <p>Target description: {proposal.proposal.target_description ?? 'unknown'}</p>
+          <p>Previous value: {proposal.proposal.previous_value ?? 'unknown'}</p>
+          <p>Proposed value: {proposal.proposal.proposed_value ?? 'unknown'}</p>
+          <p className="font-mono text-xs break-all">
+            Proposal SHA-256: {proposal.proposal_sha256}
+          </p>
+        </section>
+      )}
+      {blockersQuery.isPending && <p role="status">Checking effective review blockers…</p>}
+      {blockersQuery.isError && (
+        <p role="alert">
+          {blockersQuery.error instanceof ApiError
+            ? blockersQuery.error.message
+            : 'Review blockers could not be loaded.'}
+        </p>
+      )}
+      {blockers?.status === 'ambiguous' && (
+        <p role="alert">Review history is ambiguous. Preview is unavailable.</p>
+      )}
+      {blockers?.status === 'blocked' && (
+        <div className="space-y-2">
+          <p>Effective review decisions block application:</p>
+          {(blockers.blocking_decisions ?? []).map((decision) => (
+            <article key={decision.id} className="rounded-md border p-2">
+              <p>Type: {decision.decision.decision}</p>
+              <p>Rationale: {decision.decision.rationale}</p>
+              <p>Decided at: {decision.decision.decided_at}</p>
+              <p className="break-all">Decision ID: {decision.id}</p>
+              <p className="break-all">Execution ID: {decision.verification_execution_id}</p>
+              {decision.verification_execution_id !== execution.id && (
+                <p>Recorded on another execution with identical inputs.</p>
+              )}
+            </article>
+          ))}
+          <label className="flex items-start gap-2">
+            <input
+              type="checkbox"
+              checked={supersede}
+              onChange={(event) => {
+                setSupersede(event.target.checked);
+                setConfirmedBlockerIds(event.target.checked ? [...ids] : undefined);
+                setBlockerSetChanged(false);
+                discardPreview();
+              }}
+            />
+            Supersede these {ids.length} decisions for this application only; history is kept
+          </label>
+          {blockerSetChanged && (
+            <p role="alert">The blocker set changed and must be reviewed again.</p>
+          )}
+        </div>
+      )}
+      {stateQuery.isPending && <p role="status">Loading prior state…</p>}
+      {stateQuery.isError &&
+        (stateQuery.error instanceof ApiError && stateQuery.error.code === 'baseline_missing' ? (
+          <p>A baseline is required before an amendment can be applied.</p>
+        ) : (
+          <p role="alert">Prior state could not be loaded.</p>
+        ))}
+      {proposal && intent && !['add', 'update', 'remove'].includes(intent) && (
+        <p>This proposal intent cannot be applied through amendment reconciliation.</p>
+      )}
+      {state && proposal && ['update', 'remove'].includes(intent ?? '') && (
+        <div className="space-y-2">
+          <Button
+            type="button"
+            variant="outline"
+            disabled={!docsQuery.isSuccess || discoveryMutation.isPending}
+            onClick={() => discoveryMutation.mutate()}
+          >
+            Find server-matched targets
+          </Button>
+          {discoveryMutation.isError && <p role="alert">{applyError}</p>}
+          {discovery && (
+            <fieldset className="space-y-2">
+              <legend>Server-matched target</legend>
+              {allowedTargets.length === 0 ? (
+                <p>No server-matched target exists.</p>
+              ) : (
+                allowedTargets.map((id) => {
+                  const req = state.requirements.find((item) => item.id === id);
+                  return req ? (
+                    <label key={id} className="flex items-start gap-2">
+                      <input
+                        type="radio"
+                        name={`target-${execution.id}`}
+                        checked={selectedTarget === id}
+                        onChange={() => {
+                          setSelectedTarget(id);
+                          discardPreview();
+                        }}
+                      />
+                      <span>
+                        {req.name} <span className="font-mono text-xs break-all">{id}</span>
+                      </span>
+                    </label>
+                  ) : (
+                    <p key={id} className="break-all">
+                      Server target {id} is not in the selected state.
+                    </p>
+                  );
+                })
+              )}
+            </fieldset>
+          )}
+        </div>
+      )}
+      {intent === 'add' && (
+        <div className="space-y-1">
+          <Label htmlFor={`addition-name-${execution.id}`}>Approved requirement name</Label>
+          <Input
+            id={`addition-name-${execution.id}`}
+            value={additionName}
+            onChange={(event) => {
+              setAdditionName(event.target.value);
+              discardPreview();
+            }}
+          />
+        </div>
+      )}
+      {proposal && ['add', 'update', 'remove'].includes(intent ?? '') && (
+        <div className="space-y-1">
+          <Label htmlFor={`amendment-rationale-${execution.id}`}>Rationale</Label>
+          <textarea
+            id={`amendment-rationale-${execution.id}`}
+            className="min-h-20 w-full rounded-md border bg-background p-2"
+            value={rationale}
+            onChange={(event) => {
+              setRationale(event.target.value);
+              discardPreview();
+            }}
+          />
+        </div>
+      )}
+      {docsQuery.isPending && <p role="status">Loading all source documents…</p>}
+      {docsQuery.isError && (
+        <p role="alert">All source documents could not be loaded; preview is unavailable.</p>
+      )}
+      <Button
+        type="button"
+        disabled={
+          !isReady ||
+          !proposal ||
+          !state ||
+          !canTarget ||
+          !rationale.trim() ||
+          previewMutation.isPending ||
+          (['update', 'remove'].includes(intent ?? '') && !discovery?.includes(selectedTarget)) ||
+          !['add', 'update', 'remove'].includes(intent ?? '')
+        }
+        onClick={() => {
+          setOutcome('');
+          setApplyError('');
+          previewMutation.mutate();
+        }}
+      >
+        {previewMutation.isPending ? 'Previewing…' : 'Preview amendment'}
+      </Button>
+      {previewMutation.isError && (
+        <p role="alert">
+          {previewMutation.error instanceof ApiError ? previewMutation.error.message : applyError}
+        </p>
+      )}
+      {previewNotice && <p role="status">{previewNotice}</p>}
+      {preview && (
+        <section className="space-y-2 rounded-md border p-3">
+          <p>Resolution status: {preview.resolution.status}</p>
+          <p>Reason: {preview.resolution.reason}</p>
+          {preview.resolution.status === 'resolved' && preview.resolution.accepted && (
+            <div>
+              <h4>Proposed operation (not applied)</h4>
+              <p>Kind: {preview.resolution.accepted.operation.kind}</p>
+              <p>
+                Target ID: {preview.resolution.accepted.operation.target_requirement_id ?? 'none'}
+              </p>
+              <p>
+                {preview.resolution.accepted.operation.kind === 'add'
+                  ? 'Requirement name: '
+                  : 'Target name: '}
+                {state?.requirements.find(
+                  (x) => x.id === preview.resolution?.accepted?.operation.target_requirement_id,
+                )?.name ??
+                  preview.resolution.accepted.operation.requirement?.name ??
+                  'unknown'}
+              </p>
+              {preview.resolution.accepted.operation.kind === 'remove' ? (
+                <p>The requirement will be removed.</p>
+              ) : (
+                <p>
+                  New value:{' '}
+                  {String(
+                    preview.resolution.accepted.operation.kind === 'add'
+                      ? (preview.resolution.accepted.operation.requirement?.value.value ??
+                          'unknown')
+                      : (preview.resolution.accepted.operation.new_value?.value ?? 'unknown'),
+                  )}
+                </p>
+              )}
+              <p>Evidence quote: {preview.resolution.evidence?.quote ?? 'unknown'}</p>
+            </div>
+          )}
+          {preview.resolution.status === 'resolved' &&
+            isPreconditions(preview.resolution.preconditions) && (
+              <Button
+                id={`apply-amendment-${execution.id}`}
+                type="button"
+                onClick={(event) => {
+                  opener.current = event.currentTarget;
+                  setApplyOpen(true);
+                }}
+              >
+                Apply amendment
+              </Button>
+            )}
+        </section>
+      )}
+      {applyError && !previewMutation.isError && <p role="alert">{applyError}</p>}
+      {outcome && <p role="status">{outcome}</p>}
+      {outcomeStatus && <p>Status: {outcomeStatus}</p>}
+      {outcomeReason && <p>Reason code: {outcomeReason}</p>}
+      {notApplied && <p>The amendment was not applied.</p>}
+      {outcome.startsWith('Applied —') && (
+        <Link
+          to="/tenders/$tenderId/current-state"
+          params={{ tenderId }}
+          search={{ revision: undefined, item: undefined }}
+        >
+          Current state
+        </Link>
+      )}
+      {storedBody && (
+        <Button
+          type="button"
+          variant="outline"
+          disabled={applyMutation.isPending}
+          onClick={() => submitApply(storedBody)}
+        >
+          Resend the identical request
+        </Button>
+      )}
+      {conflictsVisible && (
+        <AmendmentConflicts
+          conflicts={(conflictsQuery.data ?? []).filter((item) => conflictIds.includes(item.id))}
+          loading={conflictsQuery.isPending}
+          error={conflictsQuery.isError}
+          onSave={saveConflict}
+        />
+      )}
+      <Dialog open={applyOpen} onOpenChange={setApplyOpen}>
+        <DialogContent
+          onCloseAutoFocus={(event) => {
+            event.preventDefault();
+            window.setTimeout(() => {
+              const target = opener.current?.isConnected ? opener.current : heading.current;
+              target?.focus();
+            }, 0);
+          }}
+        >
+          <DialogTitle>Confirm amendment application</DialogTitle>
+          <DialogDescription>
+            This appends a new authoritative version to state version{' '}
+            {preview?.decision.prior_state.version} (state{' '}
+            <span className="font-mono break-all">{preview?.decision.prior_state.id}</span>).
+          </DialogDescription>
+          <Button
+            type="button"
+            disabled={applyMutation.isPending}
+            onClick={() => {
+              if (!preview || !isPreconditions(preview.resolution.preconditions)) return;
+              const body = JSON.stringify({
+                expected: preview.decision.prior_state,
+                decisions: [preview.decision],
+                preconditions: [preview.resolution.preconditions],
+              });
+              setStoredBody(body);
+              submitApply(body);
+            }}
+          >
+            {applyMutation.isPending ? 'Applying…' : 'Confirm apply'}
+          </Button>
+        </DialogContent>
+      </Dialog>
+    </section>
+  );
+}
+
+function AmendmentConflicts({
+  conflicts,
+  loading,
+  error,
+  onSave,
+}: {
+  conflicts: ConflictRecord[];
+  loading: boolean;
+  error: boolean;
+  onSave: (
+    conflict: ConflictRecord,
+    action: string,
+    input: string,
+    reason: string,
+  ) => Promise<void>;
+}) {
+  const [drafts, setDrafts] = useState<
+    Record<string, { action: string; input: string; reason: string }>
+  >({});
+  const locks = useRef(new Set<string>());
+  const [pending, setPending] = useState<string[]>([]);
+  const [messages, setMessages] = useState<
+    Record<string, { role: 'alert' | 'status'; text: string }>
+  >({});
+  if (loading) return <p role="status">Loading amendment conflicts…</p>;
+  if (error) return <p role="alert">Amendment conflicts could not be loaded.</p>;
+  const rows = conflicts.filter((item) => item.kind === 'amendment');
+  return (
+    <section className="space-y-3">
+      <h4 className="font-medium">Amendment conflicts</h4>
+      {rows.map((conflict) => {
+        const snapshot = conflict.snapshot;
+        const reference = record(snapshot.reference) ? snapshot.reference : {};
+        const inputs = Array.isArray(snapshot.inputs) ? snapshot.inputs.filter(record) : [];
+        const current = drafts[conflict.id] ?? { action: '', input: '', reason: '' };
+        const conflictCode = String(reference.conflict_code ?? 'unknown');
+        const targetId = String(reference.target_requirement_id ?? 'unknown');
+        const recordDecision = async () => {
+          if (locks.current.has(conflict.id)) return;
+          locks.current.add(conflict.id);
+          setPending((old) => [...old, conflict.id]);
+          setMessages((old) => {
+            const next = { ...old };
+            delete next[conflict.id];
+            return next;
+          });
+          try {
+            await onSave(conflict, current.action, current.input, current.reason);
+            setMessages((old) => ({
+              ...old,
+              [conflict.id]: { role: 'status', text: 'Conflict decision recorded.' },
+            }));
+          } catch (error) {
+            setMessages((old) => ({
+              ...old,
+              [conflict.id]: {
+                role: 'alert',
+                text:
+                  error instanceof Error
+                    ? error.message
+                    : 'Conflict decision could not be recorded.',
+              },
+            }));
+          } finally {
+            locks.current.delete(conflict.id);
+            setPending((old) => old.filter((id) => id !== conflict.id));
+          }
+        };
+        return (
+          <article key={conflict.id} className="space-y-2 border-t pt-3">
+            <p>Code: {conflictCode}</p>
+            <p className="break-all">Target requirement ID: {targetId}</p>
+            <fieldset>
+              <legend>Choose an explicit conflict decision</legend>
+              {['accept', 'reject', 'defer'].map((action) => (
+                <label key={action} className="mr-3">
+                  <input
+                    type="radio"
+                    name={`amendment-conflict-${conflict.id}`}
+                    checked={current.action === action}
+                    onChange={() =>
+                      setDrafts((old) => ({ ...old, [conflict.id]: { ...current, action } }))
+                    }
+                  />{' '}
+                  {action}
+                </label>
+              ))}
+            </fieldset>
+            {inputs.map((input) => {
+              const id = String(input.input_id ?? '');
+              return (
+                <div key={id} className="break-all">
+                  <p>Operation ID: {id}</p>
+                  {current.action === 'accept' && (
+                    <label>
+                      <input
+                        type="radio"
+                        name={`amendment-input-${conflict.id}`}
+                        checked={current.input === id}
+                        onChange={() =>
+                          setDrafts((old) => ({
+                            ...old,
+                            [conflict.id]: { ...current, input: id },
+                          }))
+                        }
+                      />{' '}
+                      Accept operation ID: {id}
+                    </label>
+                  )}
+                </div>
+              );
+            })}
+            <Label htmlFor={`conflict-rationale-${conflict.id}`}>Rationale</Label>
+            <textarea
+              id={`conflict-rationale-${conflict.id}`}
+              className="min-h-16 w-full rounded-md border p-2"
+              value={current.reason}
+              onChange={(event) =>
+                setDrafts((old) => ({
+                  ...old,
+                  [conflict.id]: { ...current, reason: event.target.value },
+                }))
+              }
+            />
+            <Button
+              type="button"
+              disabled={
+                pending.includes(conflict.id) ||
+                !current.action ||
+                !current.reason.trim() ||
+                (current.action === 'accept' && !current.input)
+              }
+              onClick={() => void recordDecision()}
+            >
+              {pending.includes(conflict.id) ? 'Recording…' : 'Record conflict decision'}
+            </Button>
+            {messages[conflict.id] && (
+              <p role={messages[conflict.id].role}>{messages[conflict.id].text}</p>
+            )}
+          </article>
+        );
+      })}
+      {!rows.length && <p>No amendment conflicts found.</p>}
+    </section>
+  );
+}

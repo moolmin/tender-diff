@@ -59,7 +59,7 @@ from app.db.repositories import (
 )
 from app.domain.metadata import MetadataApproval, MetadataChoice, NormalizationChoice
 from app.domain.models import DecimalValue, EvidenceLocation, EvidenceSpan, ParseRun, Tender
-from app.extraction.models import ProcurementCategory
+from app.extraction.models import AmendmentProposal, ProcurementCategory
 from app.main import create_app
 from app.parsing.config import ParsingConfig
 from app.parsing.models import ParsingStatus
@@ -71,22 +71,29 @@ from app.reconciliation import (
     CoverageStatus,
     DocumentCoverage,
     StateReference,
-    TargetExpectation,
     build_baseline,
     resolve_amendment_operation,
 )
+from app.reconciliation.application import _value_sha
+from app.reconciliation.operations import OperationResolutionError, proposal_fingerprint
 from app.verification.policy import HumanDecisionKind
 
 pytest_plugins = ("test_persistence_integration",)
 
 
-def _client(monkeypatch, engine, *, raise_server_exceptions=True):
+def _client(monkeypatch, engine, *, raise_server_exceptions=True, capacity=None):
     factory = sessionmaker(engine, class_=Session, expire_on_commit=False)
     monkeypatch.setattr(reconciliation_api, "get_session_factory", lambda: factory)
     monkeypatch.setattr(analysis_api, "get_session_factory", lambda: factory)
     monkeypatch.setattr(document_api, "get_session_factory", lambda: factory)
+    application = create_app(DocumentAPISettings(enabled=True))
+    if capacity is not None:
+        middleware = next(
+            item for item in application.user_middleware if item.cls is DocumentAPIBoundary
+        )
+        middleware.kwargs["capacity"] = capacity
     return TestClient(
-        create_app(DocumentAPISettings(enabled=True)),
+        application,
         client=("127.0.0.1", 50000),
         raise_server_exceptions=raise_server_exceptions,
     )
@@ -486,6 +493,50 @@ def test_verification_execution_list_empty_and_checks_tender(migrated_schema, mo
 
 
 @pytest.mark.integration
+def test_amendment_reads_reject_unknown_foreign_and_original_executions(
+    migrated_schema, monkeypatch
+):
+    engine, _ = migrated_schema
+    tender_id, _, _, _, execution = _create_verification_case(engine, include_parse=False)
+    foreign_tender_id, _, _, _, foreign_execution = _create_verification_case(
+        engine, include_parse=False
+    )
+    with Session(engine) as session, session.begin():
+        VerificationExecutionRepository(session).add(execution)
+        VerificationExecutionRepository(session).add(foreign_execution)
+    with _client(monkeypatch, engine) as client:
+        headers = {"host": "localhost:8000"}
+        results = {}
+        for route in ("amendment-proposal", "amendment-blockers"):
+            prefix = f"/api/tenders/{tender_id}/verification-executions"
+            results[(route, "unknown_execution")] = client.get(
+                f"{prefix}/{uuid4()}/{route}", headers=headers
+            )
+            results[(route, "foreign_execution")] = client.get(
+                f"{prefix}/{foreign_execution.id}/{route}", headers=headers
+            )
+            results[(route, "unknown_tender")] = client.get(
+                f"/api/tenders/{uuid4()}/verification-executions/{execution.id}/{route}",
+                headers=headers,
+            )
+            results[(route, "original_execution")] = client.get(
+                f"{prefix}/{execution.id}/{route}", headers=headers
+            )
+    for route in ("amendment-proposal", "amendment-blockers"):
+        assert results[(route, "unknown_execution")].json()["error"]["code"] == (
+            "verification_not_found"
+        )
+        assert results[(route, "foreign_execution")].json()["error"]["code"] == (
+            "verification_not_found"
+        )
+        assert results[(route, "unknown_tender")].json()["error"]["code"] == "tender_not_found"
+        assert results[(route, "original_execution")].json()["error"]["code"] == (
+            "amendment_proposal_required"
+        )
+        assert "source_document_id" not in results[(route, "foreign_execution")].json()
+
+
+@pytest.mark.integration
 def test_non_requirement_metadata_approval_is_rejected_without_writes(migrated_schema, monkeypatch):
     engine, _ = migrated_schema
     request, source, run, executions, decisions = baseline_case(monkeypatch)
@@ -860,6 +911,117 @@ def test_baseline_api_requires_reviewed_conflict_selection(migrated_schema, monk
         assert state.json()["requirements"][0]["value"]["value"] == "June 1"
 
 
+def _persist_amendment_api_case(engine, case):
+    decision, baseline, sources, requirement, run, execution = case
+    parse_ref = decision.verification_inputs.parse_artifact
+    parse = ParseRun(
+        id=parse_ref.run_id,
+        source_document_id=decision.source_document_id,
+        source_sha256=decision.source_sha256,
+        metadata=parser_metadata(ParsingConfig()),
+        outcome=ParsingStatus.SUCCESS,
+        artifact_sha256=parse_ref.artifact_sha256,
+        artifact_size_bytes=1,
+        started_at=run.started_at,
+        finished_at=run.finished_at,
+    )
+    with Session(engine) as session, session.begin():
+        TenderRepository(session).add(
+            Tender(id=decision.tender_id, title="Isolated amendment", created_at=datetime.now(UTC))
+        )
+        for source in sources:
+            SourceDocumentRepository(session).add(source)
+        EvidenceRepository(session).add(
+            EvidenceSpan(
+                id=requirement.evidence_ids[0],
+                tender_id=decision.tender_id,
+                source_document_id=sources[0].id,
+                quote="Original deadline",
+                location=EvidenceLocation(page=1),
+            )
+        )
+        TenderStateRepository(session).append(
+            baseline,
+            {requirement.id: requirement.evidence_ids[0]},
+            {requirement.id: sources[0].id},
+        )
+        ExtractionRunRepository(session).add(run)
+        DocumentParseRunRepository(session).add(parse)
+        VerificationExecutionRepository(session).add(execution)
+    return decision, baseline, sources
+
+
+@pytest.mark.integration
+def test_tampered_server_precondition_returns_conflict_without_appending_state(
+    migrated_schema, monkeypatch
+):
+    engine, _ = migrated_schema
+    decision, baseline, sources = _persist_amendment_api_case(
+        engine, amendment_case(monkeypatch, records=True)
+    )
+    expected = StateReference(
+        id=baseline.id, version=baseline.version, as_of_order=baseline.as_of_order
+    )
+    headers = {"host": "localhost:8000"}
+    base = f"/api/tenders/{decision.tender_id}"
+    with _client(monkeypatch, engine, raise_server_exceptions=False) as client:
+        resolved = client.post(
+            f"{base}/amendments/resolve",
+            headers=headers,
+            json={
+                "prior_state": expected.model_dump(mode="json"),
+                "source_document_ids": [str(item.id) for item in sources],
+                "decision": decision.model_dump(mode="json"),
+            },
+        )
+        assert resolved.status_code == 200
+        preconditions = ApplicationPreconditions.model_validate_json(
+            json.dumps(resolved.json()["preconditions"])
+        )
+        target = preconditions.target.model_copy(
+            update={
+                "current_value_sha256": (
+                    ("0" if preconditions.target.current_value_sha256[0] != "0" else "1")
+                    + preconditions.target.current_value_sha256[1:]
+                )
+            }
+        )
+        tampered = preconditions.model_copy(update={"target": target})
+        state_before = client.get(f"{base}/state", headers=headers)
+        assert state_before.status_code == 200
+        with Session(engine) as session:
+            state_count_before = session.scalar(
+                select(func.count())
+                .select_from(TenderStateRecord)
+                .where(TenderStateRecord.tender_id == decision.tender_id)
+            )
+        response = client.post(
+            f"{base}/amendments/apply",
+            headers=headers,
+            json={
+                "expected": expected.model_dump(mode="json"),
+                "decisions": [decision.model_dump(mode="json")],
+                "preconditions": [tampered.model_dump(mode="json")],
+            },
+        )
+        assert response.status_code == 409
+        assert response.json()["status"] == "precondition_failed"
+        assert response.json()["reason_code"] == "target_value_mismatch"
+        conflict_id = response.json()["conflict_ids"][0]
+        state_after = client.get(f"{base}/state", headers=headers)
+        assert state_after.json() == state_before.json()
+        with Session(engine) as session:
+            assert (
+                session.scalar(
+                    select(func.count())
+                    .select_from(TenderStateRecord)
+                    .where(TenderStateRecord.tender_id == decision.tender_id)
+                )
+                == state_count_before
+            )
+            assert session.get(ReconciliationConflictRecord, conflict_id) is not None
+
+
 @pytest.mark.integration
 def test_amendment_api_conflict_rollback_apply_stale_and_history(migrated_schema, monkeypatch):
     engine, _ = migrated_schema
@@ -910,7 +1072,11 @@ def test_amendment_api_conflict_rollback_apply_stale_and_history(migrated_schema
             requirement.id
         ]
 
-    with _client(monkeypatch, engine, raise_server_exceptions=False) as client:
+    capacity = BoundedSemaphore(1)
+    assert capacity.acquire(blocking=False)
+    with Session(engine) as session:
+        before_reads = _baseline_write_inventory(session, decision.tender_id)
+    with _client(monkeypatch, engine, raise_server_exceptions=False, capacity=capacity) as client:
         base = f"/api/tenders/{decision.tender_id}"
         headers = {"host": "localhost:8000"}
         resolve_body = {
@@ -918,6 +1084,25 @@ def test_amendment_api_conflict_rollback_apply_stale_and_history(migrated_schema
             "source_document_ids": [str(item.id) for item in sources],
             "decision": decision.model_dump(mode="json"),
         }
+        proposal_response = client.get(
+            f"{base}/verification-executions/{execution.id}/amendment-proposal",
+            headers=headers,
+        )
+        blockers_response = client.get(
+            f"{base}/verification-executions/{execution.id}/amendment-blockers",
+            headers=headers,
+        )
+        assert proposal_response.status_code == 200
+        assert proposal_response.json()["proposal_sha256"] == decision.proposal_sha256
+        assert proposal_response.json()["proposal_sha256"] == proposal_fingerprint(
+            AmendmentProposal.model_validate_json(json.dumps(proposal_response.json()["proposal"]))
+        )
+        assert proposal_response.json()["verification_inputs"] == (
+            decision.verification_inputs.model_dump(mode="json")
+        )
+        assert blockers_response.status_code == 200
+        assert blockers_response.json()["status"] == "clear"
+        assert blockers_response.json()["blocking_decision_ids"] == []
         mismatched_decision = decision.model_copy(
             update={"source_document_id": uuid4()}
         ).model_dump(mode="json")
@@ -938,7 +1123,43 @@ def test_amendment_api_conflict_rollback_apply_stale_and_history(migrated_schema
                 prior_state=baseline,
                 sources=tuple(sources),
             )
-        assert resolved.json() == jsonable_encoder(expected_resolved)
+        assert {
+            key: value for key, value in resolved.json().items() if key != "preconditions"
+        } == jsonable_encoder(expected_resolved)
+        assert resolved.json()["preconditions"]["target"]["revision_id"] == str(revision_id)
+        assert resolved.json()["preconditions"]["target"]["current_value_sha256"] == _value_sha(
+            requirement.value
+        )
+        wrong_fingerprint = decision.model_copy(
+            update={
+                "proposal_sha256": (
+                    ("0" if decision.proposal_sha256[0] != "0" else "1")
+                    + decision.proposal_sha256[1:]
+                )
+            }
+        )
+        with Session(engine) as session, pytest.raises(OperationResolutionError) as mismatch:
+            resolve_amendment_operation(
+                session,
+                decision=wrong_fingerprint,
+                prior_state=baseline,
+                sources=tuple(sources),
+            )
+        assert mismatch.value.code == "proposal_fingerprint_mismatch"
+        with monkeypatch.context() as patch:
+            patch.setattr(
+                reconciliation_api,
+                "load_amendment_proposal",
+                lambda *_args, **_kwargs: (_ for _ in ()).throw(
+                    OperationResolutionError("proposal_unavailable")
+                ),
+            )
+            unavailable = client.get(
+                f"{base}/verification-executions/{execution.id}/amendment-proposal",
+                headers=headers,
+            )
+            assert unavailable.status_code == 409
+            assert unavailable.json()["error"]["code"] == "amendment_proposal_unavailable"
         if expected_resolved.accepted:
             auth = expected_resolved.accepted.authorization.model_dump(mode="json")
             assert "superseded_review_decision_ids" not in auth
@@ -967,36 +1188,23 @@ def test_amendment_api_conflict_rollback_apply_stale_and_history(migrated_schema
                 sources=tuple(sources),
             )
         assert expected_unresolved.issue is not None
-        assert unresolved_response.json() == jsonable_encoder(expected_unresolved)
+        assert {
+            key: value
+            for key, value in unresolved_response.json().items()
+            if key != "preconditions"
+        } == jsonable_encoder(expected_unresolved)
+        assert unresolved_response.json()["preconditions"] is None
+        with Session(engine) as session:
+            assert _baseline_write_inventory(session, decision.tender_id) == before_reads
         accepted = resolved.json()["accepted"]
-        precondition = ApplicationPreconditions(
-            prior_state=expected,
-            operation_id=UUID(accepted["operation"]["id"]),
-            source_document_id=decision.source_document_id,
-            source_sha256=decision.source_sha256,
-            operation_sha256=accepted["operation_sha256"],
-            target=TargetExpectation(
-                requirement_id=requirement.id,
-                revision_id=revision_id,
-            ),
+        precondition = ApplicationPreconditions.model_validate_json(
+            json.dumps(resolved.json()["preconditions"])
         )
         apply_body = {
             "expected": expected.model_dump(mode="json"),
             "decisions": [decision.model_dump(mode="json")],
             "preconditions": [precondition.model_dump(mode="json")],
         }
-        duplicate = decision.model_copy(update={"id": uuid4()})
-        conflict = client.post(
-            f"{base}/amendments/apply",
-            headers=headers,
-            json={
-                **apply_body,
-                "decisions": [decision.model_dump(mode="json"), duplicate.model_dump(mode="json")],
-            },
-        )
-        assert conflict.status_code == 409
-        assert conflict.json()["status"] == "conflict"
-
         original_append = TenderStateRepository.append
 
         def fail_append(*args, **kwargs):
@@ -1005,7 +1213,7 @@ def test_amendment_api_conflict_rollback_apply_stale_and_history(migrated_schema
         monkeypatch.setattr(TenderStateRepository, "append", fail_append)
         rolled_back = client.post(f"{base}/amendments/apply", headers=headers, json=apply_body)
         monkeypatch.setattr(TenderStateRepository, "append", original_append)
-        assert rolled_back.status_code == 500
+        assert rolled_back.status_code == 500, rolled_back.text
         with Session(engine) as session:
             assert TenderStateRepository(session).get(decision.tender_id) == baseline
             assert (
@@ -1018,6 +1226,9 @@ def test_amendment_api_conflict_rollback_apply_stale_and_history(migrated_schema
         applied = client.post(f"{base}/amendments/apply", headers=headers, json=apply_body)
         assert applied.status_code == 200
         assert applied.json()["status"] == "applied"
+        replay = client.post(f"{base}/amendments/apply", headers=headers, json=apply_body)
+        assert replay.status_code == 200
+        assert replay.json()["status"] == "already_applied"
         current = client.get(f"{base}/state", headers=headers)
         history = client.get(f"{base}/history", headers=headers)
         assert current.status_code == history.status_code == 200
@@ -1029,3 +1240,54 @@ def test_amendment_api_conflict_rollback_apply_stale_and_history(migrated_schema
         stale = client.post(f"{base}/amendments/apply", headers=headers, json=stale_body)
         assert stale.status_code == 409
         assert stale.json()["status"] == "stale_state"
+        with Session(engine) as session, session.begin():
+            session.execute(
+                update(ExtractionRunRecord)
+                .where(ExtractionRunRecord.id == run.id)
+                .values(configuration={**run.configuration, "artifact_sha256": "f" * 64})
+            )
+        try:
+            tampered_proposal = client.get(
+                f"{base}/verification-executions/{execution.id}/amendment-proposal",
+                headers=headers,
+            )
+            assert tampered_proposal.status_code == 500
+            assert tampered_proposal.json()["error"]["code"] == "internal_error"
+            with Session(engine) as session, pytest.raises(OperationResolutionError) as invalid_run:
+                resolve_amendment_operation(
+                    session,
+                    decision=decision,
+                    prior_state=baseline,
+                    sources=tuple(sources),
+                )
+            assert invalid_run.value.code == "extraction_artifact_mismatch"
+        finally:
+            with Session(engine) as session, session.begin():
+                session.execute(
+                    update(ExtractionRunRecord)
+                    .where(ExtractionRunRecord.id == run.id)
+                    .values(configuration=run.configuration)
+                )
+        duplicate_decision, duplicate_baseline, _ = _persist_amendment_api_case(
+            engine, amendment_case(monkeypatch, records=True)
+        )
+        duplicate = duplicate_decision.model_copy(update={"id": uuid4()})
+        conflict = client.post(
+            f"/api/tenders/{duplicate_decision.tender_id}/amendments/apply",
+            headers=headers,
+            json={
+                "expected": StateReference(
+                    id=duplicate_baseline.id,
+                    version=duplicate_baseline.version,
+                    as_of_order=duplicate_baseline.as_of_order,
+                ).model_dump(mode="json"),
+                "decisions": [
+                    duplicate_decision.model_dump(mode="json"),
+                    duplicate.model_dump(mode="json"),
+                ],
+                "preconditions": [],
+            },
+        )
+        assert conflict.status_code == 409
+        assert conflict.json()["status"] == "conflict"
+        capacity.release()

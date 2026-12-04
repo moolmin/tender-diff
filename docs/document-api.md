@@ -135,6 +135,44 @@ With `DOCUMENT_API_ENABLED=true`, the API also exposes trusted-local verificatio
 
 An effective stored `reject` or `defer` for the same tender and exact verification inputs blocks inline acceptance. A reviewer may explicitly supersede the effective blocking decision IDs by supplying the `supersedes_review_decision_ids` field, sorted by UUID value, on each accepted decision in `/amendments/apply`; `/amendments/resolve` never fills this field. Missing or stale IDs return HTTP 409 with `review_decision_blocks_acceptance` or `review_supersession_mismatch`; references with no local blocker return `review_supersession_unnecessary`. Ambiguous legacy histories return `review_history_ambiguous`; corrupt stored decisions return HTTP 500. Supersession applies only to that application and leaves append-only review history intact.
 
+### Amendment proposal, blockers, and server-built preconditions
+
+The server owns every fingerprint. Clients pass the values below verbatim and never compute them.
+
+- `GET /verification-executions/{execution_id}/amendment-proposal` returns, for an amendment proposal execution:
+  - `verification_execution_id`, `tender_id`, `source_document_id`, `source_sha256`;
+  - the execution's exact `verification_inputs`;
+  - the stored `proposal`;
+  - `proposal_sha256`, computed by the canonical `proposal_fingerprint`.
+
+  The proposal is loaded through the same digest-checked path that resolve uses. A review decision submits `proposal_sha256` unchanged. It is fixed for an execution, because extraction artifacts are immutable.
+- `GET /verification-executions/{execution_id}/amendment-blockers` returns the effective blockers that `/amendments/apply` would currently enforce for that execution's exact verification inputs, across every execution of the same tender that shares them:
+  - `clear`: an empty `blocking_decision_ids` list.
+  - `blocked`: decision IDs sorted by UUID, with the stored decisions in `blocking_decisions` in the same order.
+  - `ambiguous`: `reason_code: "review_history_ambiguous"` and `null` lists; apply fails closed.
+
+  The result is informational and can become stale. Apply recomputes the blockers inside its locked transaction, and a changed set returns `review_supersession_mismatch` without changing state.
+- `POST /amendments/resolve` additionally returns `preconditions`, which is non-null only when `status` is `resolved`. It holds the `ApplicationPreconditions` built from the validated prior state:
+  - the operation ID, version, and fingerprint;
+  - the source identity;
+  - for an update or removal, the target's persisted `revision_id` and `current_value_sha256`;
+  - for an addition, a `null` target.
+
+  Preconditions belong to that exact decision and prior state. Any state change or decision edit requires a new resolve. A decision that supersedes blockers resolves to operation version `3`, so supersession must be included before resolving.
+
+None of these values authorize anything. Apply-time validation against authoritative state is unchanged. Resending an identical apply body for a decision that was already applied returns `already_applied` without a `resulting_state`.
+
+All three endpoints are read-only and outside the processing capacity gate. Their errors are:
+
+| Status | Code | When |
+|---|---|---|
+| 404 | `tender_not_found` | The tender does not exist. |
+| 404 | `verification_not_found` | The execution does not exist, including another tender's execution. |
+| 409 | `amendment_proposal_required` | The execution is not an amendment `proposals` candidate. |
+| 409 | `amendment_proposal_unavailable` | The proposal's source, run, or artifact checks fail. |
+| 503 | `persistence_unavailable` | A database failure occurred. |
+| 500 | (sanitized) | Persisted integrity failures, such as tampered stored provenance. |
+
 ## Tender analysis
 
 `POST /api/tenders/{tender_id}/analysis` analyzes an explicitly selected state range. The request names `baseline_state_id` and `target_state_id`; optional `proposal_artifact_run_ids` explicitly select proposal artifacts. The snapshots must be distinct and ordered, and no latest snapshot or extraction run is inferred. For example:

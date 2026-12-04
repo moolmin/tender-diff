@@ -5,12 +5,13 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from datetime import UTC, datetime
 from hashlib import sha256
-from threading import Event
+from threading import Barrier, Event
 from time import monotonic
 from uuid import uuid4
 
 import pytest
 from fastapi.encoders import jsonable_encoder
+from fastapi.testclient import TestClient
 from sqlalchemy import func, select, text, update
 from sqlalchemy.orm import Session, sessionmaker
 from test_amendment_ordering_integration import (
@@ -22,6 +23,8 @@ from test_amendment_ordering_integration import (
 from test_analysis_api_integration import _seed_case
 from test_reconciliation_workflow_integration import _tender_write_inventory
 
+from app.api import reconciliation as reconciliation_api
+from app.api.config import DocumentAPISettings
 from app.db.models import (
     AmendmentAcceptanceRecord,
     ReconciliationConflictRecord,
@@ -39,6 +42,7 @@ from app.db.repositories import (
 )
 from app.extraction.artifacts import canonical_artifact_bytes
 from app.extraction.models import AmendmentDocumentExtraction
+from app.main import create_app
 from app.reconciliation.application import BatchStatus, apply_amendment
 from app.reconciliation.models import ApplicationPreconditions, superseded_operation_fingerprint
 from app.reconciliation.operations import (
@@ -216,7 +220,10 @@ def test_resolve_endpoint_preserves_empty_and_superseding_authorization_json(
             expected = resolve_amendment_operation(
                 session, decision=decision, prior_state=prior_state, sources=tuple(sources)
             )
-        assert ordinary.json() == jsonable_encoder(expected)
+        assert {
+            key: value for key, value in ordinary.json().items() if key != "preconditions"
+        } == jsonable_encoder(expected)
+        assert ordinary.json()["preconditions"] is not None
         authorization = ordinary.json()["accepted"]["authorization"]
         assert "superseded_review_decision_ids" not in authorization
 
@@ -234,7 +241,10 @@ def test_resolve_endpoint_preserves_empty_and_superseding_authorization_json(
                 prior_state=prior_state,
                 sources=tuple(sources),
             )
-        assert response.json() == jsonable_encoder(expected_superseding)
+        assert {
+            key: value for key, value in response.json().items() if key != "preconditions"
+        } == jsonable_encoder(expected_superseding)
+        assert response.json()["preconditions"]["operation_version"] == "3"
         auth_ids = response.json()["accepted"]["authorization"]["superseded_review_decision_ids"]
         assert auth_ids == [str(blocker_id)]
 
@@ -247,6 +257,12 @@ def test_stale_supersession_fails_but_current_effective_blocker_applies(
     tender, _, _, _, decision, _, execution = _seed_unapplied_amendment(
         monkeypatch, engine, order=1
     )
+    with _client(monkeypatch, engine) as client:
+        initial_blockers = client.get(
+            f"/api/tenders/{tender.id}/verification-executions/{execution.id}/amendment-blockers",
+            headers={"host": "localhost:8000"},
+        )
+    assert initial_blockers.json()["status"] == "clear"
     with Session(engine) as session, session.begin():
         first = _stored_decision(session, tender.id, execution, HumanDecisionKind.REJECT)
         second = _stored_decision(session, tender.id, execution, HumanDecisionKind.DEFER)
@@ -264,6 +280,12 @@ def test_stale_supersession_fails_but_current_effective_blocker_applies(
             preconditions=(precondition,),
         )
     assert mismatch.reason_code == "review_supersession_mismatch"
+    with _client(monkeypatch, engine) as client:
+        refreshed_blockers = client.get(
+            f"/api/tenders/{tender.id}/verification-executions/{execution.id}/amendment-blockers",
+            headers={"host": "localhost:8000"},
+        )
+    assert refreshed_blockers.json()["blocking_decision_ids"] == [str(second)]
     with Session(engine) as session:
         assert _counts(session, tender.id) == before
     current = AmendmentReviewDecision.model_validate_json(
@@ -348,6 +370,27 @@ def test_other_candidate_decision_is_unnecessary_when_accept_has_no_local_blocke
         other_candidate_id = _stored_decision(
             session, data["tender_id"], data["execution"], HumanDecisionKind.REJECT
         )
+    with _client(monkeypatch, engine) as client:
+        blockers = client.get(
+            f"/api/tenders/{data['tender_id']}/verification-executions/"
+            f"{data['decision_two'].verification_execution_id}/amendment-blockers",
+            headers={"host": "localhost:8000"},
+        )
+        decision = data["decision_two"]
+        preview = client.post(
+            f"/api/tenders/{data['tender_id']}/amendments/resolve",
+            headers={"host": "localhost:8000"},
+            json={
+                "prior_state": data["target_two"].model_dump(mode="json"),
+                "source_document_ids": [str(source.id) for source in data["sources"]],
+                "decision": decision.model_dump(mode="json"),
+            },
+        )
+    assert blockers.status_code == 200
+    assert blockers.json()["status"] == "clear"
+    assert preview.status_code == 200
+    assert preview.json()["status"] == "resolved"
+    assert preview.json()["preconditions"]["target"] is None
     decision = _superseding(data["decision_two"], other_candidate_id)
     with Session(engine) as session:
         result = apply_amendment(
@@ -430,6 +473,20 @@ def test_identical_verification_inputs_share_blocker_across_executions(
     with Session(engine) as session, session.begin():
         VerificationExecutionRepository(session).add(second_execution)
         blocker_id = _stored_decision(session, tender.id, execution, HumanDecisionKind.REJECT)
+        second_blocker_id = _stored_decision(
+            session, tender.id, second_execution, HumanDecisionKind.DEFER
+        )
+    with _client(monkeypatch, engine) as client:
+        response = client.get(
+            f"/api/tenders/{tender.id}/verification-executions/{second_execution.id}/"
+            "amendment-blockers",
+            headers={"host": "localhost:8000"},
+        )
+    assert response.status_code == 200
+    assert response.json()["status"] == "blocked"
+    expected_blockers = [str(item) for item in sorted((blocker_id, second_blocker_id))]
+    assert response.json()["blocking_decision_ids"] == expected_blockers
+    assert [item["id"] for item in response.json()["blocking_decisions"]] == expected_blockers
     bound_to_second = AmendmentReviewDecision.model_validate_json(
         json.dumps(
             decision.model_dump(mode="json")
@@ -447,7 +504,7 @@ def test_identical_verification_inputs_share_blocker_across_executions(
             preconditions=(precondition,),
         )
     assert blocked.reason_code == "review_decision_blocks_acceptance"
-    decision = _superseding(bound_to_second, blocker_id)
+    decision = _superseding(bound_to_second, blocker_id, second_blocker_id)
     with Session(engine) as session:
         _, precondition = _ready(session, tender.id, decision)
     with Session(engine) as session:
@@ -459,6 +516,14 @@ def test_identical_verification_inputs_share_blocker_across_executions(
             preconditions=(precondition,),
         )
     assert applied.status == BatchStatus.APPLIED
+    with _client(monkeypatch, engine) as client:
+        historical = client.get(
+            f"/api/tenders/{tender.id}/verification-executions/{second_execution.id}/"
+            "amendment-blockers",
+            headers={"host": "localhost:8000"},
+        )
+    assert historical.status_code == 200
+    assert historical.json()["blocking_decision_ids"] == expected_blockers
 
 
 @pytest.mark.integration
@@ -477,6 +542,19 @@ def test_legacy_unordered_history_is_ambiguous_until_new_ordered_decision(
             .where(ReviewDecisionRecord.id == legacy_id)
             .values(decision_order=None)
         )
+    with _client(monkeypatch, engine) as client:
+        ambiguous = client.get(
+            f"/api/tenders/{tender.id}/verification-executions/{execution.id}/amendment-blockers",
+            headers={"host": "localhost:8000"},
+        )
+    assert ambiguous.status_code == 200
+    assert ambiguous.json() == {
+        "verification_execution_id": str(execution.id),
+        "status": "ambiguous",
+        "reason_code": "review_history_ambiguous",
+        "blocking_decision_ids": None,
+        "blocking_decisions": None,
+    }
     for candidate in (decision, _superseding(decision, legacy_id)):
         with Session(engine) as session:
             _, precondition = _ready(session, tender.id, candidate)
@@ -519,6 +597,19 @@ def test_corrupt_stored_review_decision_surfaces_as_integrity_failure(monkeypatc
             .where(ReviewDecisionRecord.id == stored_id)
             .values(decision={"decision": "not-a-decision"})
         )
+    factory = sessionmaker(engine, class_=Session, expire_on_commit=False)
+    monkeypatch.setattr(reconciliation_api, "get_session_factory", lambda: factory)
+    with TestClient(
+        create_app(DocumentAPISettings(enabled=True)),
+        client=("127.0.0.1", 50000),
+        raise_server_exceptions=False,
+    ) as client:
+        corrupted = client.get(
+            f"/api/tenders/{tender.id}/verification-executions/{execution.id}/amendment-blockers",
+            headers={"host": "localhost:8000"},
+        )
+    assert corrupted.status_code == 500
+    assert corrupted.json() == {"error": {"code": "internal_error", "message": "Request failed"}}
     candidate = _superseding(decision, stored_id)
     with Session(engine) as session:
         _, precondition = _ready(session, tender.id, candidate)
@@ -591,6 +682,37 @@ def test_reapplication_stays_idempotent_after_later_review_decision(monkeypatch,
     assert repeated.status == BatchStatus.ALREADY_APPLIED
     with Session(engine) as session:
         assert _counts(session, tender.id) == before
+
+
+@pytest.mark.integration
+def test_concurrent_identical_amendment_applications_append_one_version(
+    monkeypatch, migrated_schema
+):
+    engine, _ = migrated_schema
+    tender, _, _, _, decision, _, _ = _seed_unapplied_amendment(monkeypatch, engine, order=1)
+    with Session(engine) as session:
+        _, precondition = _ready(session, tender.id, decision)
+    barrier = Barrier(2)
+
+    def apply_once():
+        barrier.wait(timeout=10)
+        with Session(engine) as session:
+            return apply_amendment(
+                session,
+                tender_id=tender.id,
+                expected=decision.prior_state,
+                decisions=(decision,),
+                preconditions=(precondition,),
+            )
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = [pool.submit(apply_once), pool.submit(apply_once)]
+        outcomes = [item.result(timeout=20) for item in results]
+    assert sorted(item.status for item in outcomes) == sorted(
+        (BatchStatus.APPLIED, BatchStatus.ALREADY_APPLIED)
+    )
+    with Session(engine) as session:
+        assert TenderStateRepository(session).get(tender.id).version == 2
 
 
 @pytest.mark.integration

@@ -159,36 +159,7 @@ class OperationResolutionError(ValueError):
         super().__init__(code)
 
 
-def resolve_amendment_operation(
-    session: Session,
-    *,
-    decision: AmendmentReviewDecision,
-    prior_state: TenderState,
-    sources: tuple[SourceDocument, ...],
-    historical_replay: bool = False,
-) -> OperationResolution:
-    """Resolve one reviewed proposal without persisting or applying it."""
-    state = StateReference(
-        id=prior_state.id, version=prior_state.version, as_of_order=prior_state.as_of_order
-    )
-    if decision.prior_state != state or prior_state.tender_id != decision.tender_id:
-        raise OperationResolutionError("stale_prior_state")
-    if (
-        len({item.id for item in sources}) != len(sources)
-        or any(item.tender_id != decision.tender_id for item in sources)
-        or sum(item.kind == DocumentKind.ORIGINAL for item in sources) != 1
-    ):
-        raise OperationResolutionError("source_sequence_invalid")
-    source_repository = SourceDocumentRepository(session)
-    source = source_repository.get(decision.tender_id, decision.source_document_id)
-    if (
-        source is None
-        or source.kind != DocumentKind.AMENDMENT
-        or source.content_sha256 != decision.source_sha256
-        or source not in sources
-    ):
-        raise OperationResolutionError("amendment_source_mismatch")
-    inputs = decision.verification_inputs
+def load_amendment_proposal(session: Session, source: SourceDocument, inputs: VerificationInputs):
     run = ExtractionRunRepository(session).get(inputs.extraction_run_id)
     if (
         run is None
@@ -219,9 +190,42 @@ def resolve_amendment_operation(
             or artifact["normalization"]["version"] != "procurement-values-v1"
         ):
             raise ValueError
-        proposal = output.proposals[inputs.candidate.candidate_index]
+        return output.proposals[inputs.candidate.candidate_index]
     except (KeyError, IndexError, TypeError, ValueError) as exc:
         raise OperationResolutionError("proposal_unavailable") from exc
+
+
+def resolve_amendment_operation(
+    session: Session,
+    *,
+    decision: AmendmentReviewDecision,
+    prior_state: TenderState,
+    sources: tuple[SourceDocument, ...],
+    historical_replay: bool = False,
+) -> OperationResolution:
+    """Resolve one reviewed proposal without persisting or applying it."""
+    state = StateReference(
+        id=prior_state.id, version=prior_state.version, as_of_order=prior_state.as_of_order
+    )
+    if decision.prior_state != state or prior_state.tender_id != decision.tender_id:
+        raise OperationResolutionError("stale_prior_state")
+    if (
+        len({item.id for item in sources}) != len(sources)
+        or any(item.tender_id != decision.tender_id for item in sources)
+        or sum(item.kind == DocumentKind.ORIGINAL for item in sources) != 1
+    ):
+        raise OperationResolutionError("source_sequence_invalid")
+    source_repository = SourceDocumentRepository(session)
+    source = source_repository.get(decision.tender_id, decision.source_document_id)
+    if (
+        source is None
+        or source.kind != DocumentKind.AMENDMENT
+        or source.content_sha256 != decision.source_sha256
+        or source not in sources
+    ):
+        raise OperationResolutionError("amendment_source_mismatch")
+    inputs = decision.verification_inputs
+    proposal = load_amendment_proposal(session, source, inputs)
     if proposal_fingerprint(proposal) != decision.proposal_sha256:
         raise OperationResolutionError("proposal_fingerprint_mismatch")
     execution = VerificationExecutionRepository(session).get(
@@ -253,7 +257,7 @@ def resolve_amendment_operation(
         str(decision.tender_id),
         str(source.id),
         source.content_sha256,
-        str(run.id),
+        str(inputs.extraction_run_id),
         inputs.extraction_artifact_sha256,
         inputs.candidate.model_dump(mode="json"),
         location.location.model_dump(mode="json"),

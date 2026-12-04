@@ -35,7 +35,12 @@ from app.reconciliation.conflicts import (
     application_conflict_gate,
     record_conflict,
 )
-from app.reconciliation.models import ApplicationPreconditions, StateReference
+from app.reconciliation.models import (
+    AcceptedAmendmentOperation,
+    ApplicationPreconditions,
+    StateReference,
+    TargetExpectation,
+)
 from app.reconciliation.operations import (
     AmendmentReviewDecision,
     OperationResolutionError,
@@ -51,6 +56,35 @@ def _id(*parts: object) -> UUID:
 def _value_sha(value: object) -> str:
     payload = json.dumps(value.model_dump(mode="json"), sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(payload.encode()).hexdigest()
+
+
+def build_application_preconditions(
+    session: Session, prior_state: TenderState, accepted: AcceptedAmendmentOperation
+) -> ApplicationPreconditions:
+    operation = accepted.operation
+    target = None
+    if isinstance(operation, (UpdateRequirement, RemoveRequirement)):
+        requirement_id = operation.target_requirement_id
+        requirement = next(item for item in prior_state.requirements if item.id == requirement_id)
+        revision_id = TenderStateRepository(session).revision_map(
+            prior_state.tender_id, prior_state.id
+        )[requirement_id]
+        target = TargetExpectation(
+            requirement_id=requirement_id,
+            revision_id=revision_id,
+            current_value_sha256=_value_sha(requirement.value),
+        )
+    return ApplicationPreconditions(
+        prior_state=StateReference(
+            id=prior_state.id, version=prior_state.version, as_of_order=prior_state.as_of_order
+        ),
+        operation_id=operation.id,
+        source_document_id=operation.source_document_id,
+        source_sha256=accepted.source_sha256,
+        operation_version=accepted.operation_version,
+        operation_sha256=accepted.operation_sha256,
+        target=target,
+    )
 
 
 class BatchStatus(StrEnum):

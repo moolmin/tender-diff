@@ -29,17 +29,39 @@ def test_reconciliation_routes_are_opt_in_and_registered() -> None:
         response = client.get(f"/api/tenders/{_TENDER}/state")
         evidence = client.get(f"/api/tenders/{_TENDER}/evidence?ids={_TENDER}")
         executions = client.get(f"/api/tenders/{_TENDER}/verification-executions")
+        proposal = client.get(
+            f"/api/tenders/{_TENDER}/verification-executions/{_TENDER}/amendment-proposal"
+        )
+        blockers = client.get(
+            f"/api/tenders/{_TENDER}/verification-executions/{_TENDER}/amendment-blockers"
+        )
     assert response.status_code == 404
     assert evidence.status_code == executions.status_code == 404
+    assert proposal.status_code == blockers.status_code == 404
 
     application = create_app(DocumentAPISettings(enabled=True))
     paths = application.openapi()["paths"]
     assert "/api/tenders/{tender_id}/verification-executions" in paths
+    assert (
+        "/api/tenders/{tender_id}/verification-executions/{execution_id}/amendment-proposal"
+        in paths
+    )
+    assert (
+        "/api/tenders/{tender_id}/verification-executions/{execution_id}/amendment-blockers"
+        in paths
+    )
     assert "/api/tenders/{tender_id}/evidence" in paths
     assert "/api/tenders/{tender_id}/baseline" in paths
     assert "/api/tenders/{tender_id}/amendments/apply" in paths
     assert "/api/tenders/{tender_id}/amendments/resolve" in paths
     assert "/api/tenders/{tender_id}/coverage" in paths
+    with TestClient(application, client=("127.0.0.1", 50000)) as client:
+        outside_host = client.get(
+            f"/api/tenders/{_TENDER}/verification-executions/{_TENDER}/amendment-proposal",
+            headers={"host": "example.test"},
+        )
+    assert outside_host.status_code == 403
+    assert outside_host.json()["error"]["code"] == "local_access_required"
     verification = paths["/api/tenders/{tender_id}/verification-executions"]["post"]
     request_schema = verification["requestBody"]["content"]["application/json"]["schema"]
     assert request_schema["title"] == "VerifyRequest"
@@ -102,6 +124,14 @@ def test_reconciliation_openapi_matches_runtime_response_contracts() -> None:
             "VerificationExecutionResponse",
             "200",
         ),
+        (
+            "/api/tenders/{tender_id}/verification-executions/{execution_id}/amendment-proposal",
+            "get",
+        ): ("AmendmentProposalResponse", "200"),
+        (
+            "/api/tenders/{tender_id}/verification-executions/{execution_id}/amendment-blockers",
+            "get",
+        ): ("AmendmentBlockersResponse", "200"),
         ("/api/tenders/{tender_id}/verification-executions/{execution_id}/decisions", "post"): (
             "ReviewDecisionResponse",
             "201",
@@ -111,7 +141,7 @@ def test_reconciliation_openapi_matches_runtime_response_contracts() -> None:
             "200",
         ),
         ("/api/tenders/{tender_id}/amendments/resolve", "post"): (
-            "OperationResolution",
+            "ResolveOperationResponse",
             "200",
         ),
         ("/api/tenders/{tender_id}/state", "get"): ("TenderState", "200"),

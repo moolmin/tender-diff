@@ -3,6 +3,7 @@ export class ApiError extends Error {
     readonly status: number,
     readonly code: string,
     message: string,
+    readonly body?: unknown,
   ) {
     super(message);
     this.name = 'ApiError';
@@ -36,9 +37,9 @@ export async function apiFetchWithStatus<T>(
       typeof body.error.code === 'string' &&
       typeof body.error.message === 'string'
     ) {
-      throw new ApiError(response.status, body.error.code, body.error.message);
+      throw new ApiError(response.status, body.error.code, body.error.message, body);
     }
-    throw new ApiError(response.status, 'http_error', 'The request was rejected.');
+    throw new ApiError(response.status, 'http_error', 'The request was rejected.', body);
   }
   return { status: response.status, data: body as T };
 }
