@@ -110,6 +110,7 @@ function setup(
     artifactResponse?: Response;
     artifact?: unknown;
     decisionsResponse?: Response;
+    baselineResponse?: (body: unknown) => Response | Promise<Response>;
     executionResponse?: Response;
     post?: (body: unknown) => Response | Promise<Response>;
   } = {},
@@ -157,6 +158,18 @@ function setup(
           options.executions?.[0] ??
           execution(),
       );
+    if (path.endsWith('/state'))
+      return Response.json(
+        { error: { code: 'baseline_missing', message: 'Tender has no initialized baseline' } },
+        { status: 404 },
+      );
+    if (path.endsWith('/baseline') && init?.method === 'POST')
+      return (
+        options.baselineResponse?.(JSON.parse(String(init.body))) ??
+        Response.json({ status: 'initialized' }, { status: 201 })
+      );
+    if (path.endsWith('/conflicts') || path.endsWith('/issues') || path.endsWith('/coverage'))
+      return Response.json([]);
     if (path.endsWith('/decisions')) return options.decisionsResponse ?? Response.json([]);
     return Response.json({ error: { code: 'http_error', message: 'Rejected' } }, { status: 404 });
   });
@@ -211,9 +224,8 @@ describe('Review verification (V1–V18)', () => {
     expect(
       screen.getByText(/does not accept the candidate or change tender state/),
     ).toBeInTheDocument();
-    expect(
-      screen.queryByRole('button', { name: /accept|reject|defer|baseline/i }),
-    ).not.toBeInTheDocument();
+    expect(screen.getByRole('radio', { name: 'accept' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Establish baseline' })).toBeDisabled();
     void user;
   });
 
@@ -806,7 +818,7 @@ describe('Review verification (V1–V18)', () => {
     expect(
       calls.some(
         ({ path, init }) =>
-          /\/(?:state|baseline|amendments)(?:\/|\?|$)/.test(path) ||
+          (/\/(?:state|baseline|amendments)(?:\/|\?|$)/.test(path) && init?.method !== undefined) ||
           (/\/decisions(?:\/|\?|$)/.test(path) && init?.method === 'POST'),
       ),
     ).toBe(false);
@@ -881,5 +893,47 @@ describe('Review verification (V1–V18)', () => {
     fireEvent.change(screen.getByLabelText('Parse run'), { target: { value: parseId } });
     await user.click(await screen.findByRole('button', { name: 'Load candidates' }));
     expect((await screen.findAllByText(/1,250,000\.00/)).length).toBeGreaterThan(0);
+  });
+
+  it('K5 clears pending conflicts when the selected extraction run changes', async () => {
+    const user = userEvent.setup();
+    const secondRunId = '66666666-6666-4666-8666-666666666666';
+    const secondRun = { ...run, id: secondRunId };
+    const accepted = {
+      id: 'decision-accept',
+      decision: {
+        decision: 'accept',
+        rationale: 'approved',
+        decided_at: '2026-01-01T00:00:00Z',
+        reviewer: 'reviewer',
+      },
+    };
+    setup(`/tenders/${tenderId}/review?document=${docId}&run=${runId}&parse=${parseId}`, {
+      runs: [run, secondRun],
+      executionsByRun: {
+        [runId]: [execution()],
+        [secondRunId]: [],
+      },
+      decisionsResponse: Response.json([accepted]),
+      baselineResponse: () =>
+        Response.json(
+          {
+            status: 'conflict',
+            conflicts: [
+              { identity: 'c'.repeat(64), field_key: 'requirements.bid_amount', inputs: [] },
+            ],
+          },
+          { status: 201 },
+        ),
+    });
+    await user.click(await screen.findByLabelText('Select decision-accept'));
+    await user.click(screen.getByRole('button', { name: 'Establish baseline' }));
+    await user.click(screen.getByRole('button', { name: 'Confirm baseline' }));
+    expect(await screen.findByRole('heading', { name: 'Baseline conflicts' })).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Extraction run'), { target: { value: secondRunId } });
+    await waitFor(() => expect(screen.getByLabelText('Extraction run')).toHaveValue(secondRunId));
+    await waitFor(() =>
+      expect(screen.queryByRole('heading', { name: 'Baseline conflicts' })).not.toBeInTheDocument(),
+    );
   });
 });

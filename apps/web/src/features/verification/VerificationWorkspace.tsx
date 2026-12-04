@@ -29,6 +29,8 @@ import {
   WorkspaceBusyError,
 } from '@/features/documents/api';
 import type { Candidate, ExtractionArtifact, Proposal } from '@/features/documents/types';
+import { DecisionForm, ReviewSections } from '@/features/review/ReviewSections';
+import { DecisionHistory } from '@/features/review/DecisionHistory';
 import {
   getDecisions,
   getExecution,
@@ -632,6 +634,7 @@ export function VerificationWorkspace({ tenderId, search }: { tenderId: string; 
         )}
       {execution && !notPart && (
         <ExecutionPanel
+          tenderId={tenderId}
           execution={execution}
           decisions={decisions.data ?? []}
           decisionsLoading={decisions.isPending}
@@ -642,6 +645,19 @@ export function VerificationWorkspace({ tenderId, search }: { tenderId: string; 
           }}
         />
       )}
+      <ReviewSections
+        key={JSON.stringify([tenderId, document?.id ?? null, selectedRun?.id ?? null])}
+        tenderId={tenderId}
+        document={document}
+        run={selectedRun}
+        executions={historyRows}
+        hasMoreExecutions={history.hasNextPage}
+        artifact={artifact}
+        onInspect={(id, event) => {
+          setTrigger(event.currentTarget);
+          void updateSearch({ execution: id, inspect: true, location: undefined });
+        }}
+      />
       {notPart && <p role="status">This execution is not part of the selected extraction run.</p>}
       <EvidenceSheet
         open={sheetOpen}
@@ -674,12 +690,14 @@ export function VerificationWorkspace({ tenderId, search }: { tenderId: string; 
 }
 
 function ExecutionPanel({
+  tenderId,
   execution,
   decisions,
   decisionsLoading,
   decisionsError,
   onInspect,
 }: {
+  tenderId: string;
   execution: VerificationExecution;
   decisions: ExecutionDecision[];
   decisionsLoading: boolean;
@@ -741,20 +759,9 @@ function ExecutionPanel({
         </ul>
       )}
       <h3 className="font-medium">Recorded review decisions</h3>
-      {decisionsLoading ? (
-        <Skeleton className="h-6 w-48" />
-      ) : decisionsError ? (
-        <p role="alert">{decisionsError}</p>
-      ) : decisions.length === 0 ? (
-        <p>No review decisions recorded</p>
-      ) : (
-        <ul>
-          {decisions.map((item) => (
-            <li key={item.id}>
-              {item.decision.decision}: {item.decision.rationale}
-            </li>
-          ))}
-        </ul>
+      <DecisionHistory decisions={decisions} loading={decisionsLoading} error={decisionsError} />
+      {!decisionsLoading && !decisionsError && (
+        <DecisionForm key={execution.id} tenderId={tenderId} execution={execution} />
       )}
     </section>
   );
@@ -926,11 +933,7 @@ function EvidenceSheet({
             ) : decisionsLoading ? (
               <Skeleton className="h-6 w-48" />
             ) : decisions.length ? (
-              decisions.map((item) => (
-                <p key={item.id}>
-                  {item.decision.decision}: {item.decision.rationale}
-                </p>
-              ))
+              <DecisionHistory decisions={decisions} loading={false} error="" />
             ) : (
               <p>No review decisions recorded</p>
             )}

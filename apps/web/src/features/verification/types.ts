@@ -36,4 +36,7 @@ export type VerifiedLocation = {
   bounding_boxes: unknown[];
 };
 
-export type ExecutionDecision = { id: string; decision: { decision: string; rationale: string } };
+export type ExecutionDecision = {
+  id: string;
+  decision: { decision: string; rationale: string; decided_at?: string; reviewer?: string };
+};

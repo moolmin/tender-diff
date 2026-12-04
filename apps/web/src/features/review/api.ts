@@ -1,0 +1,58 @@
+import { ApiError, apiFetch, apiFetchWithStatus } from '@/lib/api/client';
+import type {
+  BaselineConflict,
+  BaselineRequest,
+  ConflictRecord,
+  Coverage,
+  ReviewDecision,
+  ReviewIssue,
+  State,
+} from './types';
+
+const base = (t: string) => `/api/tenders/${encodeURIComponent(t)}`;
+export const reviewKeys = {
+  decisions: (t: string, e: string) =>
+    ['tenders', t, 'verification-executions', e, 'decisions'] as const,
+  state: (t: string) => ['tenders', t, 'state'] as const,
+  history: (t: string) => ['tenders', t, 'history'] as const,
+  conflicts: (t: string) => ['tenders', t, 'conflicts'] as const,
+  issues: (t: string) => ['tenders', t, 'issues'] as const,
+  coverage: (t: string) => ['tenders', t, 'coverage'] as const,
+};
+export const getReviewDecisions = (t: string, e: string) =>
+  apiFetch<ReviewDecision[]>(
+    `${base(t)}/verification-executions/${encodeURIComponent(e)}/decisions`,
+  );
+export const recordDecision = async (
+  t: string,
+  e: string,
+  body: { decision: string; rationale: string; decided_at: string },
+) => {
+  const result = await apiFetchWithStatus<ReviewDecision>(
+    `${base(t)}/verification-executions/${encodeURIComponent(e)}/decisions`,
+    { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) },
+  );
+  if (!result.data || typeof result.data.id !== 'string')
+    throw new ApiError(result.status, 'network_error', 'The decision response could not be read.');
+  return result.data;
+};
+export const getState = (t: string) => apiFetch<State>(`${base(t)}/state`);
+export const getConflicts = (t: string) => apiFetch<ConflictRecord[]>(`${base(t)}/conflicts`);
+export const decideConflict = (t: string, id: string, body: unknown) =>
+  apiFetch(`${base(t)}/conflicts/${encodeURIComponent(id)}/decisions`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+export const getIssues = (t: string) => apiFetch<ReviewIssue[]>(`${base(t)}/issues`);
+export const getCoverage = (t: string) => apiFetch<Coverage[]>(`${base(t)}/coverage`);
+export const establishBaseline = (t: string, request: BaselineRequest, conflict_ids?: string[]) =>
+  apiFetchWithStatus<{
+    status?: string;
+    result?: { state: State };
+    conflicts?: BaselineConflict[];
+  }>(`${base(t)}/baseline`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ request, ...(conflict_ids ? { conflict_ids } : {}) }),
+  });
