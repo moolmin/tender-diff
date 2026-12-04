@@ -64,6 +64,23 @@ curl -F 'file=@amendment-1.pdf;type=application/pdf' -F 'kind=amendment' \
   http://127.0.0.1:8000/api/tenders/00000000-0000-4000-8000-000000000056/documents
 ```
 
+An amendment may also be registered without an order and confirmed later with
+`PUT /api/tenders/{tender_id}/documents/{document_id}/amendment-order` and the strict JSON body
+`{"amendment_order": 1}`. The order may be assigned only once; repeating the same value is
+idempotent, while a different value returns `409 amendment_order_already_confirmed`. A mistaken
+confirmed order cannot be corrected through this API. Confirmation rejects orders at or before
+the current applied history, and rejects orders already used by another amendment. Gaps are
+allowed when confirming; existing amendment resolution and application checks still block
+out-of-sequence application. Publication dates are not compared.
+
+The endpoint returns `404 tender_not_found` or `document_not_found`, and `409` with
+`document_not_amendment`, `amendment_order_already_confirmed`,
+`amendment_order_precedes_applied_history`, or `amendment_order_taken`. Persistence failures
+return `503 persistence_unavailable`.
+
+Re-uploading identical bytes with the confirmed order reuses the existing document (`200`);
+re-uploading without an order conflicts with its confirmed metadata (`409 document_conflict`).
+
 The upload response includes the logical document `id` and source `content_sha256`. New registrations return `201`; idempotently reused content with matching logical metadata returns `200`. Conflicting content or tender slots return `409`. Document metadata does not include storage paths.
 
 Start parsing explicitly, replacing `{document_id}` with the returned ID:

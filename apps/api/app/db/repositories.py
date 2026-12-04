@@ -14,7 +14,7 @@ from typing import TYPE_CHECKING, Any
 from uuid import UUID, uuid4
 
 from pydantic import TypeAdapter, ValidationError
-from sqlalchemy import case, func, select
+from sqlalchemy import case, func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -170,6 +170,15 @@ class SourceDocumentRepository:
         self.session.flush()
 
     def register(self, document: SourceDocument) -> tuple[SourceDocument, bool]:
+        # Match confirmation's FOR UPDATE lock order to avoid insert-then-FK-lock deadlocks.
+        tender_id = self.session.scalar(
+            select(TenderRecord.id)
+            .where(TenderRecord.id == document.tender_id)
+            .with_for_update(read=True, key_share=True)
+        )
+        if tender_id is None:
+            raise MissingTenderError("Tender does not exist")
+
         existing = self._by_content_hash(document.tender_id, document.content_sha256)
         if existing is not None:
             return self._reuse_or_conflict(existing, document)
@@ -253,6 +262,26 @@ class SourceDocumentRepository:
     def get_by_id(self, document_id: UUID) -> SourceDocument | None:
         row = self.session.get(SourceDocumentRecord, document_id)
         return _document_domain(row) if row else None
+
+    def confirm_amendment_order(
+        self, tender_id: UUID, document_id: UUID, amendment_order: int
+    ) -> SourceDocument:
+        result = self.session.execute(
+            update(SourceDocumentRecord)
+            .where(
+                SourceDocumentRecord.id == document_id,
+                SourceDocumentRecord.tender_id == tender_id,
+                SourceDocumentRecord.kind == DocumentKind.AMENDMENT.value,
+                SourceDocumentRecord.amendment_order.is_(None),
+            )
+            .values(amendment_order=amendment_order)
+        )
+        if result.rowcount != 1:
+            raise RepositoryIntegrityError("Amendment order update did not affect one document")
+        document = self.get(tender_id, document_id)
+        if document is None:
+            raise RepositoryIntegrityError("Confirmed amendment document disappeared")
+        return document
 
     def list_for_tender(
         self, tender_id: UUID, *, limit: int = 20, offset: int = 0
