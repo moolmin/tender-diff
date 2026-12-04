@@ -43,9 +43,28 @@ export type ReviewIssue = {
   evidence_ids: string[];
 };
 export type Coverage = { source_document_id: string; status: string; reason: string };
+export type StateValue =
+  { kind: 'text' | 'date' | 'decimal'; value: string } | { kind: 'boolean'; value: boolean };
+export type StateRequirement = {
+  id: string;
+  tender_id: string;
+  name: string;
+  value: StateValue;
+  evidence_ids: string[];
+};
+export type StateFact = {
+  id: string;
+  tender_id: string;
+  field_name: string;
+  value: StateValue;
+  evidence_ids: string[];
+};
 export type State = {
   id: string;
+  tender_id: string;
   version: number;
-  requirements: unknown[];
-  accepted_facts: unknown[];
+  as_of_order: number;
+  requirements: StateRequirement[];
+  accepted_facts: StateFact[];
+  applied_change_ids: string[];
 };

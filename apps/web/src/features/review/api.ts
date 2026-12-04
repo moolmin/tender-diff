@@ -8,6 +8,7 @@ import type {
   ReviewIssue,
   State,
 } from './types';
+import { isState } from '@/features/state/api';
 
 const base = (t: string) => `/api/tenders/${encodeURIComponent(t)}`;
 export const reviewKeys = {
@@ -36,7 +37,12 @@ export const recordDecision = async (
     throw new ApiError(result.status, 'network_error', 'The decision response could not be read.');
   return result.data;
 };
-export const getState = (t: string) => apiFetch<State>(`${base(t)}/state`);
+export const getState = async (t: string) => {
+  const state: unknown = await apiFetch(`${base(t)}/state`);
+  if (!isState(state))
+    throw new ApiError(200, 'invalid_response', 'The state response is invalid.');
+  return state;
+};
 export const getConflicts = (t: string) => apiFetch<ConflictRecord[]>(`${base(t)}/conflicts`);
 export const decideConflict = (t: string, id: string, body: unknown) =>
   apiFetch(`${base(t)}/conflicts/${encodeURIComponent(id)}/decisions`, {

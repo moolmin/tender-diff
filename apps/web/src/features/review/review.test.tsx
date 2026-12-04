@@ -698,7 +698,15 @@ describe('original review and baseline acceptance scenarios', () => {
       'fetch',
       vi.fn(async (url: RequestInfo | URL) =>
         String(url).endsWith('/state')
-          ? Response.json({ id: 'state-id', version: 1, requirements: [], accepted_facts: [] })
+          ? Response.json({
+              id: 'state-id',
+              tender_id: tender,
+              version: 1,
+              as_of_order: 0,
+              requirements: [],
+              accepted_facts: [],
+              applied_change_ids: [],
+            })
           : Response.json([]),
       ),
     );
@@ -832,7 +840,15 @@ describe('original review and baseline acceptance scenarios', () => {
                 { error: { code: 'baseline_missing', message: 'missing' } },
                 { status: 404 },
               )
-            : Response.json({ id: 'v1', version: 1, requirements: [], accepted_facts: [] });
+            : Response.json({
+                id: 'v1',
+                tender_id: tender,
+                version: 1,
+                as_of_order: 0,
+                requirements: [],
+                accepted_facts: [],
+                applied_change_ids: [],
+              });
         }
         if (path.endsWith('/decisions') && !init?.method) return Response.json([selectedDecision]);
         if (path.endsWith('/baseline')) {

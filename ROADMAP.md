@@ -119,12 +119,12 @@ Derive change intelligence from authoritative tender state, accepted amendment o
 
 See the [Phase 8 implementation plan](docs/plans/phase-8.md) for the approved architecture, integration gaps, and milestone specifications.
 
-Build a persistent tender workspace over the trusted-local APIs. The backend remains authoritative for verification, reconciliation, tender state, fingerprints, and analysis; the frontend presents extraction candidates, verification outcomes, review decisions, proposed and applied changes, and derived analysis as distinct concepts and never reconstructs state. Milestones: 8.1 tender management and workspace shell; 8.2 document registration and processing; 8.3 verification outcomes and evidence inspector; 8.4 original review, conflicts, and baseline; 8.5 current state and revision history; 8.6 amendment reconciliation; 8.7 changes and analysis; 8.8 workspace overview and product validation. Accepted milestones: 8.1, 8.2 (the source PDF contract, G3, shipped), 8.3 (evidence lookup, G2, and verification execution listing, G4, shipped), and 8.4 (original-document review decisions, baseline conflicts, unresolved issues, unknown coverage, and one-shot baseline establishment over the existing contracts). The checklist items below remain open until their remaining milestones are accepted.
+Build a persistent tender workspace over the trusted-local APIs. The backend remains authoritative for verification, reconciliation, tender state, fingerprints, and analysis; the frontend presents extraction candidates, verification outcomes, review decisions, proposed and applied changes, and derived analysis as distinct concepts and never reconstructs state. Milestones: 8.1 tender management and workspace shell; 8.2 document registration and processing; 8.3 verification outcomes and evidence inspector; 8.4 original review, conflicts, and baseline; 8.5 current state and revision history; 8.6 amendment reconciliation; 8.7 changes and analysis; 8.8 workspace overview and product validation. Accepted milestones: 8.1, 8.2 (the source PDF contract, G3, shipped), 8.3 (evidence lookup, G2, and verification execution listing, G4, shipped), 8.4 (original-document review decisions, baseline conflicts, unresolved issues, unknown coverage, and one-shot baseline establishment over the existing contracts), and 8.5 (current state, read-only revision history, and persisted evidence inspection through G2). The checklist items below remain open until their remaining milestones are accepted.
 
 - [ ] Implement tender workspace
 - [ ] Integrate backend APIs, adding only the minimal tender, source document, evidence, verification listing, and server-owned fingerprint contracts the workspace requires
-- [ ] Display current tender state
-- [ ] Implement amendment timeline
+- [x] Display current tender state
+- [x] Implement amendment timeline
 - [x] Implement evidence inspector
 - [x] Display verification outcomes, unresolved changes, and document coverage limitations
 - [ ] Implement human review and conflict resolution workflows
