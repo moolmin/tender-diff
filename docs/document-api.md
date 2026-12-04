@@ -64,6 +64,23 @@ curl -F 'file=@amendment-1.pdf;type=application/pdf' -F 'kind=amendment' \
   http://127.0.0.1:8000/api/tenders/00000000-0000-4000-8000-000000000056/documents
 ```
 
+An amendment may also be registered without an order and confirmed later with
+`PUT /api/tenders/{tender_id}/documents/{document_id}/amendment-order` and the strict JSON body
+`{"amendment_order": 1}`. The order may be assigned only once; repeating the same value is
+idempotent, while a different value returns `409 amendment_order_already_confirmed`. A mistaken
+confirmed order cannot be corrected through this API. Confirmation rejects orders at or before
+the current applied history, and rejects orders already used by another amendment. Gaps are
+allowed when confirming; existing amendment resolution and application checks still block
+out-of-sequence application. Publication dates are not compared.
+
+The endpoint returns `404 tender_not_found` or `document_not_found`, and `409` with
+`document_not_amendment`, `amendment_order_already_confirmed`,
+`amendment_order_precedes_applied_history`, or `amendment_order_taken`. Persistence failures
+return `503 persistence_unavailable`.
+
+Re-uploading identical bytes with the confirmed order reuses the existing document (`200`);
+re-uploading without an order conflicts with its confirmed metadata (`409 document_conflict`).
+
 The upload response includes the logical document `id` and source `content_sha256`. New registrations return `201`; idempotently reused content with matching logical metadata returns `200`. Conflicting content or tender slots return `409`. Document metadata does not include storage paths.
 
 Start parsing explicitly, replacing `{document_id}` with the returned ID:
@@ -100,9 +117,29 @@ Local extraction can incur provider charges and sends the procurement PDF to Ope
 
 ## Verification and reconciliation
 
-With `DOCUMENT_API_ENABLED=true`, the API also exposes trusted-local verification and reconciliation under `/api/tenders/{tender_id}`. Verification accepts a complete `VerificationInputs` object naming the exact source digest, extraction run and artifact digest, candidate path, and parse run/artifact digest when source evidence is resolved. The resulting verification and acceptance policy are stored as an immutable execution. A reviewer decision must name that execution and its decision timestamp and rationale; decision history is append-only and its stable retrieval order does not imply chronology.
+With `DOCUMENT_API_ENABLED=true`, the API also exposes trusted-local verification and reconciliation under `/api/tenders/{tender_id}`. Verification accepts a complete `VerificationInputs` object naming the exact source digest, extraction run and artifact digest, candidate path, and parse run/artifact digest when source evidence is resolved. The resulting verification and acceptance policy are stored as an immutable execution. A reviewer decision must name that execution and its decision timestamp and rationale; decision history is append-only and its stable retrieval order does not imply chronology. Reconciliation responses are typed in the OpenAPI schema.
 
-`POST /baseline` requires a `BaselineRequest` with an explicit original source/artifact and accepted candidate decisions. Conflicting baseline claims are recorded and returned for review with stable conflict identities. Resolve each conflict through `POST /conflicts/{conflict_id}/decisions`; then retry the same baseline request with the exact returned identities in `conflict_ids`. The service accepts only individually reviewed selections and preserves unresolved claims. `POST /amendments/resolve` requires the exact prior state, selected source IDs, and a review decision snapshot; it returns a deterministic resolution without applying it. `POST /amendments/apply` requires the exact prior state reference, amendment review decision snapshots, and operation preconditions; it uses the locked, atomic application service. `GET /state`, `/history`, `/conflicts`, `/issues`, and `/coverage` expose tender-scoped state and review information. Coverage currently reports `unknown` with `explicit_processing_selection_required` because no persisted source-processing selection can prove completeness. No latest run, amendment order, current state for a write, or conflict winner is inferred.
+`POST /baseline` requires a `BaselineRequest` with an explicit original source/artifact and accepted candidate decisions. Conflicting baseline claims are recorded and returned for review with stable conflict identities. Resolve each conflict through `POST /conflicts/{conflict_id}/decisions`; then retry the same baseline request with the exact returned identities in `conflict_ids`. The service accepts only individually reviewed selections and preserves unresolved claims. `POST /amendments/resolve` requires the exact prior state, selected source IDs, and a review decision snapshot; it returns a deterministic resolution without applying it. `POST /amendments/apply` requires the exact prior state reference, amendment review decision snapshots, and operation preconditions; it uses the locked, atomic application service. `GET /state`, `/history`, `/conflicts`, `/issues`, and `/coverage` expose tender-scoped state and review information. Coverage currently reports `unknown` with `explicit_processing_selection_required` because no persisted source-processing selection can prove completeness. No latest run, amendment order, current state for a write, or conflict winner is inferred. An amendment registered without an order can be assigned one later with [`PUT /api/tenders/{tender_id}/documents/{document_id}/amendment-order`](#upload-and-process).
+
+An effective stored `reject` or `defer` for the same tender and exact verification inputs blocks inline acceptance. A reviewer may explicitly supersede the effective blocking decision IDs by supplying the `supersedes_review_decision_ids` field, sorted by UUID value, on each accepted decision in `/amendments/apply`; `/amendments/resolve` never fills this field. Missing or stale IDs return HTTP 409 with `review_decision_blocks_acceptance` or `review_supersession_mismatch`; references with no local blocker return `review_supersession_unnecessary`. Ambiguous legacy histories return `review_history_ambiguous`; corrupt stored decisions return HTTP 500. Supersession applies only to that application and leaves append-only review history intact.
+
+## Tender analysis
+
+`POST /api/tenders/{tender_id}/analysis` analyzes an explicitly selected state range. The request names `baseline_state_id` and `target_state_id`; optional `proposal_artifact_run_ids` explicitly select proposal artifacts. The snapshots must be distinct and ordered, and no latest snapshot or extraction run is inferred. For example:
+
+```json
+{
+  "baseline_state_id": "00000000-0000-4000-8000-000000000001",
+  "target_state_id": "00000000-0000-4000-8000-000000000002",
+  "proposal_artifact_run_ids": []
+}
+```
+
+The response separates historical analysis from current observations. `findings` and `applied_revision_events` describe the selected baseline-to-target history; `historical_issue_coverage` and `historical_document_coverage` report historical coverage, currently unknown because those histories are unavailable. `current_issues` and `current_coverage` are observations from the current database snapshot, and `summary.coverage` aggregates that current coverage. `finding_scope` is `current` when the target is the latest state and `historical` otherwise; derived actions carry their own scope.
+
+Selected proposals are returned under `proposal_selection` with application and review status `unknown`; they are not reported as applied. Summaries and action items are deterministic derived outputs, not authoritative procurement facts. The endpoint is read-only and uses one PostgreSQL repeatable-read snapshot. Historical replay uses its selected persisted states and evidence lineage; later document registrations, amendment-order confirmations, or review decisions do not reinterpret that selected history.
+
+Analysis errors include `404 snapshot_not_found` or `proposal_artifact_not_found`; `409 broken_history` (including authorization or operation lineage that cannot be replayed) or `proposal_artifact_unavailable`; `422 invalid_snapshot_range` or `analysis_invalid` for validation failures; `503 persistence_unavailable`; and `500` for other corrupt persisted data. Other transaction setup conflicts return `409 analysis_transaction_invalid`.
 
 All these routes share the loopback client/host and browser-origin checks above. The reviewer label remains `local_unattributed`; this is not authentication or authorization. Verification uses stored artifacts and deterministic local checks and makes no provider call. This endpoint integration adds no database migration; Phase 6 added persistence schema changes separately.
 
@@ -123,6 +160,6 @@ This is trusted-local development functionality, not a public service. Before pu
 
 ## HTTP errors
 
-Errors use `{"error":{"code":"...","message":"..."}}`. Expected status codes are `400` malformed multipart, `404` missing tender/document/run, `409` logical conflicts or unavailable artifacts, `413` request/PDF size limits, `415` unsupported media or file type, `422` invalid metadata/PDF, `503` persistence unavailability or capacity exhaustion, and `500` unexpected storage/application failures. Error messages do not include storage paths, SQL, document text, or stack traces.
+Errors use `{"error":{"code":"...","message":"..."}}`. Expected status codes are `400` malformed multipart, `404` missing tender/document/run, `409` logical conflicts or unavailable artifacts (including incomplete authoritative analysis history), `413` request/PDF size limits, `415` unsupported media or file type, `422` invalid metadata/PDF, `503` persistence unavailability or capacity exhaustion, and `500` unexpected storage/application failures, including corrupt persisted data outside analysis history. Error messages do not include storage paths, SQL, document text, corruption details, or stack traces.
 
 Interactive OpenAPI is available at `/docs` while the local API is running.

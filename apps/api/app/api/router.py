@@ -3,9 +3,10 @@ from datetime import date
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Query, Request
+from fastapi import APIRouter, Depends, Query, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import Response
-from pydantic import ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from sqlalchemy.exc import SQLAlchemyError
 from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import UploadFile
@@ -59,8 +60,27 @@ from app.parsing.service import (
     ParseArtifactIntegrityError,
     SourceDocumentNotFoundError,
 )
+from app.reconciliation.ordering import AmendmentOrderError, confirm_amendment_order
 
 logger = logging.getLogger(__name__)
+
+
+class AmendmentOrderRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    amendment_order: int = Field(ge=1)
+
+
+async def _strict_json_body(request: Request) -> AmendmentOrderRequest:
+    content = await request.body()
+    try:
+        return AmendmentOrderRequest.model_validate_json(content, strict=True)
+    except ValidationError as exc:
+        errors = [{**error, "loc": ("body", *error["loc"])} for error in exc.errors()]
+        raise RequestValidationError(errors, body=content) from exc
+
+
+_AMENDMENT_ORDER_BODY = Depends(_strict_json_body)
 
 
 def _service_settings(api_settings: DocumentAPISettings) -> DocumentStorageSettings:
@@ -223,6 +243,58 @@ def create_document_router(settings: DocumentAPISettings) -> APIRouter:
                     tender_id, limit=limit, offset=offset
                 )
             ]
+
+    @router.put(
+        "/tenders/{tender_id}/documents/{document_id}/amendment-order",
+        response_model=DocumentResponse,
+        responses={
+            404: {"model": ErrorResponse},
+            409: {"model": ErrorResponse},
+            422: {"model": ErrorResponse},
+            503: {"model": ErrorResponse},
+        },
+        openapi_extra={
+            "requestBody": {
+                "required": True,
+                "content": {
+                    "application/json": {"schema": AmendmentOrderRequest.model_json_schema()}
+                },
+            }
+        },
+        summary="Confirm an amendment order",
+    )
+    def set_amendment_order(
+        tender_id: UUID,
+        document_id: UUID,
+        body: AmendmentOrderRequest = _AMENDMENT_ORDER_BODY,
+    ) -> DocumentResponse:
+        try:
+            with get_session_factory()() as session:
+                document = confirm_amendment_order(
+                    session,
+                    tender_id=tender_id,
+                    document_id=document_id,
+                    amendment_order=body.amendment_order,
+                )
+            return document_response(document)
+        except AmendmentOrderError as exc:
+            status = 404 if exc.code.endswith("not_found") else 409
+            messages = {
+                "tender_not_found": "Tender does not exist",
+                "document_not_found": "Document does not exist",
+                "document_not_amendment": "Document is not an amendment",
+                "amendment_order_already_confirmed": "Amendment order is already confirmed",
+                "amendment_order_precedes_applied_history": (
+                    "Amendment order precedes applied history"
+                ),
+                "amendment_order_taken": "Amendment order is already assigned",
+            }
+            raise APIError(status, exc.code, messages[exc.code]) from exc
+        except SQLAlchemyError as exc:
+            logger.exception("Amendment order persistence failed")
+            raise APIError(
+                503, "persistence_unavailable", "Could not confirm amendment order"
+            ) from exc
 
     @router.get(
         "/documents/{document_id}",

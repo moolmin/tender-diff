@@ -1,5 +1,7 @@
 import asyncio
+from datetime import date
 from threading import BoundedSemaphore, Event
+from uuid import uuid4
 
 import pytest
 from fastapi.testclient import TestClient
@@ -10,6 +12,7 @@ from app.api import router as api_router
 from app.api.config import DocumentAPISettings
 from app.api.security import DocumentAPIBoundary
 from app.documents.ingestion import DocumentIngestionStorageError
+from app.domain.models import DocumentKind, SourceDocument
 from app.main import create_app
 from app.parsing.service import ParseArtifactIntegrityError
 
@@ -46,6 +49,78 @@ def test_enabled_api_openapi_describes_multipart_and_parse_artifact_contracts() 
             "content"
         ]
     )
+
+
+def test_amendment_order_endpoint_has_strict_json_contract(monkeypatch) -> None:
+    application = create_app(DocumentAPISettings(enabled=True))
+    operation = application.openapi()["paths"][
+        "/api/tenders/{tender_id}/documents/{document_id}/amendment-order"
+    ]["put"]
+    assert operation["responses"]["200"]["content"]["application/json"]["schema"]["$ref"].endswith(
+        "/DocumentResponse"
+    )
+    assert {"404", "409", "422", "503"} <= operation["responses"].keys()
+
+    def unexpected_factory():
+        raise AssertionError("invalid bodies must be rejected before database access")
+
+    monkeypatch.setattr(api_router, "get_session_factory", unexpected_factory)
+    tender_id = "00000000-0000-4000-8000-000000000056"
+    document_id = "00000000-0000-4000-8000-000000000057"
+    invalid_bodies = (
+        '{"amendment_order":0}',
+        '{"amendment_order":-1}',
+        '{"amendment_order":"1"}',
+        '{"amendment_order":true}',
+        "{}",
+        '{"amendment_order":1,"extra":2}',
+        "not-json",
+    )
+    with TestClient(application, client=("127.0.0.1", 50000)) as client:
+        for content in invalid_bodies:
+            response = client.put(
+                f"/api/tenders/{tender_id}/documents/{document_id}/amendment-order",
+                headers={"host": "localhost:8000", "content-type": "application/json"},
+                content=content,
+            )
+            assert response.status_code == 422
+            assert response.json()["error"]["code"] == "validation_error"
+
+
+def test_amendment_order_endpoint_accepts_valid_strict_json(monkeypatch) -> None:
+    document = SourceDocument(
+        tender_id=uuid4(),
+        kind=DocumentKind.AMENDMENT,
+        filename="amendment.pdf",
+        content_sha256="a" * 64,
+        published_at=date(2026, 1, 1),
+    )
+
+    class SessionContext:
+        def __enter__(self):
+            return object()
+
+        def __exit__(self, *args):
+            return None
+
+    monkeypatch.setattr(api_router, "get_session_factory", lambda: lambda: SessionContext())
+    monkeypatch.setattr(
+        api_router,
+        "confirm_amendment_order",
+        lambda session, **kwargs: document.model_copy(
+            update={"amendment_order": kwargs["amendment_order"]}
+        ),
+    )
+    application = create_app(DocumentAPISettings(enabled=True))
+    with TestClient(application, client=("127.0.0.1", 50000)) as client:
+        response = client.put(
+            f"/api/tenders/{document.tender_id}/documents/{document.id}/amendment-order",
+            headers={"host": "localhost:8000"},
+            json={"amendment_order": 1},
+        )
+    assert response.status_code == 200
+    assert response.json()["amendment_order"] == 1
+    assert response.json()["id"] == str(document.id)
 
 
 def test_untrusted_browser_origin_is_rejected_before_upload_processing() -> None:

@@ -11,8 +11,11 @@ from sqlalchemy import delete, func, select, update
 from sqlalchemy.orm import Session, sessionmaker
 from test_reconciliation_operations import case as amendment_case
 
+from app.analysis import context as analysis_context
 from app.analysis.context import AnalysisContextError, load_analysis_context
 from app.api import analysis as analysis_api
+from app.api import reconciliation as reconciliation_api
+from app.api import router as document_api
 from app.api.config import DocumentAPISettings
 from app.db.models import ChangeRecordORM, SourceDocumentRecord, TenderStateRecord
 from app.db.repositories import (
@@ -70,6 +73,8 @@ pytestmark = pytest.mark.integration
 def _client(monkeypatch, engine):
     factory = sessionmaker(engine, class_=Session, expire_on_commit=False)
     monkeypatch.setattr(analysis_api, "get_session_factory", lambda: factory)
+    monkeypatch.setattr(reconciliation_api, "get_session_factory", lambda: factory)
+    monkeypatch.setattr(document_api, "get_session_factory", lambda: factory)
     return TestClient(
         create_app(DocumentAPISettings(enabled=True)),
         client=("127.0.0.1", 50000),
@@ -845,6 +850,64 @@ def test_analysis_api_rejects_invalid_selectors_and_sanitizes_history(migrated_s
                 "message": "The selected tender history is incomplete",
             }
         }
+
+
+def test_analysis_deleted_middle_state_reports_version_gap_as_broken_history(
+    migrated_schema, monkeypatch
+):
+    engine, _ = migrated_schema
+    tender_id = uuid4()
+    state_ids = (uuid4(), uuid4(), uuid4())
+    with Session(engine) as session, session.begin():
+        TenderRepository(session).add(
+            Tender(id=tender_id, title="State gap test", created_at=datetime.now(UTC))
+        )
+        session.add_all(
+            TenderStateRecord(id=state_id, tender_id=tender_id, version=version, as_of_order=0)
+            for version, state_id in enumerate(state_ids, start=1)
+        )
+    with Session(engine) as session, session.begin():
+        session.execute(delete(TenderStateRecord).where(TenderStateRecord.id == state_ids[1]))
+
+    with _client(monkeypatch, engine) as client:
+        response = client.post(
+            f"/api/tenders/{tender_id}/analysis",
+            headers={"host": "localhost:8000"},
+            json={"baseline_state_id": str(state_ids[0]), "target_state_id": str(state_ids[2])},
+        )
+
+    assert response.status_code == 409
+    assert response.json()["error"]["code"] == "broken_history"
+
+
+def test_analysis_missing_loaded_snapshot_maps_to_broken_history(migrated_schema, monkeypatch):
+    engine, _ = migrated_schema
+    data = _seed_case(monkeypatch, engine)
+    original_get = TenderStateRepository.get
+
+    def get_with_missing_snapshot(self, tender_id, version=None):
+        if tender_id == data["tender_id"] and version == data["baseline"].version:
+            return None
+        return original_get(self, tender_id, version)
+
+    monkeypatch.setattr(analysis_context.TenderStateRepository, "get", get_with_missing_snapshot)
+    with _client(monkeypatch, engine) as client:
+        response = client.post(
+            f"/api/tenders/{data['tender_id']}/analysis",
+            headers={"host": "localhost:8000"},
+            json={
+                "baseline_state_id": str(data["baseline"].id),
+                "target_state_id": str(data["target_two"].id),
+            },
+        )
+
+    assert response.status_code == 409
+    assert response.json() == {
+        "error": {
+            "code": "broken_history",
+            "message": "The selected tender history is incomplete",
+        }
+    }
 
 
 def test_analysis_api_snapshot_overlaps_supported_writes_and_fresh_request_sees_batch(

@@ -2,7 +2,7 @@
 
 import logging
 from datetime import datetime
-from typing import Literal
+from typing import Any, Literal
 from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, Request
@@ -16,6 +16,7 @@ from app.api.schemas import ErrorResponse
 from app.db.models import ReconciliationConflictRecord, TenderRecord
 from app.db.repositories import (
     EvidenceRepository,
+    PersistedDataIntegrityError,
     PersistedVerificationExecution,
     RepositoryIntegrityError,
     ReviewDecisionRepository,
@@ -26,6 +27,7 @@ from app.db.repositories import (
     VerificationExecutionRepository,
 )
 from app.db.session import get_session_factory
+from app.domain.models import ReviewIssue, TenderState
 from app.extraction.service import ProcurementExtractionService
 from app.parsing.service import DocumentParsingService
 from app.reconciliation import (
@@ -40,6 +42,7 @@ from app.reconciliation import (
     CoverageStatus,
     DocumentCoverage,
     MetadataApproval,
+    OperationResolution,
     OperationResolutionError,
     StateReference,
     apply_amendment,
@@ -51,7 +54,6 @@ from app.reconciliation import (
 )
 from app.verification import (
     HumanDecisionKind,
-    HumanReviewDecision,
     VerificationInputs,
     assess_semantics,
     evaluate_acceptance_policy,
@@ -59,6 +61,7 @@ from app.verification import (
     resolve_evidence,
 )
 from app.verification.models import EvidenceVerification
+from app.verification.policy import AcceptancePolicyResult, HumanReviewDecision
 
 logger = logging.getLogger(__name__)
 
@@ -124,6 +127,32 @@ class InitializedBaselineResponse(BaseModel):
 BaselineResponse = BaselineConflictResponse | InitializedBaselineResponse
 
 
+class VerificationExecutionResponse(BaseModel):
+    id: UUID
+    tender_id: UUID
+    verification: EvidenceVerification
+    policy: AcceptancePolicyResult
+
+
+class ReviewDecisionResponse(BaseModel):
+    id: UUID
+    tender_id: UUID
+    source_document_id: UUID
+    verification_execution_id: UUID
+    decision: HumanReviewDecision
+
+
+class ConflictResponseItem(BaseModel):
+    id: str
+    kind: str
+    status: Literal["open", "resolved"]
+    snapshot: dict[str, Any]
+
+
+class ConflictDecisionResponse(BaseModel):
+    status: Literal["recorded", "already_recorded"]
+
+
 def _json_body(model: type[BaseModel]):
     async def validate(request: Request):
         content = await request.body()
@@ -168,6 +197,7 @@ def create_reconciliation_router(settings) -> APIRouter:
     @router.post(
         "/verification-executions",
         status_code=201,
+        response_model=VerificationExecutionResponse,
         openapi_extra=_request_body_schema(VerifyRequest),
     )
     def verify(tender_id: UUID, request: VerifyRequest = _VERIFY_BODY):
@@ -208,6 +238,9 @@ def create_reconciliation_router(settings) -> APIRouter:
                 VerificationExecutionRepository(session).add(execution)
         except APIError:
             raise
+        except PersistedDataIntegrityError:
+            logger.exception("Persisted verification data integrity failure")
+            raise
         except RepositoryIntegrityError as exc:
             raise APIError(
                 409, "provenance_mismatch", "Verification provenance is invalid"
@@ -217,7 +250,9 @@ def create_reconciliation_router(settings) -> APIRouter:
             raise APIError(503, "persistence_unavailable", "Could not store verification") from exc
         return execution
 
-    @router.get("/verification-executions/{execution_id}")
+    @router.get(
+        "/verification-executions/{execution_id}", response_model=VerificationExecutionResponse
+    )
     def get_verification(tender_id: UUID, execution_id: UUID):
         try:
             with factory()() as session:
@@ -238,6 +273,7 @@ def create_reconciliation_router(settings) -> APIRouter:
     @router.post(
         "/verification-executions/{execution_id}/decisions",
         status_code=201,
+        response_model=ReviewDecisionResponse,
         openapi_extra=_request_body_schema(DecisionRequest),
     )
     def record_decision(
@@ -266,6 +302,9 @@ def create_reconciliation_router(settings) -> APIRouter:
                 result = ReviewDecisionRepository(session).get(tender_id, decision_id)
         except APIError:
             raise
+        except PersistedDataIntegrityError:
+            logger.exception("Persisted data integrity failure")
+            raise
         except ValueError as exc:
             raise APIError(
                 409, "decision_not_allowed", "Decision does not satisfy review policy"
@@ -277,7 +316,10 @@ def create_reconciliation_router(settings) -> APIRouter:
             ) from exc
         return result
 
-    @router.get("/verification-executions/{execution_id}/decisions")
+    @router.get(
+        "/verification-executions/{execution_id}/decisions",
+        response_model=list[ReviewDecisionResponse],
+    )
     def decision_history(tender_id: UUID, execution_id: UUID):
         try:
             with factory()() as session:
@@ -343,6 +385,9 @@ def create_reconciliation_router(settings) -> APIRouter:
                     revision_metadata=result.revision_metadata,
                 )
             return {"status": "initialized", "result": result}
+        except PersistedDataIntegrityError:
+            logger.exception("Persisted data integrity failure")
+            raise
         except ValueError as exc:
             logger.info("Baseline rejected: %s", type(exc).__name__)
             raise APIError(
@@ -370,6 +415,9 @@ def create_reconciliation_router(settings) -> APIRouter:
                     decisions=body.decisions,
                     preconditions=body.preconditions,
                 )
+        except PersistedDataIntegrityError:
+            logger.exception("Persisted data integrity failure")
+            raise
         except ValueError as exc:
             raise APIError(
                 409, "amendment_unresolved", "Amendment references are unresolved"
@@ -380,7 +428,11 @@ def create_reconciliation_router(settings) -> APIRouter:
         status = 200 if result.status in {BatchStatus.APPLIED, BatchStatus.ALREADY_APPLIED} else 409
         return _json_result(result, status)
 
-    @router.post("/amendments/resolve", openapi_extra=_request_body_schema(ResolveOperationRequest))
+    @router.post(
+        "/amendments/resolve",
+        response_model=OperationResolution,
+        openapi_extra=_request_body_schema(ResolveOperationRequest),
+    )
     def resolve_operation(tender_id: UUID, body: ResolveOperationRequest = _RESOLVE_BODY):
         try:
             with factory()() as session:
@@ -411,13 +463,16 @@ def create_reconciliation_router(settings) -> APIRouter:
             raise
         except OperationResolutionError as exc:
             raise APIError(409, "amendment_unresolved", "Amendment review is unresolved") from exc
+        except PersistedDataIntegrityError:
+            logger.exception("Persisted data integrity failure")
+            raise
         except ValueError as exc:
             raise APIError(409, "amendment_unresolved", "Amendment review is invalid") from exc
         except SQLAlchemyError as exc:
             logger.exception("Amendment resolution failed")
             raise APIError(503, "persistence_unavailable", "Could not resolve amendment") from exc
 
-    @router.get("/state")
+    @router.get("/state", response_model=TenderState)
     def current_state(tender_id: UUID):
         try:
             with factory()() as session:
@@ -435,7 +490,7 @@ def create_reconciliation_router(settings) -> APIRouter:
             raise APIError(404, "baseline_missing", "Tender has no initialized baseline")
         return state
 
-    @router.get("/history")
+    @router.get("/history", response_model=list[TenderState])
     def state_history(tender_id: UUID):
         try:
             with factory()() as session:
@@ -459,7 +514,7 @@ def create_reconciliation_router(settings) -> APIRouter:
                 503, "persistence_unavailable", "Could not retrieve tender history"
             ) from exc
 
-    @router.get("/conflicts")
+    @router.get("/conflicts", response_model=list[ConflictResponseItem])
     def conflicts(tender_id: UUID):
         try:
             with factory()() as session:
@@ -487,6 +542,7 @@ def create_reconciliation_router(settings) -> APIRouter:
 
     @router.post(
         "/conflicts/{conflict_id}/decisions",
+        response_model=ConflictDecisionResponse,
         openapi_extra=_request_body_schema(ConflictDecisionRequest),
     )
     def decide_conflict(
@@ -502,6 +558,9 @@ def create_reconciliation_router(settings) -> APIRouter:
             with factory()() as session:
                 outcome = resolve_conflict(session, tender_id=tender_id, review=body.review)
             return {"status": outcome}
+        except PersistedDataIntegrityError:
+            logger.exception("Persisted data integrity failure")
+            raise
         except ValueError as exc:
             raise APIError(
                 409, "conflict_unresolved", "Conflict decision is stale or invalid"
@@ -512,7 +571,7 @@ def create_reconciliation_router(settings) -> APIRouter:
                 503, "persistence_unavailable", "Could not store conflict decision"
             ) from exc
 
-    @router.get("/issues")
+    @router.get("/issues", response_model=list[ReviewIssue])
     def unresolved_issues(tender_id: UUID):
         try:
             with factory()() as session:
@@ -527,7 +586,7 @@ def create_reconciliation_router(settings) -> APIRouter:
                 503, "persistence_unavailable", "Could not retrieve review issues"
             ) from exc
 
-    @router.get("/coverage")
+    @router.get("/coverage", response_model=list[DocumentCoverage])
     def coverage(tender_id: UUID):
         try:
             with factory()() as session:

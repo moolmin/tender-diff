@@ -14,7 +14,7 @@ from typing import TYPE_CHECKING, Any
 from uuid import UUID, uuid4
 
 from pydantic import TypeAdapter, ValidationError
-from sqlalchemy import case, func, select
+from sqlalchemy import case, func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -80,6 +80,10 @@ class RepositoryIntegrityError(ValueError):
     """A persisted relationship cannot be represented by the requested domain value."""
 
 
+class PersistedDataIntegrityError(RepositoryIntegrityError):
+    """Stored data cannot be decoded or does not satisfy persisted invariants."""
+
+
 class DocumentRegistrationConflict(ValueError):
     """A source document conflicts with an existing logical document or tender slot."""
 
@@ -96,7 +100,7 @@ def _value_domain(value: Any) -> ProcurementValue:
     try:
         return _VALUE.validate_json(json.dumps(value))
     except ValidationError as exc:
-        raise RepositoryIntegrityError("Persisted procurement value is invalid") from exc
+        raise PersistedDataIntegrityError("Persisted procurement value is invalid") from exc
 
 
 def _tender_domain(row: TenderRecord) -> Tender:
@@ -170,6 +174,15 @@ class SourceDocumentRepository:
         self.session.flush()
 
     def register(self, document: SourceDocument) -> tuple[SourceDocument, bool]:
+        # Match confirmation's FOR UPDATE lock order to avoid insert-then-FK-lock deadlocks.
+        tender_id = self.session.scalar(
+            select(TenderRecord.id)
+            .where(TenderRecord.id == document.tender_id)
+            .with_for_update(read=True, key_share=True)
+        )
+        if tender_id is None:
+            raise MissingTenderError("Tender does not exist")
+
         existing = self._by_content_hash(document.tender_id, document.content_sha256)
         if existing is not None:
             return self._reuse_or_conflict(existing, document)
@@ -254,6 +267,26 @@ class SourceDocumentRepository:
         row = self.session.get(SourceDocumentRecord, document_id)
         return _document_domain(row) if row else None
 
+    def confirm_amendment_order(
+        self, tender_id: UUID, document_id: UUID, amendment_order: int
+    ) -> SourceDocument:
+        result = self.session.execute(
+            update(SourceDocumentRecord)
+            .where(
+                SourceDocumentRecord.id == document_id,
+                SourceDocumentRecord.tender_id == tender_id,
+                SourceDocumentRecord.kind == DocumentKind.AMENDMENT.value,
+                SourceDocumentRecord.amendment_order.is_(None),
+            )
+            .values(amendment_order=amendment_order)
+        )
+        if result.rowcount != 1:
+            raise PersistedDataIntegrityError("Amendment order update did not affect one document")
+        document = self.get(tender_id, document_id)
+        if document is None:
+            raise PersistedDataIntegrityError("Confirmed amendment document disappeared")
+        return document
+
     def list_for_tender(
         self, tender_id: UUID, *, limit: int = 20, offset: int = 0
     ) -> tuple[SourceDocument, ...]:
@@ -332,7 +365,7 @@ class DocumentParseRunRepository:
                 failure_code=row.failure_code,
             )
         except (ValidationError, ValueError) as exc:
-            raise RepositoryIntegrityError(
+            raise PersistedDataIntegrityError(
                 "Persisted parse run violates domain invariants"
             ) from exc
 
@@ -492,7 +525,7 @@ class FactRepository:
                 },
             )
         except ValidationError as exc:
-            raise RepositoryIntegrityError("Persisted extraction candidate is invalid") from exc
+            raise PersistedDataIntegrityError("Persisted extraction candidate is invalid") from exc
 
     def add_accepted(self, state_id: UUID, fact: AcceptedFact) -> None:
         # Validation precedes mutation; the savepoint also protects callers that catch errors.
@@ -698,7 +731,9 @@ class AmendmentRepository:
                 to_state_id=row.to_state_id,
             )
         except ValidationError as exc:
-            raise RepositoryIntegrityError("Persisted change violates domain invariants") from exc
+            raise PersistedDataIntegrityError(
+                "Persisted change violates domain invariants"
+            ) from exc
 
     def get_operation(self, tender_id: UUID, operation_id: UUID) -> AmendmentOperation | None:
         row = self.session.scalar(
@@ -745,7 +780,7 @@ class AmendmentRepository:
                 )
             return _OPERATION.validate_json(json.dumps(payload, default=str))
         except ValidationError as exc:
-            raise RepositoryIntegrityError("Persisted amendment operation is invalid") from exc
+            raise PersistedDataIntegrityError("Persisted amendment operation is invalid") from exc
 
 
 class ReviewIssueRepository:
@@ -832,7 +867,7 @@ class ReviewIssueRepository:
                 resolved_at=row.resolved_at,
             )
         except ValidationError as exc:
-            raise RepositoryIntegrityError("Persisted review issue is invalid") from exc
+            raise PersistedDataIntegrityError("Persisted review issue is invalid") from exc
 
 
 class TenderStateRepository:
@@ -1115,7 +1150,7 @@ class TenderStateRepository:
                 applied_change_ids=changes,
             )
         except ValidationError as exc:
-            raise RepositoryIntegrityError(
+            raise PersistedDataIntegrityError(
                 "Persisted tender state violates domain invariants"
             ) from exc
 
@@ -1152,7 +1187,7 @@ class TenderStateRepository:
                         json.dumps(raw)
                     )
                 except ValidationError as exc:
-                    raise RepositoryIntegrityError(
+                    raise PersistedDataIntegrityError(
                         "Persisted requirement metadata is invalid"
                     ) from exc
         return result
@@ -1353,8 +1388,7 @@ class VerificationExecutionRepository:
             verification = EvidenceVerification.model_validate_json(json.dumps(row.verification))
             policy = AcceptancePolicyResult.model_validate_json(json.dumps(row.policy))
         except (ValidationError, ValueError, TypeError) as exc:
-            raise RepositoryIntegrityError("Persisted verification snapshot is invalid") from exc
-        verification, policy = _verified_snapshot_values(verification, policy)
+            raise PersistedDataIntegrityError("Persisted verification snapshot is invalid") from exc
         inputs = verification.inputs
         if (
             row.source_document_id != inputs.source_document_id
@@ -1369,8 +1403,14 @@ class VerificationExecutionRepository:
             or row.parse_artifact_sha256
             != (inputs.parse_artifact.artifact_sha256 if inputs.parse_artifact else None)
         ):
-            raise RepositoryIntegrityError("Persisted verification provenance is inconsistent")
-        _validate_verification_parents(self.session, row.tender_id, verification)
+            raise PersistedDataIntegrityError("Persisted verification provenance is inconsistent")
+        try:
+            verification, policy = _verified_snapshot_values(verification, policy)
+            _validate_verification_parents(self.session, row.tender_id, verification)
+        except RepositoryIntegrityError as exc:
+            raise PersistedDataIntegrityError(
+                "Persisted verification data is inconsistent"
+            ) from exc
         return PersistedVerificationExecution(row.id, row.tender_id, verification, policy)
 
     def _insert(self, row: VerificationExecutionRecord, known_constraints: set[str]) -> None:
@@ -1482,13 +1522,59 @@ class ReviewDecisionRepository:
         )
         return tuple(self._domain(row) for row in rows)
 
+    def effective_amendment_blockers(
+        self, tender_id: UUID, inputs: VerificationInputs
+    ) -> tuple[UUID, ...]:
+        """Return effective blockers across executions sharing these exact inputs."""
+        executions = VerificationExecutionRepository(self.session).list_for_inputs(
+            tender_id, inputs
+        )
+        ids = tuple(item.id for item in executions)
+        if not ids:
+            return ()
+        rows = self.session.scalars(
+            select(ReviewDecisionRecord)
+            .where(
+                ReviewDecisionRecord.tender_id == tender_id,
+                ReviewDecisionRecord.verification_execution_id.in_(ids),
+            )
+            .order_by(
+                ReviewDecisionRecord.verification_execution_id,
+                ReviewDecisionRecord.decision_order.nulls_first(),
+                ReviewDecisionRecord.id,
+            )
+        ).all()
+        by_execution: dict[UUID, list[ReviewDecisionRecord]] = {}
+        for row in rows:
+            self._domain(row)
+            by_execution.setdefault(row.verification_execution_id, []).append(row)
+        blocking = []
+        # Unordered legacy rows and an effective stored accept are readable but
+        # unresolvable histories; callers fail closed. Undecodable rows stay
+        # PersistedDataIntegrityError so they surface as corruption.
+        for history in by_execution.values():
+            ordered = [row for row in history if row.decision_order is not None]
+            if not ordered:
+                raise RepositoryIntegrityError("Review decision history has no ordering")
+            greatest = max(row.decision_order for row in ordered)
+            effective = [row for row in ordered if row.decision_order == greatest]
+            if len(effective) != 1:
+                raise RepositoryIntegrityError("Review decision history ordering is ambiguous")
+            selected = self._domain(effective[0])
+            kind = selected.decision.decision.value
+            if kind == "accept":
+                raise RepositoryIntegrityError("Amendment review history contains an acceptance")
+            if kind in {"reject", "defer"}:
+                blocking.append(selected.id)
+        return tuple(sorted(blocking))
+
     def _domain(self, row: ReviewDecisionRecord) -> PersistedReviewDecision:
         from app.verification.policy import HumanReviewDecision
 
         try:
             decision = HumanReviewDecision.model_validate_json(json.dumps(row.decision))
         except (ValidationError, ValueError, TypeError) as exc:
-            raise RepositoryIntegrityError("Persisted review decision is invalid") from exc
+            raise PersistedDataIntegrityError("Persisted review decision is invalid") from exc
         execution = VerificationExecutionRepository(self.session).get(
             row.tender_id, row.verification_execution_id
         )
@@ -1498,7 +1584,9 @@ class ReviewDecisionRepository:
             or decision.verification != execution.verification
             or decision.policy != execution.policy
         ):
-            raise RepositoryIntegrityError("Persisted review decision provenance is inconsistent")
+            raise PersistedDataIntegrityError(
+                "Persisted review decision provenance is inconsistent"
+            )
         return PersistedReviewDecision(
             row.id,
             row.tender_id,

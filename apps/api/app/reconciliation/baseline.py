@@ -16,6 +16,7 @@ from app.db.models import (
 )
 from app.db.repositories import (
     ExtractionRunRepository,
+    PersistedDataIntegrityError,
     ReviewDecisionRepository,
     SourceDocumentRepository,
     VerificationExecutionRepository,
@@ -234,6 +235,8 @@ def build_baseline(
             decision = ReviewDecisionRepository(session).require_effective_acceptance(
                 request.tender_id, accepted.verification_id, accepted.decision_id
             )
+        except PersistedDataIntegrityError:
+            raise
         except ValueError as exc:
             raise BaselineError("acceptance_invalid") from exc
         if execution is None or decision is None:
