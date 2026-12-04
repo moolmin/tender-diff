@@ -224,19 +224,24 @@ describe('create and workspace (F2–F6)', () => {
     expect(screen.getByLabelText('Title')).toHaveValue('');
   });
 
-  it('fetches direct workspace routes and shows truthful placeholder tabs', async () => {
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json(tender)));
+  it('fetches direct workspace routes and renders the Documents workspace', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((input: RequestInfo | URL) =>
+        String(input) === `/api/tenders/${tender.id}`
+          ? Promise.resolve(Response.json(tender))
+          : Promise.resolve(Response.json([])),
+      ),
+    );
     renderApp(`/tenders/${tender.id}/documents`);
-    expect(await screen.findByText('Documents is not available yet')).toBeInTheDocument();
+    expect(await screen.findByText('No documents registered')).toBeInTheDocument();
     expect(fetch).toHaveBeenCalledWith(`/api/tenders/${tender.id}`, expect.anything());
     expect(screen.getByRole('link', { name: 'Documents' })).toHaveAttribute('aria-current', 'page');
     const breadcrumb = screen.getByRole('navigation', { name: 'Breadcrumb' });
     expect(within(breadcrumb).getByRole('link', { name: 'Tenders' })).not.toHaveAttribute(
       'aria-current',
     );
-    expect(
-      screen.queryByRole('button', { name: /upload|verify|apply|review/i }),
-    ).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /register document/i })).toBeInTheDocument();
   });
 
   it.each([`/tenders/${tender.id.toUpperCase()}`, `/tenders/${tender.id.toUpperCase()}/`])(

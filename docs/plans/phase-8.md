@@ -75,7 +75,7 @@ The following routes are mounted only when `DOCUMENT_API_ENABLED=true`. Otherwis
 | Tender create / list / get | none; the repository has `add` and `get`, but no list | **G1** (8.1) |
 | Document upload, list, get | `POST /api/tenders/{id}/documents` (multipart; 201 new, 200 idempotent reuse), `GET /api/tenders/{id}/documents`, `GET /api/documents/{id}` | ready |
 | Amendment order | `PUT /api/tenders/{id}/documents/{doc}/amendment-order` (same value is accepted again; changing it returns 409) | ready |
-| Source PDF access | none | **G3** (8.2) |
+| Source PDF access | `GET /api/documents/{id}/content` (added in 8.2) | **G3** shipped (8.2) |
 | Parse runs | `POST/GET /api/documents/{id}/parse-runs`, `GET /api/parse-runs/{id}`, `/artifact` (synchronous; a failed outcome is still a recorded run) | ready |
 | Extraction runs | `POST/GET /api/documents/{id}/extraction-runs`, `GET /api/extraction-runs/{id}`, `/artifact` | ready; requires `DOCUMENT_API_EXTRACTION_ENABLED=true` and LLM configuration (otherwise 503 `extraction_disabled`) |
 | Verification | `POST /api/tenders/{id}/verification-executions` (one candidate per call, with complete `VerificationInputs`), `GET …/{execution_id}` | no list endpoint: **G4** (8.3) |
@@ -238,6 +238,14 @@ Shared requirements for every milestone:
 **Validation.** G3 integrity and boundary tests. Browser: upload a synthetic PDF, refresh, and see the history persist; open the PDF natively.
 
 **Commit.** `feat(documents): add document registration and processing`.
+
+**Status: accepted.** Delivered as specified, with these recorded decisions:
+
+- G3 reads the blob once into memory (at most the 25 MiB PDF bound plus one byte) and serves exactly the bytes whose SHA-256 matched `content_sha256`, so the served bytes cannot diverge from the verified bytes. Source documents store no size column, so size is bounded by the configured PDF limit, and exact length follows from the digest. No migration.
+- Errors: `404 document_not_found`, `409 source_unavailable` (missing blob), `409 source_integrity_failed` (digest or size), sanitized `500 storage_failure`. Responses use bare `Content-Disposition: inline` (no user-supplied filename in headers), `nosniff`, and `no-store`, with no Range, ETag, or caching. GET `/api/documents/*/content` shares the capacity gate; HEAD is unsupported (405).
+- The browser opens the endpoint in a new tab through the Vite proxy; `documentContentUrl(id, page)` reserves `#page=N` for later evidence navigation. A failure is shown as the API's JSON error in that tab; the UI never claims the PDF opened.
+- One workspace-wide lock serializes upload, parse, extraction, amendment-order confirmation, and artifact loads across documents. Selection is URL-owned (`?document=`). Parse history (ascending from the API) is displayed newest first. Extraction-disabled is learned only from `503 extraction_disabled`. An interrupted request reports an unknown outcome and refetches authoritative history before the action is re-enabled.
+- Validation: real-browser checks used the actual API and PostgreSQL. A live provider call was not made. The extraction-success presentation was exercised with the existing `FakeExtractionProvider` through the real service, and the provider-not-configured path was exercised live.
 
 ### 8.3 — Verification outcomes and evidence inspector (high)
 

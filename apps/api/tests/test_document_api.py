@@ -1,4 +1,5 @@
 import asyncio
+import io
 from datetime import date
 from threading import BoundedSemaphore, Event
 from uuid import uuid4
@@ -12,9 +13,34 @@ from app.api import router as api_router
 from app.api.config import DocumentAPISettings
 from app.api.security import DocumentAPIBoundary
 from app.documents.ingestion import DocumentIngestionStorageError
+from app.documents.storage import (
+    BlobIntegrityError,
+    BlobNotFoundError,
+    LocalBlobStorage,
+)
 from app.domain.models import DocumentKind, SourceDocument
 from app.main import create_app
 from app.parsing.service import ParseArtifactIntegrityError
+
+
+class _SessionContext:
+    def __enter__(self):
+        return object()
+
+    def __exit__(self, *args):
+        return None
+
+
+def _install_document_lookup(monkeypatch, document):
+    class Repository:
+        def __init__(self, session):
+            pass
+
+        def get_by_id(self, document_id):
+            return document if document and document.id == document_id else None
+
+    monkeypatch.setattr(api_router, "get_session_factory", lambda: lambda: _SessionContext())
+    monkeypatch.setattr(api_router, "SourceDocumentRepository", Repository)
 
 
 def test_document_routes_are_opt_in_and_health_stays_available() -> None:
@@ -339,6 +365,230 @@ def test_capacity_waits_for_blocking_work_after_asgi_cancellation() -> None:
         capacity.release()
 
     asyncio.run(exercise())
+
+
+def test_source_content_serves_only_verified_registered_bytes(tmp_path, monkeypatch) -> None:
+    import hashlib
+
+    from app.documents.storage import LocalBlobStorage
+
+    content = b"%PDF-1.7\nregistered source\n"
+    storage = LocalBlobStorage(tmp_path)
+    blob = storage.store(io.BytesIO(content), max_bytes=100)
+    document = SourceDocument(
+        tender_id=uuid4(),
+        kind=DocumentKind.ORIGINAL,
+        filename="source.pdf",
+        content_sha256=blob.sha256,
+    )
+    _install_document_lookup(monkeypatch, document)
+    monkeypatch.setattr(api_router, "_storage", lambda: storage)
+    with TestClient(
+        create_app(DocumentAPISettings(enabled=True)), client=("127.0.0.1", 50000)
+    ) as client:
+        response = client.get(
+            f"/api/documents/{document.id}/content", headers={"host": "localhost:8000"}
+        )
+    assert response.status_code == 200
+    assert response.content == content
+    assert hashlib.sha256(response.content).hexdigest() == document.content_sha256
+    assert response.headers["content-type"] == "application/pdf"
+    assert response.headers["content-disposition"] == "inline"
+    assert response.headers["x-content-type-options"] == "nosniff"
+    assert response.headers["cache-control"] == "no-store"
+    assert "etag" not in response.headers and "accept-ranges" not in response.headers
+
+
+@pytest.mark.parametrize(
+    "replacement",
+    [b"X" * 12, b"short", b"source bytes extended", b"X" * (25 * 1024 * 1024 + 1)],
+)
+def test_source_content_integrity_failures_never_return_pdf(
+    tmp_path, monkeypatch, replacement
+) -> None:
+    import hashlib
+
+    original = b"source bytes"
+    digest = hashlib.sha256(original).hexdigest()
+    root = tmp_path
+    path = root / "blobs" / digest[:2] / digest[2:4] / digest
+    path.parent.mkdir(parents=True)
+    path.write_bytes(replacement)
+    document = SourceDocument(
+        tender_id=uuid4(), kind=DocumentKind.ORIGINAL, filename="x.pdf", content_sha256=digest
+    )
+    _install_document_lookup(monkeypatch, document)
+    monkeypatch.setattr(api_router, "_storage", lambda: LocalBlobStorage(root))
+    with TestClient(
+        create_app(DocumentAPISettings(enabled=True)), client=("127.0.0.1", 50000)
+    ) as client:
+        response = client.get(
+            f"/api/documents/{document.id}/content", headers={"host": "localhost:8000"}
+        )
+    assert response.status_code == 409
+    assert response.json()["error"]["code"] == "source_integrity_failed"
+    assert replacement not in response.content
+    assert str(root).encode() not in response.content
+
+
+def test_source_content_missing_unknown_malformed_and_disabled(monkeypatch) -> None:
+    touched = []
+    _install_document_lookup(monkeypatch, None)
+
+    class MissingStorage:
+        def read_verified(self, *_args, **_kwargs):
+            touched.append("storage")
+            raise BlobNotFoundError("missing")
+
+    monkeypatch.setattr(api_router, "_storage", MissingStorage)
+    app = create_app(DocumentAPISettings(enabled=True))
+    with TestClient(app, client=("127.0.0.1", 50000)) as client:
+        unknown = client.get(
+            "/api/documents/00000000-0000-4000-8000-000000000001/content",
+            headers={"host": "localhost"},
+        )
+        missing_id = str(uuid4())
+        monkeypatch.setattr(
+            api_router,
+            "SourceDocumentRepository",
+            lambda _session: type(
+                "Repo",
+                (),
+                {
+                    "get_by_id": lambda _, _id: SourceDocument(
+                        tender_id=uuid4(),
+                        kind=DocumentKind.ORIGINAL,
+                        filename="x.pdf",
+                        content_sha256="b" * 64,
+                    )
+                },
+            )(),
+        )
+        missing = client.get(f"/api/documents/{missing_id}/content", headers={"host": "localhost"})
+        malformed = client.get("/api/documents/not-a-uuid/content", headers={"host": "localhost"})
+        bad_host = client.get(
+            "/api/documents/00000000-0000-4000-8000-000000000001/content",
+            headers={"host": "external.test"},
+        )
+    assert unknown.status_code == 404 and unknown.json()["error"]["code"] == "document_not_found"
+    assert missing.status_code == 409 and missing.json()["error"]["code"] == "source_unavailable"
+    assert malformed.status_code == 422 and malformed.json()["error"]["code"] == "validation_error"
+    assert (
+        bad_host.status_code == 403 and bad_host.json()["error"]["code"] == "local_access_required"
+    )
+    assert touched == ["storage"]
+    with TestClient(
+        create_app(DocumentAPISettings(enabled=False)), client=("127.0.0.1", 50000)
+    ) as client:
+        disabled = client.get(
+            "/api/documents/00000000-0000-4000-8000-000000000001/content",
+            headers={"host": "localhost"},
+        )
+    assert disabled.status_code == 404 and disabled.json()["error"]["code"] == "http_error"
+
+
+def test_source_content_unknown_and_bad_boundary_do_not_touch_storage_or_nonlocal_client(
+    monkeypatch,
+) -> None:
+    touched = []
+
+    class Repository:
+        def __init__(self, _session):
+            touched.append("repository")
+
+        def get_by_id(self, _document_id):
+            return None
+
+    monkeypatch.setattr(api_router, "get_session_factory", lambda: lambda: _SessionContext())
+    monkeypatch.setattr(api_router, "SourceDocumentRepository", Repository)
+    monkeypatch.setattr(api_router, "_storage", lambda: touched.append("storage"))
+    app = create_app(DocumentAPISettings(enabled=True))
+    with TestClient(app, client=("127.0.0.1", 50000)) as client:
+        bad_host = client.get(
+            "/api/documents/00000000-0000-4000-8000-000000000001/content",
+            headers={"host": "external.test"},
+        )
+        malformed = client.get("/api/documents/not-a-uuid/content", headers={"host": "localhost"})
+        assert touched == []
+    with TestClient(app, client=("192.0.2.1", 50000)) as nonlocal_client:
+        nonlocal_response = nonlocal_client.get(
+            "/api/documents/00000000-0000-4000-8000-000000000001/content",
+            headers={"host": "localhost"},
+        )
+        assert touched == []
+    with TestClient(app, client=("127.0.0.1", 50000)) as client:
+        unknown = client.get(
+            "/api/documents/00000000-0000-4000-8000-000000000001/content",
+            headers={"host": "localhost"},
+        )
+    assert unknown.status_code == 404
+    assert bad_host.status_code == 403
+    assert nonlocal_response.status_code == 403
+    assert malformed.status_code == 422
+    assert touched == ["repository"]
+
+
+def test_source_content_capacity_gate_and_releases_capacity_after_each_result(monkeypatch) -> None:
+    from app.main import BoundedSemaphore
+
+    capacity = BoundedSemaphore(1)
+    document = SourceDocument(
+        tender_id=uuid4(), kind=DocumentKind.ORIGINAL, filename="x.pdf", content_sha256="a" * 64
+    )
+    _install_document_lookup(monkeypatch, document)
+    monkeypatch.setattr("app.main.BoundedSemaphore", lambda _: capacity)
+    outcomes = iter(
+        [
+            b"ok",
+            BlobIntegrityError("corrupt"),
+            OSError("private path"),
+            RuntimeError("private details"),
+        ]
+    )
+
+    class Storage:
+        def read_verified(self, *_args, **_kwargs):
+            result = next(outcomes)
+            if isinstance(result, Exception):
+                raise result
+            return result
+
+    monkeypatch.setattr(api_router, "_storage", Storage)
+    app = create_app(DocumentAPISettings(enabled=True))
+    capacity.acquire()
+    with TestClient(app, client=("127.0.0.1", 50000)) as client:
+        path = f"/api/documents/{document.id}/content"
+        headers = {"host": "localhost:8000"}
+        rejected = client.get(path, headers=headers)
+        assert (
+            rejected.status_code == 503
+            and rejected.json()["error"]["code"] == "processing_capacity_exhausted"
+        )
+        assert client.get(f"/api/documents/{document.id}", headers=headers).status_code == 200
+        capacity.release()
+        success = client.get(path, headers=headers)
+        assert success.status_code == 200 and success.content == b"ok"
+        assert capacity.acquire(blocking=False)
+        capacity.release()
+        for expected in (409, 500, 500):
+            failure = client.get(path, headers=headers)
+            assert failure.status_code == expected
+            assert b"private" not in failure.content
+            assert capacity.acquire(blocking=False)
+            capacity.release()
+
+
+def test_content_route_openapi_and_head_behavior(monkeypatch) -> None:
+    app = create_app(DocumentAPISettings(enabled=True))
+    operation = app.openapi()["paths"]["/api/documents/{document_id}/content"]["get"]
+    assert "application/pdf" in operation["responses"]["200"]["content"]
+    assert {"404", "409", "422", "500", "503"} <= operation["responses"].keys()
+    with TestClient(app, client=("127.0.0.1", 50000)) as client:
+        response = client.head(
+            "/api/documents/00000000-0000-4000-8000-000000000001/content",
+            headers={"host": "localhost:8000"},
+        )
+    assert response.status_code == 405
 
 
 def test_capacity_is_held_until_artifact_response_delivery_finishes() -> None:

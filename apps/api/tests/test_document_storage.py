@@ -76,6 +76,78 @@ def test_open_rejects_corrupted_content_before_exposing_it(tmp_path: Path) -> No
         storage.open(metadata.sha256)
 
 
+def test_read_verified_returns_hashed_bytes_and_closes_handle_on_every_path(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    storage = LocalBlobStorage(tmp_path)
+    content = b"verified PDF"
+    digest = hashlib.sha256(content).hexdigest()
+    storage.store(io.BytesIO(content), max_bytes=100)
+
+    assert storage.read_verified(digest, max_bytes=100) == content
+    assert hashlib.sha256(storage.read_verified(digest, max_bytes=100)).hexdigest() == digest
+
+    oversized = LocalBlobStorage(tmp_path / "oversized")
+    oversized_digest = hashlib.sha256(b"12345").hexdigest()
+    oversized.store(io.BytesIO(b"12345"), max_bytes=10)
+    with pytest.raises(BlobSizeLimitError):
+        oversized.read_verified(oversized_digest, max_bytes=4)
+
+    path = _blob_path(tmp_path, digest)
+    path.write_bytes(b"different")
+    with pytest.raises(BlobIntegrityError):
+        storage.read_verified(digest, max_bytes=100)
+    with pytest.raises(BlobNotFoundError):
+        storage.read_verified("0" * 64, max_bytes=100)
+    for invalid in ("../" + "0" * 61, "A" * 64, "0" * 63):
+        with pytest.raises(InvalidDigestError):
+            storage.read_verified(invalid, max_bytes=100)
+    for invalid in (0, -1, True):
+        with pytest.raises(ValueError, match="positive integer"):
+            storage.read_verified(digest, max_bytes=invalid)
+
+    opened = []
+    real_open = Path.open
+
+    class TrackingFile:
+        def __init__(self, wrapped):
+            self.wrapped = wrapped
+            self.read_sizes = []
+
+        def __enter__(self):
+            opened.append(self)
+            return self
+
+        def read(self, size):
+            self.read_sizes.append(size)
+            return self.wrapped.read(size)
+
+        def __exit__(self, *args):
+            self.wrapped.close()
+
+        @property
+        def closed(self):
+            return self.wrapped.closed
+
+    monkeypatch.setattr(
+        Path, "open", lambda path, *args, **kwargs: TrackingFile(real_open(path, *args, **kwargs))
+    )
+    with pytest.raises(BlobSizeLimitError):
+        oversized.read_verified(oversized_digest, max_bytes=4)
+    assert opened[-1].read_sizes == [5]
+    assert opened[-1].closed
+    with real_open(path, "wb") as stored:
+        stored.write(content)
+    assert storage.read_verified(digest, max_bytes=100) == content
+    assert opened[-1].read_sizes == [101]
+    assert opened[-1].closed
+    with real_open(path, "wb") as stored:
+        stored.write(b"different")
+    with pytest.raises(BlobIntegrityError):
+        storage.read_verified(digest, max_bytes=100)
+    assert opened[-1].closed
+
+
 def test_store_reads_in_bounded_chunks_and_leaves_stream_open(tmp_path: Path) -> None:
     class RecordingStream(io.BytesIO):
         requests: list[int]

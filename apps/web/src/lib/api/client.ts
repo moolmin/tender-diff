@@ -9,7 +9,10 @@ export class ApiError extends Error {
   }
 }
 
-export async function apiFetch<T>(path: string, init: RequestInit = {}): Promise<T> {
+export async function apiFetchWithStatus<T>(
+  path: string,
+  init: RequestInit = {},
+): Promise<{ status: number; data: T }> {
   let response: Response;
   try {
     response = await fetch(path, {
@@ -37,5 +40,9 @@ export async function apiFetch<T>(path: string, init: RequestInit = {}): Promise
     }
     throw new ApiError(response.status, 'http_error', 'The request was rejected.');
   }
-  return body as T;
+  return { status: response.status, data: body as T };
+}
+
+export async function apiFetch<T>(path: string, init: RequestInit = {}): Promise<T> {
+  return (await apiFetchWithStatus<T>(path, init)).data;
 }

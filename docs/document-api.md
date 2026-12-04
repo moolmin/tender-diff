@@ -2,6 +2,17 @@
 
 The document API exposes validated PDF ingestion, parsing, history, and verified artifact retrieval. Upload and parsing are separate operations: uploading a document never starts parsing. The API is disabled unless explicitly enabled.
 
+`GET /api/documents/{document_id}/content` returns the registered source as inline
+`application/pdf` only after verifying its stored bytes against `content_sha256`. It is a
+bounded, in-memory read (maximum 25 MiB), with `X-Content-Type-Options: nosniff` and
+`Cache-Control: no-store`; it does not support Range requests or caching. A missing blob returns
+`409 source_unavailable`; altered, truncated, extended, or oversized content returns
+`409 source_integrity_failed`. Unknown documents return `404 document_not_found`, invalid UUIDs
+return `422 validation_error`, and storage failures return sanitized `500 storage_failure`.
+The route uses the same loopback Host/client boundary as other document endpoints and shares
+the process-local capacity gate with upload and processing operations; overload returns
+`503 processing_capacity_exhausted`. `HEAD` is unsupported.
+
 ## Start a local instance
 
 Copy the example environment file if needed, set local PostgreSQL credentials in `.env`, and start the database:

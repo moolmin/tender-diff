@@ -50,6 +50,11 @@ class DocumentAPIBoundary:
             or (scope["method"] == "POST" and scope["path"].endswith("/extraction-runs"))
             or (scope["method"] == "POST" and scope["path"].endswith("/verification-executions"))
             or (scope["method"] == "GET" and scope["path"].endswith("/artifact"))
+            or (
+                scope["method"] == "GET"
+                and scope["path"].startswith("/api/documents/")
+                and scope["path"].endswith("/content")
+            )
         )
         if not expensive:
             await self.app(scope, receive, send)

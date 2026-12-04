@@ -1,0 +1,53 @@
+{
+  "normalization": {
+    "document_kind": "original",
+    "instructions": [],
+    "metadata": [],
+    "proposals": [],
+    "requirements": [
+      {
+        "candidate": {
+          "category": "financial_requirement",
+          "evidence": [
+            {
+              "page_number": 1,
+              "quote": "Bid amount: 1,250,000.00",
+              "section_hint": null,
+              "table_context": null
+            }
+          ],
+          "extracted_value": "1,250,000.00",
+          "issue": null,
+          "name": "Bid amount",
+          "status": "extracted"
+        },
+        "value": { "reason": "currency_not_stated", "status": "ambiguous", "value": null }
+      }
+    ],
+    "source_document_id": "c909d003-abac-47c7-ab31-05c5fd44bc0d",
+    "source_sha256": "f13b4505b51b028cef5e72197e4bb82a3923e323f6c8d9af780d3567d7cf9b3e",
+    "version": "procurement-values-v1"
+  },
+  "output": {
+    "document_kind": "original",
+    "metadata": [],
+    "requirements": [
+      {
+        "category": "financial_requirement",
+        "evidence": [
+          {
+            "page_number": 1,
+            "quote": "Bid amount: 1,250,000.00",
+            "section_hint": null,
+            "table_context": null
+          }
+        ],
+        "extracted_value": "1,250,000.00",
+        "issue": null,
+        "name": "Bid amount",
+        "status": "extracted"
+      }
+    ]
+  },
+  "schema_version": "1"
+}
