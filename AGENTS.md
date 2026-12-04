@@ -81,7 +81,7 @@ Use `.local/` for private documents, credentials, and local experiment output. K
 - Develop each roadmap phase on its own phase-based branch, then integrate the completed phase into `main` while preserving its meaningful individual commits.
 - Use pull requests to review and integrate phase work when useful; they are optional for trivial changes. Describe the change and report only validation that was actually run, including its result.
 - Use meaningful semantic version tags for releases.
-- Do not commit, push, tag, or publish without explicit authorization.
+- Workflow guidance and skills never grant commit authorization. Commit only with explicit authorization in the current task or applicable existing authorization; never add AI co-author trailers. Push, merge, tag, publish, branch changes outside the task, and destructive Git operations need separate authorization.
 
 ## Agent skills
 
@@ -89,7 +89,7 @@ Add repository-specific skills under `.agents/skills/<skill-name>/SKILL.md` only
 
 For frontend implementation, refactoring, or UI review, follow [the frontend development skill](.agents/skills/frontend-development/SKILL.md).
 
-For phase planning and authorized sequential milestone execution, follow [the milestone development skill](.agents/skills/milestone-development/SKILL.md), the relevant phase plan, and the project agents in `.codex/agents/`. The main session coordinates review, validation, roadmap updates, and explicitly authorized Git checkpoints.
+For phase planning and authorized milestone execution, follow [the milestone development skill](.agents/skills/milestone-development/SKILL.md), the relevant phase plan, and the project agents in `.codex/agents/`. The supervisor coordinates review, validation, roadmap updates, and explicitly authorized Git checkpoints; it may be an agent session or a human and may work standalone or delegate.
 
 ## Roadmap Maintenance
 
