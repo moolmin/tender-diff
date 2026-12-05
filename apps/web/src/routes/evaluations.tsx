@@ -9,7 +9,7 @@ function EvaluationsPage() {
     <PageContainer>
       <PageHeader
         title="Evaluations"
-        description="Datasets and runs for extraction and reconciliation."
+        description="Evaluate TenderDiff's evidence-first approach against an LLM-only baseline."
       />
       <section
         className={cn(

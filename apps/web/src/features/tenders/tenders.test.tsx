@@ -77,6 +77,18 @@ describe('tender list (F1)', () => {
     expect(screen.queryByRole('navigation', { name: 'Breadcrumb' })).not.toBeInTheDocument();
   });
 
+  it('explains the page from an info icon beside the title', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json([])));
+    const user = userEvent.setup();
+    renderApp('/evaluations');
+    await screen.findByRole('heading', { name: 'Evaluations' });
+    expect(screen.queryByText(/LLM-only baseline/)).not.toBeInTheDocument();
+    await user.hover(screen.getByRole('button', { name: 'About Evaluations' }));
+    expect(await screen.findByRole('tooltip')).toHaveTextContent(
+      "Evaluate TenderDiff's evidence-first approach against an LLM-only baseline.",
+    );
+  });
+
   it('shows loading then API-backed tender rows', async () => {
     let resolve!: (value: Response) => void;
     vi.stubGlobal(
@@ -153,6 +165,7 @@ describe('tender list (F1)', () => {
     expect(await screen.findByText('3 tenders')).toBeInTheDocument();
     expect(router.state.location.search).toEqual({});
     expect(screen.getByRole('button', { name: 'Filter' })).toBeInTheDocument();
+    expect(screen.queryByRole('group', { name: 'Filter by status' })).not.toBeInTheDocument();
   });
 
   it('restores a status filter from the URL and clears it from the empty state', async () => {

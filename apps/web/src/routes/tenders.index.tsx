@@ -46,7 +46,11 @@ function TendersPage() {
   const hasMoreTenders = tenders.hasNextPage;
   return (
     <PageContainer>
-      <PageHeader title="Tenders" actions={<CreateTenderDialog />} />
+      <PageHeader
+        title="Tenders"
+        description="Manage procurement opportunities, track amendments, and review evidence-backed changes."
+        actions={<CreateTenderDialog />}
+      />
       {tenders.isPending ? (
         <div aria-label="Loading tenders">
           <Skeleton className="mb-4 h-8 w-full sm:w-80" />

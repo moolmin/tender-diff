@@ -114,6 +114,7 @@ export function TenderList({
   onSortChange,
   onStatusesChange,
 }: TenderListProps) {
+  const [filterOpen, setFilterOpen] = useState(false);
   const rows = visibleTenders(tenders, query, sort, statuses);
   const noun = (count: number) => (count === 1 ? 'tender' : 'tenders');
   const filtered = !!query.trim() || statuses.length > 0;
@@ -162,7 +163,7 @@ export function TenderList({
           </p>
           {/* Status is the only filter dimension, so the button itself shows the active
               condition instead of adding a separate chip row. */}
-          <Popover>
+          <Popover open={filterOpen} onOpenChange={setFilterOpen}>
             <PopoverTrigger asChild>
               <Button
                 variant="ghost"
@@ -189,7 +190,10 @@ export function TenderList({
                   <Button
                     variant="ghost"
                     size="sm"
-                    onClick={() => onStatusesChange([])}
+                    onClick={() => {
+                      onStatusesChange([]);
+                      setFilterOpen(false);
+                    }}
                     className="h-6 px-1.5 text-xs text-muted-foreground"
                   >
                     Clear
