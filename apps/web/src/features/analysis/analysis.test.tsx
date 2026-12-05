@@ -635,6 +635,19 @@ describe('analysis and changes workspace', () => {
     ).toHaveLength(2);
     expect(screen.queryByText(/./, { selector: 'mark' })).not.toBeInTheDocument();
   });
+  it('says so when source excerpts cannot be loaded', async () => {
+    setup(changes(`?from=${s1}&to=${s2}`), (url, init) =>
+      url.includes('/evidence/excerpts?')
+        ? Response.json(
+            { code: 'processing_capacity_exhausted', message: 'Document processing is busy' },
+            { status: 503 },
+          )
+        : defaults(url, init),
+    );
+    expect(
+      await screen.findByText(/Earlier · v1 source excerpts could not be loaded/),
+    ).toBeInTheDocument();
+  });
   it('groups the change summary by category and moves focus to the selected change', async () => {
     setup(changes(`?from=${s1}&to=${s2}`));
     const summary = await screen.findByRole('complementary', { name: 'Change summary' });

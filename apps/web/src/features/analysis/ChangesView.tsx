@@ -393,7 +393,10 @@ function Excerpts({
 }) {
   if (!ids.length) return null;
   if (query.isPending) return <Skeleton className="h-16 w-full" />;
-  if (!query.data) return null;
+  if (!query.data)
+    return (
+      <Note>{label} source excerpts could not be loaded. The stored quotes are unchanged.</Note>
+    );
   const items = ids
     .map((id) => query.data.items.find((item) => item.evidence.id === id))
     .filter((item) => !!item);

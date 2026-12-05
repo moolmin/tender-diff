@@ -121,23 +121,23 @@ export async function getEvidenceExcerpts(
   t: string,
   ids: string[],
 ): Promise<{ items: EvidenceExcerpt[]; missing_ids: string[] }> {
-  const results = await Promise.all(
-    chunks(ids).map(async (group) => {
-      const data: unknown = await apiFetch(`${base(t)}/evidence/excerpts?${idsQuery(group)}`);
-      if (
-        !record(data) ||
-        !Array.isArray(data.items) ||
-        !data.items.every(excerptItem) ||
-        !Array.isArray(data.missing_ids)
-      )
-        invalid();
-      return data as { items: EvidenceExcerpt[]; missing_ids: string[] };
-    }),
-  );
-  return {
-    items: results.flatMap((x) => x.items),
-    missing_ids: results.flatMap((x) => x.missing_ids),
-  };
+  const result = { items: [] as EvidenceExcerpt[], missing_ids: [] as string[] };
+  // Sequential on purpose: excerpts share the processing capacity gate (default 1 slot),
+  // so parallel chunks would be refused with 503 processing_capacity_exhausted.
+  for (const group of chunks(ids)) {
+    const data: unknown = await apiFetch(`${base(t)}/evidence/excerpts?${idsQuery(group)}`);
+    if (
+      !record(data) ||
+      !Array.isArray(data.items) ||
+      !data.items.every(excerptItem) ||
+      !Array.isArray(data.missing_ids)
+    )
+      invalid();
+    const page = data as { items: EvidenceExcerpt[]; missing_ids: string[] };
+    result.items.push(...page.items);
+    result.missing_ids.push(...page.missing_ids);
+  }
+  return result;
 }
 export const getSourceDocument = (id: string) =>
   apiFetch<DocumentResponse>(`/api/documents/${encodeURIComponent(id)}`);
