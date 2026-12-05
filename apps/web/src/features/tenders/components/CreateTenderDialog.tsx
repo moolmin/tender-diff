@@ -1,6 +1,6 @@
 import { useRef, useState, type FormEvent } from 'react';
 import { useNavigate } from '@tanstack/react-router';
-import { Plus } from 'lucide-react';
+import { CircleAlert, Plus } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import {
   Dialog,
@@ -75,83 +75,97 @@ export function CreateTenderDialog() {
           New tender
         </Button>
       </DialogTrigger>
-      <DialogContent>
-        <DialogTitle className="text-lg font-semibold">Create tender</DialogTitle>
-        <DialogDescription className="mt-1 text-sm text-muted-foreground">
-          Add the tender identity to your workspace.
-        </DialogDescription>
-        <form className="mt-5 space-y-4" onSubmit={submit}>
-          <div className="space-y-2">
-            <Label htmlFor="tender-title">Title</Label>
-            <Input
-              id="tender-title"
-              disabled={create.isPending}
-              required
-              value={title}
-              maxLength={501}
-              onChange={(event) => setTitle(event.target.value)}
-              aria-invalid={!!titleError}
-              aria-describedby={titleError ? 'tender-title-error' : undefined}
-            />
-            {titleError && (
-              <p id="tender-title-error" className="text-sm text-destructive">
-                {titleError}
+      <DialogContent className="max-w-md overflow-hidden p-0">
+        <div className="border-b px-5 py-4">
+          <DialogTitle className="text-base font-semibold">Create tender</DialogTitle>
+          <DialogDescription className="mt-1 text-sm text-muted-foreground">
+            Documents and amendments are added after creation.
+          </DialogDescription>
+        </div>
+        <form onSubmit={submit}>
+          <div className="space-y-5 px-5 py-5">
+            <div className="space-y-1.5">
+              <Label htmlFor="tender-title">Title</Label>
+              <Input
+                id="tender-title"
+                disabled={create.isPending}
+                required
+                placeholder="e.g. Highway 7 bridge rehabilitation"
+                value={title}
+                maxLength={501}
+                onChange={(event) => setTitle(event.target.value)}
+                aria-invalid={!!titleError}
+                aria-describedby={titleError ? 'tender-title-error' : undefined}
+              />
+              {titleError && (
+                <p id="tender-title-error" className="text-sm text-destructive">
+                  {titleError}
+                </p>
+              )}
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="tender-buyer">
+                Buyer <span className="font-normal text-muted-foreground">(optional)</span>
+              </Label>
+              <Input
+                id="tender-buyer"
+                disabled={create.isPending}
+                placeholder="e.g. Ministry of Transportation"
+                value={buyer}
+                maxLength={500}
+                onChange={(event) => setBuyer(event.target.value)}
+              />
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="tender-solicitation-number">
+                Solicitation number{' '}
+                <span className="font-normal text-muted-foreground">(optional)</span>
+              </Label>
+              <Input
+                id="tender-solicitation-number"
+                disabled={create.isPending}
+                placeholder="e.g. NT-2026-0187"
+                value={solicitationNumber}
+                maxLength={200}
+                aria-describedby="tender-solicitation-number-hint"
+                onChange={(event) => setSolicitationNumber(event.target.value)}
+                className="font-mono"
+              />
+              {/* Provincial portals name this differently (bid number, opportunity ID). */}
+              <p id="tender-solicitation-number-hint" className="text-xs text-muted-foreground">
+                As shown on the notice, such as a bid or opportunity number.
+              </p>
+            </div>
+            {create.error && (
+              <p
+                role="alert"
+                className="flex gap-2 rounded-md border border-destructive/30 bg-destructive/5 p-3 text-sm text-destructive"
+              >
+                <CircleAlert aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
+                <span>
+                  {create.error instanceof ApiError &&
+                  (['network_error', 'invalid_response'].includes(create.error.code) ||
+                    (create.error.status >= 500 && create.error.code === 'http_error'))
+                    ? 'The outcome is unknown. The tender may have been created; the tender list was refreshed.'
+                    : create.error.message}{' '}
+                  <span className="font-mono text-xs">
+                    ({create.error instanceof ApiError ? create.error.code : 'request_error'})
+                  </span>
+                </span>
               </p>
             )}
           </div>
-          <div className="space-y-2">
-            <Label htmlFor="tender-buyer">
-              Buyer <span className="font-normal text-muted-foreground">(optional)</span>
-            </Label>
-            <Input
-              id="tender-buyer"
-              disabled={create.isPending}
-              value={buyer}
-              maxLength={500}
-              onChange={(event) => setBuyer(event.target.value)}
-            />
-          </div>
-          <div className="space-y-2">
-            <Label htmlFor="tender-solicitation-number">
-              Solicitation number{' '}
-              <span className="font-normal text-muted-foreground">(optional)</span>
-            </Label>
-            <Input
-              id="tender-solicitation-number"
-              disabled={create.isPending}
-              value={solicitationNumber}
-              maxLength={200}
-              aria-describedby="tender-solicitation-number-hint"
-              onChange={(event) => setSolicitationNumber(event.target.value)}
-              className="font-mono"
-            />
-            {/* Provincial portals name this differently (bid number, opportunity ID). */}
-            <p id="tender-solicitation-number-hint" className="text-xs text-muted-foreground">
-              As shown on the notice, such as a bid or opportunity number.
-            </p>
-          </div>
-          {create.error && (
-            <p role="alert" className="text-sm text-destructive">
-              {create.error instanceof ApiError &&
-              (['network_error', 'invalid_response'].includes(create.error.code) ||
-                (create.error.status >= 500 && create.error.code === 'http_error'))
-                ? 'The outcome is unknown. The tender may have been created; the tender list was refreshed.'
-                : create.error.message}{' '}
-              <span className="font-mono text-xs">
-                ({create.error instanceof ApiError ? create.error.code : 'request_error'})
-              </span>
-            </p>
-          )}
-          <div className="flex justify-end gap-2">
+          <div className="flex justify-end gap-2 border-t bg-muted/40 px-5 py-3">
             <Button
               type="button"
-              variant="outline"
+              variant="ghost"
+              size="sm"
               disabled={create.isPending}
               onClick={closeDialog}
             >
               Cancel
             </Button>
-            <Button type="submit" disabled={create.isPending}>
+            <Button type="submit" size="sm" disabled={create.isPending}>
               {create.isPending ? 'Creating…' : 'Create tender'}
             </Button>
           </div>

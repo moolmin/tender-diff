@@ -2,7 +2,6 @@ import { useRef, useState, type ReactNode } from 'react';
 import { Link } from '@tanstack/react-router';
 import {
   ArrowUpDown,
-  ChevronDown,
   ChevronRight,
   Circle,
   CircleCheck,
@@ -10,7 +9,6 @@ import {
   CircleDot,
   ListFilter,
   Search,
-  Trash2,
   X,
   type LucideIcon,
 } from 'lucide-react';
@@ -116,20 +114,10 @@ export function TenderList({
   onSortChange,
   onStatusesChange,
 }: TenderListProps) {
-  // Like a Notion filter, an added condition stays visible as a chip until it is removed,
-  // even while no value is picked yet. Picked values live in the URL.
-  const [filterAdded, setFilterAdded] = useState(false);
-  const [filterOpen, setFilterOpen] = useState(false);
-  const showFilter = filterAdded || statuses.length > 0;
   const rows = visibleTenders(tenders, query, sort, statuses);
   const noun = (count: number) => (count === 1 ? 'tender' : 'tenders');
   const filtered = !!query.trim() || statuses.length > 0;
   const statusNames = statuses.map((stage) => `“${stages[stage].label}”`).join(' or ');
-  const removeFilter = () => {
-    onStatusesChange([]);
-    setFilterAdded(false);
-    setFilterOpen(false);
-  };
   const count = filtered
     ? `${rows.length} of ${tenders.length} ${partial ? 'loaded ' : ''}${noun(tenders.length)}`
     : `${tenders.length} ${noun(tenders.length)}${partial ? ' loaded' : ''}`;
@@ -172,19 +160,65 @@ export function TenderList({
           <p aria-live="polite" className="mr-2 text-xs text-muted-foreground tabular-nums">
             {count}
           </p>
-          <Button
-            variant="ghost"
-            size="sm"
-            aria-pressed={statuses.length > 0}
-            onClick={() => {
-              setFilterAdded(true);
-              setFilterOpen(true);
-            }}
-            className={cn('h-8 gap-1.5 px-2', statuses.length > 0 && 'text-primary')}
-          >
-            <ListFilter aria-hidden="true" className="size-4" />
-            Filter
-          </Button>
+          {/* Status is the only filter dimension, so the button itself shows the active
+              condition instead of adding a separate chip row. */}
+          <Popover>
+            <PopoverTrigger asChild>
+              <Button
+                variant="ghost"
+                size="sm"
+                className={cn('h-8 max-w-64 gap-1.5 px-2', statuses.length > 0 && 'text-primary')}
+              >
+                <ListFilter aria-hidden="true" className="size-4 shrink-0" />
+                {statuses.length ? (
+                  <span className="truncate">
+                    Status: {stages[statuses[0]].label}
+                    {statuses.length > 1 && ` +${statuses.length - 1}`}
+                  </span>
+                ) : (
+                  'Filter'
+                )}
+              </Button>
+            </PopoverTrigger>
+            <PopoverContent align="end" className="w-60 p-1">
+              <div className="flex h-7 items-center justify-between pr-1 pl-2 text-xs text-muted-foreground">
+                <span>
+                  <span className="font-medium text-foreground-secondary">Status</span> is any of
+                </span>
+                {statuses.length > 0 && (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => onStatusesChange([])}
+                    className="h-6 px-1.5 text-xs text-muted-foreground"
+                  >
+                    Clear
+                  </Button>
+                )}
+              </div>
+              <fieldset>
+                <legend className="sr-only">Filter by status</legend>
+                {(Object.keys(stages) as TenderStage[]).map((stage) => (
+                  <label
+                    key={stage}
+                    className="flex h-8 cursor-pointer items-center gap-2 rounded-sm px-2 hover:bg-surface-hover has-focus-visible:bg-surface-hover"
+                  >
+                    <Checkbox
+                      checked={statuses.includes(stage)}
+                      onCheckedChange={(checked) =>
+                        onStatusesChange(
+                          checked
+                            ? [...statuses, stage]
+                            : statuses.filter((item) => item !== stage),
+                        )
+                      }
+                    />
+                    <StageLabel stage={stage} />
+                  </label>
+                ))}
+              </fieldset>
+            </PopoverContent>
+          </Popover>
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
               <Button
@@ -213,71 +247,6 @@ export function TenderList({
           </DropdownMenu>
         </div>
       </div>
-
-      {showFilter && (
-        <div className="-mt-1 mb-4 flex flex-wrap items-center gap-2">
-          <Popover open={filterOpen} onOpenChange={setFilterOpen}>
-            <PopoverTrigger asChild>
-              <button
-                type="button"
-                className={cn(
-                  'inline-flex h-7 max-w-full items-center gap-1 rounded-full border px-2.5 text-xs',
-                  'transition-colors outline-none hover:bg-surface-hover focus-visible:ring-2 focus-visible:ring-ring',
-                  statuses.length
-                    ? 'border-primary/30 bg-accent text-accent-foreground'
-                    : 'border-border text-foreground-secondary',
-                )}
-              >
-                <span className="font-medium">Status{statuses.length > 0 && ':'}</span>
-                {statuses.length > 0 && (
-                  <span className="truncate">
-                    {stages[statuses[0]].label}
-                    {statuses.length > 1 && ` +${statuses.length - 1}`}
-                  </span>
-                )}
-                <ChevronDown aria-hidden="true" className="size-3.5 shrink-0 opacity-70" />
-              </button>
-            </PopoverTrigger>
-            <PopoverContent className="w-60 p-1">
-              <div className="flex items-center justify-between py-1 pr-1 pl-2 text-xs text-muted-foreground">
-                <span>
-                  <span className="font-medium text-foreground-secondary">Status</span> is any of
-                </span>
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  aria-label="Remove status filter"
-                  onClick={removeFilter}
-                  className="size-6 text-muted-foreground"
-                >
-                  <Trash2 aria-hidden="true" className="size-3.5" />
-                </Button>
-              </div>
-              <fieldset>
-                <legend className="sr-only">Filter by status</legend>
-                {(Object.keys(stages) as TenderStage[]).map((stage) => (
-                  <label
-                    key={stage}
-                    className="flex h-8 cursor-pointer items-center gap-2 rounded-sm px-2 hover:bg-surface-hover has-focus-visible:bg-surface-hover"
-                  >
-                    <Checkbox
-                      checked={statuses.includes(stage)}
-                      onCheckedChange={(checked) =>
-                        onStatusesChange(
-                          checked
-                            ? [...statuses, stage]
-                            : statuses.filter((item) => item !== stage),
-                        )
-                      }
-                    />
-                    <StageLabel stage={stage} />
-                  </label>
-                ))}
-              </fieldset>
-            </PopoverContent>
-          </Popover>
-        </div>
-      )}
 
       {rows.length ? (
         <>
@@ -324,7 +293,7 @@ export function TenderList({
             size="sm"
             onClick={() => {
               onQueryChange('');
-              removeFilter();
+              onStatusesChange([]);
             }}
           >
             Clear filters

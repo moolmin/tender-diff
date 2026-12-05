@@ -123,7 +123,7 @@ describe('tender list (F1)', () => {
     ).toEqual(['Bridge repair']);
   });
 
-  it('filters loaded tenders by several statuses through a filter chip', async () => {
+  it('filters loaded tenders by several statuses through the filter button', async () => {
     const tenders = [
       { ...tender, id: 'a', title: 'Bridge repair', stage: 'open_issues' },
       { ...tender, id: 'b', title: 'Road resurfacing', stage: 'baseline_established' },
@@ -148,10 +148,11 @@ describe('tender list (F1)', () => {
 
     await user.click(within(options).getByRole('checkbox', { name: 'Open issues' }));
     expect(titles()).toEqual(['Airport fencing']);
-    await user.click(screen.getByRole('button', { name: 'Remove status filter' }));
+    expect(screen.getByRole('button', { name: 'Status: Baseline pending' })).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Clear' }));
     expect(await screen.findByText('3 tenders')).toBeInTheDocument();
     expect(router.state.location.search).toEqual({});
-    expect(screen.queryByRole('button', { name: /^Status/ })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Filter' })).toBeInTheDocument();
   });
 
   it('restores a status filter from the URL and clears it from the empty state', async () => {
