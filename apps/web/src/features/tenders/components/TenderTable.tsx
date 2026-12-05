@@ -1,48 +1,65 @@
 import { Link } from '@tanstack/react-router';
+import { formatDate, Identifier } from '@/components/workspace';
+import { cn } from '@/lib/utils';
 import type { Tender } from '../types';
 
 export function TenderTable({ tenders }: { tenders: Tender[] }) {
   return (
     <div className="overflow-x-auto rounded-lg border bg-card">
-      <table className="w-full min-w-160 border-collapse text-left text-sm">
-        <thead className="bg-muted/50 text-xs font-medium text-muted-foreground">
-          <tr className="h-10 border-b">
-            <th scope="col" className="px-4 font-medium">
+      <table className="w-full table-fixed border-collapse text-left text-sm">
+        <thead>
+          <tr>
+            <th scope="col" className="pl-4">
               Tender
             </th>
-            <th scope="col" className="px-3 font-medium">
+            <th scope="col" className="w-32 md:w-56">
               Buyer
             </th>
-            <th scope="col" className="px-3 font-medium">
+            <th scope="col" className="hidden w-32 md:table-cell">
               Created
             </th>
-            <th scope="col" className="px-3 font-medium">
+            <th scope="col" className="hidden w-32 lg:table-cell">
               ID
             </th>
           </tr>
         </thead>
-        <tbody className="divide-y divide-border/70">
+        <tbody>
           {tenders.map((tender) => (
-            <tr key={tender.id} className="h-16">
-              <th scope="row" className="px-4 py-2 text-left font-medium">
+            <tr
+              key={tender.id}
+              // The title link stretches over the row, so the whole row is one navigation target.
+              className="relative h-11 transition-colors hover:bg-surface-hover/60 has-focus-visible:bg-surface-hover/60"
+            >
+              <th scope="row" className="py-2.5 pl-4 text-left font-medium">
                 <Link
                   to="/tenders/$tenderId"
                   params={{ tenderId: tender.id }}
-                  className="rounded-sm underline-offset-4 hover:underline focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+                  title={tender.title}
+                  className={cn(
+                    'block break-words focus-visible:outline-none md:truncate',
+                    'after:absolute after:inset-0 after:content-[""]',
+                    'focus-visible:after:rounded-lg focus-visible:after:ring-2 focus-visible:after:ring-ring focus-visible:after:ring-inset',
+                  )}
                 >
                   {tender.title}
                 </Link>
               </th>
-              <td className="px-3 break-words text-muted-foreground">
+              <td
+                className={cn(
+                  'break-words md:truncate',
+                  tender.buyer ? 'text-foreground-secondary' : 'text-muted-foreground',
+                )}
+                title={tender.buyer ?? undefined}
+              >
                 {tender.buyer || 'Buyer not recorded'}
               </td>
-              <td className="px-3 whitespace-nowrap text-muted-foreground">
-                <time dateTime={tender.created_at}>
-                  {new Date(tender.created_at).toLocaleDateString()}
+              <td className="hidden whitespace-nowrap text-foreground-secondary md:table-cell">
+                <time dateTime={tender.created_at} title={tender.created_at}>
+                  {formatDate(tender.created_at)}
                 </time>
               </td>
-              <td className="max-w-48 px-3 font-mono text-xs" title={tender.id}>
-                <span className="block truncate">{tender.id}</span>
+              <td className="hidden lg:table-cell">
+                <Identifier value={tender.id} />
               </td>
             </tr>
           ))}

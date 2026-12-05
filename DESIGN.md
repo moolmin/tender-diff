@@ -12,14 +12,26 @@ The CSS custom properties in `apps/web/src/styles/tokens.css` and `@theme inline
 - Keep the interface compact and calm, with enough room to scan long procurement names and evidence details.
 - Use text, icons, and structure with color for every consequential status. Color alone never communicates meaning.
 
+## Direction: record ledger with lineage
+
+A tender is a versioned record, not a page of forms. Every tender screen shares one record header and tab bar, and each tab is a calm ledger of the record's sources, revisions, and derived outputs. The product's distinct visual element is lineage: a document's position in the recorded sequence and a revision's place in history are drawn the same way wherever they appear.
+
+- **Lineage markers** (`LineageMarker`): a small bordered mono tag for a source document's position — a document glyph for the original, `A1`, `A2` for confirmed amendments, and a dashed `A?` for an amendment without a confirmed order. Use them in the Documents list, the Overview document list, the evidence inspector, and the Review context line.
+- **Rails** connect only documents with a recorded position. Never connect an unplaced amendment, never draw arrows that imply an amendment replaces the original, and never imply that a paginated list is complete.
+- **Revision rail**: Current state shows revision history as a vertical rail beside the tables on wide screens and below them on narrow screens. The current revision has a filled lavender marker and a `Current` tag; the viewed revision is tinted and tagged `Viewing`. Several revisions can share one as-of order.
+- **Authority is drawn with the border**: solid borders hold authoritative records (current state, documents, verification history). Dashed borders hold non-authoritative material: extraction candidates, derived analysis, recommended actions, selected proposals, and empty states. Derived analysis also carries a `Derived` tag.
+- **Integrity statements** (coverage unknown, unverified, not obligations) stay on screen as quiet `Note` lines with an info icon. Demote them visually; never delete them.
+
 ## Application shell
 
-- On desktop, use a 240px sidebar and a flexible main area. The sidebar may collapse to the existing 48px icon rail; icon-only controls need tooltips and accessible names.
+- On desktop, use a 240px sidebar and a flexible main area. Pages use the available width and stay left-aligned with the breadcrumb; do not center a fixed-width column. The sidebar may collapse to the existing 48px icon rail; icon-only controls need tooltips and accessible names.
 - Use a flat shell with a near-white sidebar and white, full-height workspace. Separate them with a subtle 1px structural divider; do not inset, round, or shadow the workspace.
 - Keep the sidebar visually quieter than the workspace. Use a near-white surface, a subtle divider, and compact navigation rows. Do not wash the full sidebar with lavender.
 - Use a 48px shell header. Align its toggle, breadcrumb, and any page actions vertically; avoid a second toolbar unless the page has real controls that need it.
 - When a page needs real filters or sorting, use a 40px toolbar directly above its content; keep toolbar controls 32–36px high and separate it from the table with spacing rather than another full-width border.
-- Main content starts 24px below the shell header and uses 24px horizontal padding, increasing to 28px on larger screens. Set a 1152px content maximum for list pages; detail workspaces may use available width when comparison requires it.
+- Main content starts 24px below the shell header and uses 16px horizontal padding, increasing to 32px from the `sm` breakpoint.
+- The tender record header shows the title (20px semibold), then one property line: buyer, created date, and a short tender ID with a copy action. The tender tab bar sticks below the shell header, spans the full workspace width, and aligns its labels with the content edge.
+- Wide tender tabs may use a main column plus a narrow aside (Overview: next steps and review status; Current state: revision rail). Grids use explicit `grid-cols-1` on narrow screens so wide tables cannot widen the page.
 - Keep the workspace full height. Let long content scroll within the page without hiding focus or sticky controls.
 
 ## Sidebar and navigation
@@ -27,31 +39,33 @@ The CSS custom properties in `apps/web/src/styles/tokens.css` and `@theme inline
 - The brand row is 48px high. Keep the mark small and lavender; do not use a filled brand block as a large navigation accent.
 - Primary navigation rows are 32px high with 12px horizontal padding, 8px icon-to-label gap, and 14px labels. Group labels use 11px medium text and muted foreground.
 - Use Lucide icons at 16px with a consistent 1.75px stroke. Align icons to the center of a 16px box.
-- Hover uses a visibly distinct neutral surface. Active navigation uses a soft lavender surface and accessible purple foreground with stronger text weight, plus `aria-current`; do not add a loud border or saturated fill.
-- Tender tabs use a purple label and clean underline when active; inactive labels use the secondary text tier. Do not round the active tab or use lavender hover surfaces.
+- Hover uses a visibly distinct neutral surface (`surface-hover`) for navigation, buttons, menu items, and rows; lavender is reserved for selection. Active navigation uses a soft lavender surface and accessible purple foreground with stronger text weight, plus `aria-current`; do not add a loud border or saturated fill.
+- Tender tabs use muted labels; the active tab uses the foreground color, medium weight, and a 2px primary underline. Do not round the active tab or use lavender hover surfaces.
 - Focus-visible uses the semantic ring and remains visible against both sidebar and workspace surfaces. Disabled items use muted text and reduced opacity, with a discoverable explanation when the reason is not obvious.
 - At mobile widths, use the existing shadcn sheet behavior. Closing the sheet returns focus to its trigger; navigation must remain reachable by keyboard.
 
 ## Type and icon hierarchy
 
 - Use self-hosted Geist Variable for interface text and Geist Mono Variable for tender IDs, document IDs, and aligned numeric values.
-- Page titles: 20px / 28px, weight 600, slight negative tracking. Section titles: 15px / 22px, weight 600. Body: 14px / 20px. Use foreground, secondary, and muted text tiers. Secondary labels: 12px / 16px. Avoid essential content below 12px.
+- Page titles: 20px / 28px, weight 600, slight negative tracking. Section titles (`h2` element default): 15px / 22px, weight 600; subsection titles (`h3`, `h4`): 14px / 20px. Section headers may carry a muted count or context and right-aligned actions (`SectionHeader`). Body: 14px / 20px. Use foreground, secondary, and muted text tiers. Secondary labels: 12px / 16px. Avoid essential content below 12px.
 - Table headers and metadata use 12px / 16px, medium weight. Numeric columns use tabular figures and consistent alignment.
 - Use sentence case and concise labels. Do not use all-caps headings for visual decoration.
-- Prefer human-readable labels, with raw codes available as accessible secondary detail. Truncate long identifiers only when the full value remains accessible and provide an explicit copy action.
+- Prefer human-readable labels, with raw codes available as accessible secondary detail. Show long identifiers in short form with `Identifier`: the first characters in muted Geist Mono, the full value in the tooltip and in visually hidden text. Provide an explicit copy action (`CopyButton`) where an identifier is likely to be reused, such as the record header and document detail.
+- Format dates for display with `formatDate` and keep the raw timestamp in `dateTime` and `title`. Run, parse, and audit timestamps may stay verbatim in mono.
+- Use Geist Mono only for identifiers, hashes, codes, enum values, and machine timestamps, not for ordinary procurement values.
 - Use Lucide React only for interface icons. Standard sizes are 16px in navigation and tables, 20px for a compact empty-state mark, and 14px for inline status. Use 1.75px stroke where configurable.
 - Decorative icons are hidden from assistive technology. Icon-only actions have a visible tooltip and accessible label.
 
 ## Spacing and component sizing
 
 - Use Tailwind's default spacing scale. Prefer 4px increments; use 8px for tight groups, 12px between related controls, 16px between content groups, and 24px between sections.
-- Standard buttons and navigation controls are at least 32px high. Form controls are 36px high or larger. Preserve a 44px minimum touch target on mobile where layout allows.
+- Buttons are 36px (default) or 32px (`sm`, used for section and row actions). Form controls are 36px high. Row-level actions such as `Inspect evidence` use ghost `sm` buttons with a leading icon. Preserve a 44px minimum touch target on mobile where layout allows.
 - Keep single-line table rows about 40px high and two-line rows about 52px high; content may determine row height. Do not shrink text to fit: truncate only secondary metadata and retain an accessible full value.
 - Avoid nested cards. Use a border to define a meaningful data region, not every grouping of text.
 
 ## Surfaces, borders, and elevation
 
-- Use the near-white sidebar, white workspace, bordered controls and data containers, and overlay as the four structural levels. Do not introduce extra shades for decorative panels.
+- Use the near-white sidebar, white workspace, bordered controls and data containers, and overlay as the four structural levels. Filter and comparison toolbars (Review context selectors, revision comparison) sit in one bordered region on the near-white background. Do not introduce extra shades for decorative panels.
 - Use the stylesheet's semantic background, card, muted, border, sidebar, and popover tokens. Components must not contain raw color values.
 - Prefer a 1px low-contrast border for tables, inputs, and overlays. Use separators only when proximity and whitespace cannot communicate grouping.
 - Controls use the small radius token; bordered data containers and panels inside the workspace use the medium radius token. The workspace shell itself is never rounded; dialogs may use the large radius token. Avoid pill styling except for compact status labels where it improves scanning.
@@ -60,22 +74,26 @@ The CSS custom properties in `apps/web/src/styles/tokens.css` and `@theme inline
 
 ## Tables and procurement information
 
-- Use semantic tables for genuinely tabular data, with a clear header row and stable column alignment. Use 40px header rows, content-driven rows around 40px for one line and 52px for two, and subtle horizontal separators.
+- Use semantic tables for genuinely tabular data. `base.css` sets element defaults: 36px header rows with 12px medium muted labels and no fill, 8px/12px cell padding, a border under the header, and subtle row separators. Do not add header fills or per-table separator classes. Tables are positioned so visually hidden cell content stays inside scrolled regions.
+- Wrap tables in a single `rounded-lg border` region with horizontal scroll and a minimum width when needed. Use `table-fixed` with column widths when related tables must align (for example, per-transition change tables).
+- When a whole row navigates, stretch the row's primary link or button over the row and give the row a neutral hover; otherwise rows stay static. Selected rows use a light accent tint.
 - Keep tender title and authority together. Put stable identifiers in Geist Mono; align dates and status consistently; right-align currency and use tabular numerals.
 - On narrow screens, allow the table region to scroll horizontally with a clear minimum width. Keep the tender identity column available first and do not clip keyboard focus.
-- Show change type, verification, and human review as separate concepts. Use distinct text and icon labels as well as semantic colors. Missing facts remain unknown; conflicting evidence remains visibly unresolved.
+- Show change type, verification, and human review as separate concepts. Use distinct text and icon labels as well as semantic colors. Change operations are small tags (`Added`, `Updated`, `Removed`) with an icon on the change-type surface tokens; earlier values of an update are muted and struck through, later values are emphasized. Verification outcomes color only the icon with the verification tokens; the label carries the meaning, and `Eligible for human decision — not accepted` uses the review tone, never the verified tone.
+- The evidence inspector leads with the stored source quote on a muted surface, followed by a compact property list (source document with lineage marker, location, evidence ID, document ID) and the source PDF link. Missing facts remain unknown; conflicting evidence remains visibly unresolved.
 - Do not make rows look interactive unless they have a real navigation or action. Use buttons and links only for implemented actions.
 
 ## Empty, loading, and error states
 
-- Empty states explain what belongs here and why the space is empty. Use a small icon, a short heading, one concise sentence, and an action only when that action exists.
+- Empty states explain what belongs here and why the space is empty. Use a dashed-border region, a small muted icon without a colored tile, a short heading, one concise sentence, and an action only when that action exists.
 - Loading states reserve the final content dimensions and use the existing Skeleton primitive. Avoid flashing full-page spinners for local content.
 - Errors state what failed in plain language and provide a retry action only when retry is implemented. Keep error and empty states distinct.
 - Development fixtures must be explicitly labeled, fictional, and guarded from production builds. Never imply that preview content is operational procurement data.
 
 ## Interaction and accessibility
 
-- Use native links for navigation and buttons for actions. Preserve logical tab order, visible focus, accessible names, and keyboard-operable menus and sheets.
+- Use native links for navigation and buttons for actions. In-page navigation links (`Open current state`, `View analysis`) are medium-weight primary text with a trailing arrow where they lead to another tab; suggested next steps are bordered full-width link rows.
+- Headings that receive programmatic focus after navigation (`tabIndex=-1`) keep focus without drawing a ring. Preserve logical tab order, visible focus, accessible names, and keyboard-operable menus and sheets.
 - Hover, selected, focus, pressed, and disabled states must be distinguishable without relying on color alone. Ensure text and focus-ring contrast against the surface behind them.
 - Respect `prefers-reduced-motion`. Motion should communicate a state change, remain brief, and never carry status information by itself.
 - Associate form labels, descriptions, and validation messages programmatically. Announce asynchronous results when users need to know they completed.
@@ -92,6 +110,7 @@ The CSS custom properties in `apps/web/src/styles/tokens.css` and `@theme inline
 - Use Tailwind CSS v4 semantic utilities such as `bg-background`, `text-foreground`, `border-border`, and `ring-ring`.
 - Reuse the existing shadcn primitives in `apps/web/src/components/ui/`. Keep tender-specific compositions in feature or layout components; add a shared primitive only when there is a concrete repeated need.
 - Keep actual token values in `apps/web/src/styles/tokens.css`, mapped with CSS-first `@theme inline` in `apps/web/src/styles/theme.css`. Do not create a Tailwind v3 config or copy token values into TypeScript.
+- Shared workspace compositions (`Identifier`, `CopyButton`, `LineageMarker`, `SectionHeader`, `Note`, `formatDate`) live in `apps/web/src/components/workspace.tsx`. Reuse them instead of re-creating ID, lineage, or note styling in feature code.
 - Organize `tokens.css` into labeled sections for primitive colors, semantic colors, component/domain colors, typography, sizing, radius, elevation, stacking, and motion; omit categories without tokens. Keep `theme.css` focused on Tailwind utility mappings.
 - Use `cn` from `apps/web/src/lib/utils.ts` for conditional class composition. Keep styling in utilities unless a reusable or browser-level rule is clearer in CSS.
 - Do not add another component library, Storybook, or speculative design-system package.

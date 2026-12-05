@@ -1,5 +1,9 @@
 import { useQueries, useQuery } from '@tanstack/react-query';
+import { ExternalLink } from 'lucide-react';
+import type { ReactNode } from 'react';
 import { Button } from '@/components/ui/button';
+import { LineageMarker } from '@/components/workspace';
+import { cn } from '@/lib/utils';
 import { Skeleton } from '@/components/ui/skeleton';
 import { documentContentUrl } from '@/features/documents/api';
 import { getEvidence, getSourceDocument } from './api';
@@ -48,9 +52,9 @@ export function PersistedEvidence({
   if (evidence.isPending) return <Skeleton className="h-20 w-full" />;
   if (evidence.isError)
     return (
-      <div role="alert">
-        Evidence unavailable: {evidence.error.message}
-        <Button variant="outline" onClick={() => void evidence.refetch()}>
+      <div role="alert" className="space-y-2">
+        <p>Evidence unavailable: {evidence.error.message}</p>
+        <Button variant="outline" size="sm" onClick={() => void evidence.refetch()}>
           Retry
         </Button>
       </div>
@@ -60,58 +64,84 @@ export function PersistedEvidence({
       {groups.map((group) => {
         const matching = spans.filter((span) => group.ids.includes(span.id));
         return (
-          <section key={group.label}>
+          <section key={group.label} className="space-y-3">
             {group.message ? (
               <p>{group.message}</p>
             ) : (
               <>
-                <h3 className="font-medium">{group.label}</h3>
+                <h3 className="mb-2 font-medium">{group.label}</h3>
                 {matching.length === 0 ? (
-                  <p>No persisted evidence IDs are recorded.</p>
+                  <p className="text-muted-foreground">No persisted evidence IDs are recorded.</p>
                 ) : (
                   matching.map((span) => {
                     const index = spans.indexOf(span);
                     const doc = documents[index];
                     const location = span.location;
                     return (
-                      <article key={span.id} className="border-t pt-3">
-                        <p>Stored evidence quote</p>
-                        <blockquote className="whitespace-pre-wrap">{span.quote}</blockquote>
-                        <p>
-                          Evidence ID <span className="font-mono">{span.id}</span>
-                        </p>
-                        <p>
-                          Source document{' '}
-                          <span className="font-mono">{span.source_document_id}</span>
-                        </p>
-                        {doc?.isPending ? (
-                          <p>Loading document details…</p>
-                        ) : doc?.isError ? (
-                          <p>Document details are unavailable.</p>
-                        ) : (
-                          doc?.data && (
-                            <p>
-                              {doc.data.filename} · {doc.data.kind}
-                            </p>
-                          )
-                        )}
-                        <p>
-                          Page {unknown(location.page)} · Section {unknown(location.section)} ·
-                          Paragraph {unknown(location.paragraph)} · Offsets{' '}
-                          {unknown(location.start_offset)}–{unknown(location.end_offset)}
-                        </p>
-                        <a
-                          className="underline"
-                          target="_blank"
-                          rel="noreferrer"
-                          aria-label={`Open source PDF${location.page === null ? '' : `, page ${location.page}`}`}
-                          href={documentContentUrl(
-                            span.source_document_id,
-                            location.page ?? undefined,
-                          )}
-                        >
-                          Open source PDF{location.page === null ? '' : ` (page ${location.page})`}
-                        </a>
+                      <article key={span.id} className="overflow-hidden rounded-lg border">
+                        <figure className="border-b bg-muted/50 px-4 py-3">
+                          <figcaption className="mb-1.5 text-xs text-muted-foreground">
+                            Stored evidence quote
+                          </figcaption>
+                          <blockquote className="text-sm leading-6 break-words whitespace-pre-wrap">
+                            {span.quote}
+                          </blockquote>
+                        </figure>
+                        <dl className="space-y-1.5 px-4 py-3 text-xs">
+                          <EvidenceProperty label="Source">
+                            {doc?.isPending ? (
+                              <span className="text-muted-foreground">
+                                Loading document details…
+                              </span>
+                            ) : doc?.isError ? (
+                              <span className="text-muted-foreground">
+                                Document details are unavailable.
+                              </span>
+                            ) : (
+                              doc?.data && (
+                                <span className="flex min-w-0 items-center gap-2">
+                                  <LineageMarker
+                                    kind={doc.data.kind}
+                                    order={doc.data.amendment_order}
+                                  />
+                                  <span className="min-w-0 break-words">
+                                    {doc.data.filename} · {doc.data.kind}
+                                  </span>
+                                </span>
+                              )
+                            )}
+                          </EvidenceProperty>
+                          <EvidenceProperty label="Location">
+                            Page {unknown(location.page)} · Section {unknown(location.section)} ·
+                            Paragraph {unknown(location.paragraph)} · Offsets{' '}
+                            {unknown(location.start_offset)}–{unknown(location.end_offset)}
+                          </EvidenceProperty>
+                          <EvidenceProperty label="Evidence ID">
+                            <span className="font-mono break-all">{span.id}</span>
+                          </EvidenceProperty>
+                          <EvidenceProperty label="Document ID">
+                            <span className="font-mono break-all">{span.source_document_id}</span>
+                          </EvidenceProperty>
+                        </dl>
+                        <div className="border-t px-4 py-2.5">
+                          <a
+                            className={cn(
+                              'inline-flex min-h-8 items-center gap-1.5 rounded-sm text-sm font-medium text-primary hover:underline',
+                              'focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none',
+                            )}
+                            target="_blank"
+                            rel="noreferrer"
+                            aria-label={`Open source PDF${location.page === null ? '' : `, page ${location.page}`}`}
+                            href={documentContentUrl(
+                              span.source_document_id,
+                              location.page ?? undefined,
+                            )}
+                          >
+                            <ExternalLink aria-hidden="true" className="size-3.5" />
+                            Open source PDF
+                            {location.page === null ? '' : ` (page ${location.page})`}
+                          </a>
+                        </div>
                       </article>
                     );
                   })
@@ -124,10 +154,19 @@ export function PersistedEvidence({
       {evidence.data.missing_ids
         .filter((id) => ids.includes(id))
         .map((id) => (
-          <p key={id}>
-            Evidence not found for this tender: <span className="font-mono">{id}</span>
+          <p key={id} className="rounded-lg border border-dashed px-4 py-3 text-muted-foreground">
+            Evidence not found for this tender: <span className="font-mono break-all">{id}</span>
           </p>
         ))}
+    </div>
+  );
+}
+
+function EvidenceProperty({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <div className="grid grid-cols-[5.5rem_minmax(0,1fr)] gap-2">
+      <dt className="text-muted-foreground">{label}</dt>
+      <dd className="min-w-0 text-foreground-secondary">{children}</dd>
     </div>
   );
 }

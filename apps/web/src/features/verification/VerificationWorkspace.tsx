@@ -11,6 +11,8 @@ import { FileSearch, FileText } from 'lucide-react';
 import { ApiError } from '@/lib/api/client';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
+import { Identifier, LineageMarker } from '@/components/workspace';
+import { cn } from '@/lib/utils';
 import {
   Sheet,
   SheetContent,
@@ -103,9 +105,16 @@ const sameInputs = (a: unknown, b: unknown): boolean =>
         key in b &&
         sameInputs((a as Record<string, unknown>)[key], (b as Record<string, unknown>)[key]),
     ));
+// Tone colors only the icon; the label carries the meaning in text.
+const nativeSelect = cn(
+  'h-9 w-full rounded-md border border-input bg-card px-2.5',
+  'text-sm font-normal text-foreground shadow-control',
+  'focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none',
+  'disabled:cursor-not-allowed disabled:opacity-50',
+);
 const asPresentation = (item: Presentation) => (
-  <span className={`inline-flex items-center gap-1.5 ${item.tone}`}>
-    {item.icon}
+  <span className="inline-flex items-start gap-1.5">
+    <span className={`mt-0.5 shrink-0 [&>svg]:size-4 ${item.tone}`}>{item.icon}</span>
     <span>{item.label}</span>
   </span>
 );
@@ -306,12 +315,12 @@ export function VerificationWorkspace({ tenderId, search }: { tenderId: string; 
     );
   return (
     <section className="mt-6 space-y-6">
-      <div className="grid gap-4 sm:grid-cols-3">
-        <label className="space-y-2 text-sm font-medium">
+      <div className="grid gap-3 rounded-lg border bg-background/60 p-3 sm:grid-cols-3">
+        <label className="space-y-1.5 text-xs font-medium text-muted-foreground">
           Source document
           <select
             aria-label="Source document"
-            className="h-9 w-full rounded-md border bg-background px-3"
+            className={nativeSelect}
             value={document?.id ?? ''}
             onChange={(e) =>
               void navigate({
@@ -335,11 +344,11 @@ export function VerificationWorkspace({ tenderId, search }: { tenderId: string; 
             ))}
           </select>
         </label>
-        <label className="space-y-2 text-sm font-medium">
+        <label className="space-y-1.5 text-xs font-medium text-muted-foreground">
           Extraction run
           <select
             aria-label="Extraction run"
-            className="h-9 w-full rounded-md border bg-background px-3"
+            className={nativeSelect}
             value={selectedRun?.id ?? ''}
             disabled={!document}
             onChange={(e) =>
@@ -363,11 +372,11 @@ export function VerificationWorkspace({ tenderId, search }: { tenderId: string; 
             ))}
           </select>
         </label>
-        <label className="space-y-2 text-sm font-medium">
+        <label className="space-y-1.5 text-xs font-medium text-muted-foreground">
           Parse run
           <select
             aria-label="Parse run"
-            className="h-9 w-full rounded-md border bg-background px-3"
+            className={nativeSelect}
             value={selectedParse?.id ?? ''}
             disabled={!document}
             onChange={(e) => void updateSearch({ parse: e.target.value || undefined })}
@@ -424,11 +433,13 @@ export function VerificationWorkspace({ tenderId, search }: { tenderId: string; 
         </Button>
       )}
       {document && (
-        <div className="flex items-center gap-3 rounded-md border p-4">
-          <FileText aria-hidden="true" className="size-4" />
-          {document.filename} <span className="font-mono text-xs">{document.id}</span>
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 px-1">
+          <LineageMarker kind={document.kind} order={document.amendment_order} />
+          <span className="font-medium">{document.filename}</span>
+          <span className="font-mono text-xs break-all text-muted-foreground">{document.id}</span>
           {!selectedParse && (
-            <span className="text-xs text-muted-foreground">
+            <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
+              <FileText aria-hidden="true" className="size-3.5" />
               Choose a parse run with an available artifact before verifying.
             </span>
           )}
@@ -450,8 +461,8 @@ export function VerificationWorkspace({ tenderId, search }: { tenderId: string; 
             </div>
           )}
           {historyRows.length > 0 && (
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-sm">
+            <div className="overflow-x-auto rounded-lg border">
+              <table className="w-full min-w-240 text-left text-sm">
                 <thead>
                   <tr>
                     {[
@@ -464,7 +475,7 @@ export function VerificationWorkspace({ tenderId, search }: { tenderId: string; 
                       'Acceptance policy',
                       '',
                     ].map((item) => (
-                      <th key={item} className="p-2">
+                      <th key={item} className="px-3">
                         {item}
                       </th>
                     ))}
@@ -475,8 +486,8 @@ export function VerificationWorkspace({ tenderId, search }: { tenderId: string; 
                     const clue = clueFor(item);
                     const v = item.verification;
                     return (
-                      <tr key={item.id} className="border-t">
-                        <td className="p-2">
+                      <tr key={item.id} className="align-top">
+                        <td className="p-3">
                           {inputsPath(v.inputs)}
                           {clue ? (
                             'name' in clue.candidate && <div>{clue.candidate.name}</div>
@@ -486,26 +497,33 @@ export function VerificationWorkspace({ tenderId, search }: { tenderId: string; 
                             </div>
                           )}
                         </td>
-                        <td className="p-2 font-mono text-xs">{item.id}</td>
-                        <td className="p-2 font-mono text-xs">
-                          {v.inputs.parse_artifact?.run_id ?? 'No parse run'}
+                        <td className="p-3">
+                          <Identifier value={item.id} />
                         </td>
-                        <td className="p-2">
+                        <td className="p-3">
+                          {v.inputs.parse_artifact?.run_id ? (
+                            <Identifier value={v.inputs.parse_artifact.run_id} />
+                          ) : (
+                            'No parse run'
+                          )}
+                        </td>
+                        <td className="p-3">
                           {asPresentation(resolutionPresentation(v.resolution.status))}
                         </td>
-                        <td className="p-2">
+                        <td className="p-3">
                           {asPresentation(sourceMatchPresentation(v.source_match.status))}
                         </td>
-                        <td className="p-2">
+                        <td className="p-3">
                           {asPresentation(semanticPresentation(v.semantic.status))}
                         </td>
-                        <td className="p-2">
+                        <td className="p-3">
                           {asPresentation(policyPresentation(item.policy.status))}
                         </td>
-                        <td>
+                        <td className="p-2 text-right">
                           <Button
                             size="sm"
-                            variant="outline"
+                            variant="ghost"
+                            className="text-foreground-secondary hover:text-foreground"
                             onClick={(e) => {
                               setTrigger(e.currentTarget);
                               void updateSearch({
@@ -515,6 +533,7 @@ export function VerificationWorkspace({ tenderId, search }: { tenderId: string; 
                               });
                             }}
                           >
+                            <FileSearch aria-hidden="true" className="size-4" />
                             Inspect evidence
                           </Button>
                         </td>

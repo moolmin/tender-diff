@@ -1,5 +1,6 @@
 import { useRef, useState, type FormEvent } from 'react';
 import { useNavigate } from '@tanstack/react-router';
+import { Plus } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import {
   Dialog,
@@ -66,7 +67,10 @@ export function CreateTenderDialog() {
       }}
     >
       <DialogTrigger asChild>
-        <Button disabled={create.isPending}>New tender</Button>
+        <Button size="sm" disabled={create.isPending}>
+          <Plus aria-hidden="true" className="size-4" />
+          New tender
+        </Button>
       </DialogTrigger>
       <DialogContent>
         <DialogTitle className="text-lg font-semibold">Create tender</DialogTitle>

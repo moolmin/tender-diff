@@ -52,6 +52,7 @@
   --input: var(--neutral-200);
   --border-subtle: var(--neutral-150);
   --ring: var(--brand-700);
+  --selection: var(--brand-300);
 
   /* Sidebar colors */
   --sidebar: var(--neutral-50);
@@ -79,6 +80,8 @@
   /* Typography */
   --font-family-sans: 'Geist Variable', Geist, ui-sans-serif, system-ui, sans-serif;
   --font-family-mono: 'Geist Mono Variable', 'Geist Mono', ui-monospace, monospace;
+  --font-size-section: 0.9375rem;
+  --line-height-section: 1.375rem;
 
   /* Border radius */
   --radius: 0.5rem;

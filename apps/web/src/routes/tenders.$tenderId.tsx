@@ -1,10 +1,13 @@
 import { createFileRoute, Link, Outlet, useRouterState } from '@tanstack/react-router';
 import { useEffect, useRef } from 'react';
+import { Building2 } from 'lucide-react';
 import { PageContainer } from '@/components/layout/PageContainer';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Button } from '@/components/ui/button';
 import { useTender } from '@/features/tenders/api';
 import { ApiError } from '@/lib/api/client';
+import { CopyButton, formatDate, Identifier } from '@/components/workspace';
+import { cn } from '@/lib/utils';
 
 const tabs = [
   { label: 'Overview', route: '/tenders/$tenderId/' },
@@ -83,20 +86,48 @@ function TenderWorkspace() {
   const item = tender.data;
   return (
     <PageContainer>
-      <h1
-        ref={heading}
-        tabIndex={-1}
-        className="text-xl leading-7 font-semibold tracking-tight break-words focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
-      >
-        {item.title}
-      </h1>
-      <p className="mt-1 text-sm text-muted-foreground">{item.buyer || 'Buyer not recorded'}</p>
+      <header className="min-w-0">
+        <h1
+          ref={heading}
+          tabIndex={-1}
+          className="text-xl leading-7 font-semibold tracking-tight break-words"
+        >
+          {item.title}
+        </h1>
+        <dl className="mt-2 flex flex-wrap items-center gap-x-5 gap-y-1 text-sm">
+          <div className="flex min-w-0 items-center gap-1.5">
+            <dt className="sr-only">Buyer</dt>
+            <Building2 aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
+            <dd className={item.buyer ? 'text-foreground-secondary' : 'text-muted-foreground'}>
+              {item.buyer || 'Buyer not recorded'}
+            </dd>
+          </div>
+          <div className="flex items-center gap-1.5">
+            <dt className="text-muted-foreground">Created</dt>
+            <dd className="text-foreground-secondary">
+              <time dateTime={item.created_at} title={item.created_at}>
+                {formatDate(item.created_at)}
+              </time>
+            </dd>
+          </div>
+          <div className="flex items-center gap-1">
+            <dt className="text-muted-foreground">ID</dt>
+            <dd className="flex items-center gap-0.5 pl-0.5">
+              <Identifier value={tenderId} />
+              <CopyButton value={tenderId} label="tender ID" />
+            </dd>
+          </div>
+        </dl>
+      </header>
       <nav
         ref={tabNav}
         aria-label="Tender workspace"
-        className="-mx-1 mt-6 overflow-x-auto border-b"
+        className={cn(
+          'sticky top-12 z-(--z-sticky) -mx-4 mt-4 overflow-x-auto sm:-mx-8',
+          'border-b bg-card px-1 sm:px-5',
+        )}
       >
-        <ul className="flex min-w-max gap-1 pr-2 pl-1">
+        <ul className="flex min-w-max gap-0.5">
           {tabs.map(({ label, route }) => {
             return (
               <li key={label}>
@@ -105,9 +136,15 @@ function TenderWorkspace() {
                   params={{ tenderId }}
                   activeOptions={{ exact: true }}
                   activeProps={{ 'aria-current': 'page' }}
-                  className="inline-flex h-10 items-center px-3 text-sm text-foreground-secondary hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none focus-visible:ring-inset aria-[current=page]:border-b-2 aria-[current=page]:border-primary aria-[current=page]:font-medium aria-[current=page]:text-primary"
+                  className={cn(
+                    'relative inline-flex h-10 items-center px-1.5 text-sm text-muted-foreground',
+                    'after:absolute after:inset-x-1.5 after:-bottom-px after:h-0.5 after:rounded-full',
+                    'hover:text-foreground',
+                    'focus-visible:outline-none focus-visible:before:absolute focus-visible:before:inset-x-0 focus-visible:before:inset-y-1.5 focus-visible:before:rounded-md focus-visible:before:ring-2 focus-visible:before:ring-ring',
+                    'aria-[current=page]:font-medium aria-[current=page]:text-foreground aria-[current=page]:after:bg-primary',
+                  )}
                 >
-                  {label}
+                  <span className="rounded-md px-1.5 py-1">{label}</span>
                 </Link>
               </li>
             );

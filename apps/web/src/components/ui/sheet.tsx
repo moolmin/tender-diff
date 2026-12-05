@@ -73,7 +73,7 @@ function SheetContent({
           <SheetPrimitive.Close
             className={cn(
               'absolute top-2 right-2 grid size-11 place-items-center rounded-md opacity-70 ring-offset-background transition-opacity',
-              'hover:bg-accent hover:opacity-100 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:outline-hidden',
+              'hover:bg-surface-hover hover:opacity-100 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:outline-hidden',
               'disabled:pointer-events-none data-[state=open]:bg-secondary',
             )}
           >

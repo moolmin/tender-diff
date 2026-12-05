@@ -1,7 +1,10 @@
 import { useQuery } from '@tanstack/react-query';
 import { Link, useNavigate } from '@tanstack/react-router';
 import { useRef } from 'react';
+import { FileSearch, History } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { CopyButton, Identifier, Note } from '@/components/workspace';
+import { cn } from '@/lib/utils';
 import {
   Sheet,
   SheetContent,
@@ -148,8 +151,12 @@ export function CurrentStateWorkspace({
   return (
     <div className="space-y-6 py-6">
       {historicalView && (
-        <div className="border-l-2 border-border pl-3" role="status">
-          <p className="font-medium">
+        <div
+          className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 rounded-lg border bg-muted/60 px-4 py-2.5"
+          role="status"
+        >
+          <p className="flex items-center gap-2 font-medium">
+            <History aria-hidden="true" className="size-4 text-muted-foreground" />
             {currentStatusUnknown
               ? `Revision v${snapshot.version} (current status could not be confirmed)`
               : `Historical revision v${snapshot.version} — not the current state`}
@@ -157,18 +164,26 @@ export function CurrentStateWorkspace({
           <ReturnLink />
         </div>
       )}
-      <header>
-        <h2 ref={heading} tabIndex={-1} className="text-lg font-semibold">
-          {historicalView ? `Revision v${snapshot.version}` : 'Current state'}
-        </h2>
-        <p className="mt-1 text-sm text-muted-foreground">
-          Version {snapshot.version} · As-of order {snapshot.as_of_order} · State ID{' '}
-          <span className="font-mono">{snapshot.id}</span>
-        </p>
-        <p className="mt-2 text-sm text-muted-foreground">
+      <header className="space-y-2">
+        <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+          <h2 ref={heading} tabIndex={-1} className="font-semibold">
+            {historicalView ? `Revision v${snapshot.version}` : 'Current state'}
+          </h2>
+          <p className="flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground tabular-nums">
+            <span>Version {snapshot.version}</span>
+            <span aria-hidden="true">·</span>
+            <span>As-of order {snapshot.as_of_order}</span>
+            <span aria-hidden="true">·</span>
+            <span className="flex items-center gap-1">
+              State ID <Identifier value={snapshot.id} />
+              <CopyButton value={snapshot.id} label="state ID" />
+            </span>
+          </p>
+        </div>
+        <Note>
           Document coverage and completeness are unknown; this snapshot does not imply that all
           tender information is included.
-        </p>
+        </Note>
       </header>
       {historyError ? (
         <div role="alert">
@@ -185,68 +200,109 @@ export function CurrentStateWorkspace({
           </Button>
         </div>
       ) : null}
-      {history.data && (
-        <section aria-labelledby="history-title">
-          <h3 id="history-title" className="mb-2 font-semibold">
-            Revision history
-          </h3>
-          {history.data.length === 0 ? (
-            <p role="status">History is inconsistent with the current state.</p>
-          ) : (
-            <ol className="divide-y rounded-md border">
-              {history.data.map((row) => {
-                const viewing = row.id === snapshot.id;
-                return (
-                  <li
-                    key={row.id}
-                    className="flex flex-wrap items-center justify-between gap-3 px-3 py-2 text-sm"
-                    aria-current={viewing ? 'page' : undefined}
-                  >
-                    <span>
-                      Version {row.version} · As-of order {row.as_of_order} ·{' '}
-                      {row.applied_change_ids.length} applied change IDs ·{' '}
-                      <span className="font-mono">{row.id}</span>{' '}
-                      {row.id === current.data?.id && <strong className="ml-2">Current</strong>}
-                      {viewing && <strong className="ml-2">Viewing</strong>}
-                    </span>
-                    <Link
-                      className="underline"
-                      to="."
-                      search={(old: Record<string, unknown>) =>
-                        ({
-                          ...old,
-                          revision: row.id === current.data?.id ? undefined : row.id,
-                          item: undefined,
-                        }) as never
-                      }
+      <div className="grid grid-cols-1 gap-x-10 gap-y-8 xl:grid-cols-[minmax(0,1fr)_17rem]">
+        <div className="min-w-0 space-y-8">
+          <StateTable
+            title="Procurement information"
+            rows={snapshot.accepted_facts}
+            name={(x) => (x as StateFact).field_name}
+            onInspect={(id, button) => {
+              trigger.current = button;
+              setSearch(revision, id);
+            }}
+          />
+          <StateTable
+            title="Requirements"
+            rows={snapshot.requirements}
+            name={(x) => (x as StateRequirement).name}
+            onInspect={(id, button) => {
+              trigger.current = button;
+              setSearch(revision, id);
+            }}
+          />
+        </div>
+        {history.data && (
+          <aside aria-labelledby="history-title" className="min-w-0">
+            <h3 id="history-title" className="mb-3 font-semibold">
+              Revision history
+            </h3>
+            {history.data.length === 0 ? (
+              <p role="status" className="text-sm text-muted-foreground">
+                History is inconsistent with the current state.
+              </p>
+            ) : (
+              <ol className="relative">
+                {history.data.map((row, index) => {
+                  const viewing = row.id === snapshot.id;
+                  const isCurrent = row.id === current.data?.id;
+                  const last = index === history.data.length - 1;
+                  return (
+                    <li
+                      key={row.id}
+                      className={cn(
+                        'relative grid grid-cols-[1.25rem_minmax(0,1fr)_auto] gap-x-2 rounded-md py-2 pr-2 pl-1',
+                        viewing && 'bg-accent/60',
+                      )}
+                      aria-current={viewing ? 'page' : undefined}
                     >
-                      View revision {row.version}
-                    </Link>
-                  </li>
-                );
-              })}
-            </ol>
-          )}
-        </section>
-      )}
-      <StateTable
-        title="Procurement information"
-        rows={snapshot.accepted_facts}
-        name={(x) => (x as StateFact).field_name}
-        onInspect={(id, button) => {
-          trigger.current = button;
-          setSearch(revision, id);
-        }}
-      />
-      <StateTable
-        title="Requirements"
-        rows={snapshot.requirements}
-        name={(x) => (x as StateRequirement).name}
-        onInspect={(id, button) => {
-          trigger.current = button;
-          setSearch(revision, id);
-        }}
-      />
+                      {!last && (
+                        <span
+                          aria-hidden="true"
+                          className="absolute top-5 bottom-0 left-3.5 w-px translate-y-1 bg-border"
+                        />
+                      )}
+                      <span
+                        aria-hidden="true"
+                        className={cn(
+                          'relative mt-1 ml-1 size-2.5 rounded-full border-2 bg-card',
+                          isCurrent ? 'border-primary bg-primary' : 'border-foreground/30',
+                        )}
+                      />
+                      <span className="min-w-0">
+                        <span className="flex flex-wrap items-center gap-1.5">
+                          <span className="font-medium">Version {row.version}</span>
+                          {isCurrent && (
+                            <strong className="rounded-sm bg-primary/10 px-1.5 text-xs font-medium text-primary">
+                              Current
+                            </strong>
+                          )}
+                          {viewing && (
+                            <strong className="rounded-sm bg-muted px-1.5 text-xs font-medium text-foreground-secondary">
+                              Viewing
+                            </strong>
+                          )}
+                        </span>
+                        <span className="mt-0.5 block text-xs text-muted-foreground tabular-nums">
+                          As-of order {row.as_of_order} · {row.applied_change_ids.length} applied
+                          change IDs
+                        </span>
+                        <Identifier value={row.id} className="mt-0.5 block" />
+                      </span>
+                      <Link
+                        className={cn(
+                          'self-start rounded-sm text-xs font-medium text-primary hover:underline',
+                          'focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none',
+                        )}
+                        aria-label={`View revision ${row.version}`}
+                        to="."
+                        search={(old: Record<string, unknown>) =>
+                          ({
+                            ...old,
+                            revision: row.id === current.data?.id ? undefined : row.id,
+                            item: undefined,
+                          }) as never
+                        }
+                      >
+                        View
+                      </Link>
+                    </li>
+                  );
+                })}
+              </ol>
+            )}
+          </aside>
+        )}
+      </div>
       {itemId && (
         <Sheet
           open
@@ -292,7 +348,7 @@ function itemName(item: StateFact | StateRequirement) {
 function ReturnLink() {
   return (
     <Link
-      className="mt-2 inline-block text-sm underline"
+      className="text-sm font-medium text-primary hover:underline"
       to="."
       search={{ revision: undefined, item: undefined }}
     >
@@ -313,40 +369,51 @@ function StateTable({
 }) {
   return (
     <section aria-labelledby={`${title}-heading`}>
-      <h3 id={`${title}-heading`} className="mb-2 font-semibold">
-        {title}
-      </h3>
+      <div className="mb-2 flex items-baseline gap-2">
+        <h3 id={`${title}-heading`} className="font-semibold">
+          {title}
+        </h3>
+        <span className="text-xs text-muted-foreground tabular-nums">{rows.length}</span>
+      </div>
       {rows.length === 0 ? (
-        <p className="text-sm text-muted-foreground">None in this snapshot</p>
+        <p className="rounded-lg border border-dashed px-4 py-3 text-sm text-muted-foreground">
+          None in this snapshot
+        </p>
       ) : (
-        <div className="overflow-x-auto rounded-md border">
-          <table className="w-full min-w-[720px] text-left text-sm">
-            <thead className="border-b bg-muted/50">
+        <div className="overflow-x-auto rounded-lg border">
+          <table className="w-full min-w-180 text-left text-sm">
+            <thead>
               <tr>
-                {['Name', 'Value', 'Value kind', 'ID', 'Evidence'].map((x) => (
-                  <th key={x} className="px-3 py-2 font-medium">
-                    {x}
-                  </th>
-                ))}
+                <th className="w-[30%] pl-4">Name</th>
+                <th>Value</th>
+                <th className="w-24">Value kind</th>
+                <th className="w-28">ID</th>
+                <th className="w-36">
+                  <span className="sr-only">Evidence</span>
+                </th>
               </tr>
             </thead>
-            <tbody className="divide-y">
+            <tbody>
               {rows.map((row) => (
-                <tr key={row.id}>
-                  <th scope="row" className="px-3 py-2 font-medium">
+                <tr key={row.id} className="hover:bg-surface-hover/50">
+                  <th scope="row" className="pl-4 text-left font-medium">
                     {name(row)}
                   </th>
-                  <td className="px-3 py-2">{displayValue(row.value)}</td>
-                  <td className="px-3 py-2">{row.value.kind}</td>
-                  <td className="px-3 py-2 font-mono">{row.id}</td>
-                  <td className="px-3 py-2">
+                  <td className="break-words">{displayValue(row.value)}</td>
+                  <td className="text-xs text-muted-foreground">{row.value.kind}</td>
+                  <td>
+                    <Identifier value={row.id} />
+                  </td>
+                  <td className="py-1.5 text-right">
                     <Button
-                      variant="outline"
+                      variant="ghost"
                       size="sm"
+                      className="text-foreground-secondary hover:text-foreground"
                       aria-label={`Inspect evidence for ${name(row)}`}
                       id={`state-item-${row.id}`}
                       onClick={(e) => onInspect(row.id, e.currentTarget)}
                     >
+                      <FileSearch aria-hidden="true" className="size-4" />
                       Inspect evidence
                     </Button>
                   </td>

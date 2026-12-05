@@ -4,6 +4,7 @@ import { Button } from '@/components/ui/button';
 import { PageContainer } from '@/components/layout/PageContainer';
 import { PageHeader } from '@/components/layout/PageHeader';
 import { Skeleton } from '@/components/ui/skeleton';
+import { Note } from '@/components/workspace';
 import { CreateTenderDialog } from '@/features/tenders/components/CreateTenderDialog';
 import { TenderTable } from '@/features/tenders/components/TenderTable';
 import { useTenders } from '@/features/tenders/api';
@@ -15,17 +16,15 @@ function TendersPage() {
   const hasMoreTenders = tenders.hasNextPage;
   return (
     <PageContainer>
-      <div className="flex items-start justify-between gap-4">
-        <PageHeader title="Tenders" />
-        <CreateTenderDialog />
-      </div>
-      <p className="mb-4 text-sm text-muted-foreground">
-        Each tender workspace keeps its documents, reviews, and changes together.
-      </p>
+      <PageHeader
+        title="Tenders"
+        description="Each tender workspace keeps its documents, reviews, and changes together."
+        actions={<CreateTenderDialog />}
+      />
       {tenders.isPending ? (
         <div aria-label="Loading tenders" className="space-y-2">
           {[0, 1, 2, 3].map((row) => (
-            <Skeleton key={row} className="h-16 w-full" />
+            <Skeleton key={row} className="h-11 w-full" />
           ))}
         </div>
       ) : tenders.isError ? (
@@ -53,17 +52,16 @@ function TendersPage() {
         </section>
       ) : tenderRows.length ? (
         <>
-          {hasMoreTenders && (
-            <p className="mb-3 text-xs text-muted-foreground">More tenders may exist.</p>
-          )}
+          {hasMoreTenders && <Note className="mb-3">More tenders may exist.</Note>}
           <TenderTable tenders={tenderRows} />
-          <p className="mt-2 text-xs text-muted-foreground">
+          <p className="mt-3 text-xs text-muted-foreground tabular-nums">
             {tenderRows.length} {tenderRows.length === 1 ? 'tender' : 'tenders'} loaded
           </p>
           {hasMoreTenders && (
             <Button
-              className="mt-4"
+              className="mt-3"
               variant="outline"
+              size="sm"
               disabled={tenders.isFetchingNextPage}
               onClick={() => void tenders.fetchNextPage()}
             >
@@ -72,11 +70,9 @@ function TendersPage() {
           )}
         </>
       ) : (
-        <section className="flex min-h-72 flex-col items-center justify-center rounded-lg border border-dashed bg-card px-6 py-12 text-center">
-          <span className="mb-4 flex-center size-10 rounded-lg bg-accent text-accent-foreground">
-            <Files aria-hidden="true" className="size-5" />
-          </span>
-          <h2 className="text-base font-medium">No tenders yet</h2>
+        <section className="flex min-h-72 flex-col items-center justify-center rounded-lg border border-dashed px-6 py-12 text-center">
+          <Files aria-hidden="true" className="mb-3 size-5 text-muted-foreground" />
+          <h2 className="font-medium">No tenders yet</h2>
           <p className="mt-1 max-w-sm text-sm text-muted-foreground">
             Create a tender to keep its documents, reviews, and changes together.
           </p>

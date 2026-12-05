@@ -601,14 +601,16 @@ describe('Review verification (V1–V18)', () => {
     await user.click(await screen.findByRole('button', { name: 'Load candidates' }));
     await screen.findByText(/Ordered by execution ID/);
     expect(within(screen.getByRole('table')).getAllByRole('row')).toHaveLength(101);
-    expect(screen.getByText(pageIds[99].id, { selector: 'td' })).toBeInTheDocument();
+    expect(screen.getAllByText(pageIds[99].id).some((node) => node.closest('td'))).toBe(true);
     expect(screen.getByText('More executions may exist.')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Load more' })).toBeInTheDocument();
     await user.click(await screen.findByRole('button', { name: 'Load more' }));
     await waitFor(() =>
       expect(calls.some((call) => call.path.endsWith('&limit=100&offset=100'))).toBe(true),
     );
-    expect(await screen.findByText(pageIds[100].id, { selector: 'td' })).toBeInTheDocument();
+    expect((await screen.findAllByText(pageIds[100].id)).some((node) => node.closest('td'))).toBe(
+      true,
+    );
     expect(screen.queryByText('More executions may exist.')).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Load more' })).not.toBeInTheDocument();
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();

@@ -1,5 +1,8 @@
 import type { State } from '@/features/review/types';
+import { ArrowRightLeft, FileSearch, GitCommitVertical, Minus, Plus } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { Identifier, Note } from '@/components/workspace';
+import { cn } from '@/lib/utils';
 import type { Analysis } from './types';
 
 export function ChangesView({
@@ -38,11 +41,11 @@ export function ChangesView({
   return (
     <section>
       <h3 className="font-semibold">{rows.length} recorded change rows</h3>
-      <p className="my-2 text-sm text-muted-foreground">
+      <Note className="mt-1">
         Applied changes recorded between v{data.baseline_version} and v{data.target_version}; this
         is not a net difference or a complete amendment log. Coverage is unknown.
-      </p>
-      <div className="mt-4 space-y-4">
+      </Note>
+      <div className="mt-5 space-y-6">
         {transitions.map(([toStateId, groupRows]) => {
           const toVersion = snapshots.find((state) => state.id === toStateId)?.version;
           const fromVersion = snapshots.find(
@@ -50,14 +53,15 @@ export function ChangesView({
           )?.version;
           return (
             <section key={toStateId}>
-              <h4 className="mb-2 font-medium">
+              <h4 className="mb-2 flex items-center gap-2 font-medium tabular-nums">
+                <GitCommitVertical aria-hidden="true" className="size-4 text-muted-foreground" />
                 {fromVersion === undefined || toVersion === undefined
                   ? 'Unknown snapshot transition'
                   : `v${fromVersion} → v${toVersion}`}
               </h4>
-              <div className="overflow-x-auto rounded-md border">
-                <table className="w-full min-w-[850px] text-left text-sm">
-                  <thead className="border-b bg-muted/50">
+              <div className="overflow-x-auto rounded-lg border">
+                <table className="w-full min-w-[850px] table-fixed text-left text-sm">
+                  <thead>
                     <tr>
                       {[
                         'Requirement',
@@ -67,13 +71,13 @@ export function ChangesView({
                         'Classification',
                         'Evidence',
                       ].map((x) => (
-                        <th key={x} className="p-2">
+                        <th key={x} className={columnWidths[x]}>
                           {x}
                         </th>
                       ))}
                     </tr>
                   </thead>
-                  <tbody className="divide-y">
+                  <tbody>
                     {groupRows.map((e) => {
                       const f = find(e.change_id);
                       const from = snapshots
@@ -93,37 +97,46 @@ export function ChangesView({
                             : `No canonical finding returned${e.comparison_reason ? ` · ${e.comparison_reason}` : ''}`;
                       return (
                         <tr key={e.change_id}>
-                          <th className="p-2">
+                          <th className="p-3 text-left align-top font-medium">
                             {to?.name ?? from?.name ?? 'Unavailable'}
-                            <span className="block font-mono text-xs break-all">
-                              {e.requirement_id}
-                            </span>
+                            <Identifier
+                              value={e.requirement_id}
+                              className="mt-0.5 block font-normal"
+                            />
                           </th>
-                          <td className="p-2">
-                            {e.operation === 'add'
-                              ? 'Added'
-                              : e.operation === 'remove'
-                                ? 'Removed'
-                                : 'Updated'}
+                          <td className="p-3 align-top">
+                            <ChangeOperation operation={e.operation} />
                           </td>
-                          <td className="p-2">
+                          <td
+                            className={cn(
+                              'p-3 align-top text-muted-foreground',
+                              e.operation === 'update' && 'line-through decoration-foreground/30',
+                            )}
+                          >
                             {e.operation === 'add'
                               ? 'Not present'
                               : value(e.from_state_id, e.requirement_id)}
                           </td>
-                          <td className="p-2">
+                          <td
+                            className={cn(
+                              'p-3 align-top',
+                              e.operation === 'remove' ? 'text-muted-foreground' : 'font-medium',
+                            )}
+                          >
                             {e.operation === 'remove'
                               ? 'Removed'
                               : value(e.to_state_id, e.requirement_id)}
                           </td>
-                          <td className="p-2">{cls}</td>
-                          <td className="p-2">
+                          <td className="p-3 align-top text-xs text-foreground-secondary">{cls}</td>
+                          <td className="p-2 text-right align-top">
                             <Button
-                              variant="outline"
+                              variant="ghost"
                               size="sm"
+                              className="text-foreground-secondary hover:text-foreground"
                               aria-label={`Inspect evidence for ${to?.name ?? from?.name ?? e.requirement_id} (${e.operation === 'add' ? 'added' : e.operation === 'remove' ? 'removed' : 'updated'}, v${snapshots.find((s) => s.id === e.from_state_id)?.version ?? 'unknown'} → v${snapshots.find((s) => s.id === e.to_state_id)?.version ?? 'unknown'})`}
                               onClick={(ev) => onInspect(e.change_id, ev.currentTarget)}
                             >
+                              <FileSearch aria-hidden="true" className="size-4" />
                               Inspect evidence
                             </Button>
                           </td>
@@ -140,3 +153,49 @@ export function ChangesView({
     </section>
   );
 }
+
+const operations = {
+  add: { label: 'Added', icon: Plus, className: 'bg-change-added-surface text-change-added' },
+  remove: {
+    label: 'Removed',
+    icon: Minus,
+    className: 'bg-change-removed-surface text-change-removed',
+  },
+  update: {
+    label: 'Updated',
+    icon: ArrowRightLeft,
+    className: 'bg-change-modified-surface text-change-modified',
+  },
+};
+
+// Change type is carried by the label and icon; color only reinforces it.
+function ChangeOperation({ operation }: { operation: string }) {
+  const item =
+    operation === 'add'
+      ? operations.add
+      : operation === 'remove'
+        ? operations.remove
+        : operations.update;
+  const Icon = item.icon;
+  return (
+    <span
+      className={cn(
+        'inline-flex items-center gap-1 rounded-sm px-1.5 py-0.5 text-xs font-medium',
+        item.className,
+      )}
+    >
+      <Icon aria-hidden="true" className="size-3" />
+      {item.label}
+    </span>
+  );
+}
+
+// Fixed widths keep columns aligned across the per-transition tables.
+const columnWidths: Record<string, string> = {
+  Requirement: 'w-[24%]',
+  Operation: 'w-28',
+  'Earlier value': 'w-[17%]',
+  'Later value': 'w-[17%]',
+  Classification: '',
+  Evidence: 'w-40',
+};

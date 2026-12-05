@@ -7,12 +7,22 @@ import {
 } from '@tanstack/react-query';
 import { useNavigate } from '@tanstack/react-router';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { AlertCircle, CheckCircle2, CircleHelp, FileText } from 'lucide-react';
+import {
+  AlertCircle,
+  CheckCircle2,
+  CircleHelp,
+  ExternalLink,
+  FileText,
+  Upload,
+  X,
+} from 'lucide-react';
 import { ApiError } from '@/lib/api/client';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Skeleton } from '@/components/ui/skeleton';
+import { CopyButton, LineageMarker, Note, SectionHeader } from '@/components/workspace';
+import { cn } from '@/lib/utils';
 import {
   acquireWorkspaceOperation,
   confirmAmendmentOrder,
@@ -190,24 +200,33 @@ export function DocumentsWorkspace({
   const items = documentItems;
   const selected = items.find((item) => item.id === documentId);
   return (
-    <section className="mt-6 space-y-6">
+    <section className="mt-6 space-y-8">
       <div>
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <h2 className="text-base font-semibold">Source documents</h2>
-          <Button
-            variant="outline"
-            aria-expanded={isRegisterExpanded}
-            onClick={(event) => {
-              setNotice('');
-              if (isRegisterExpanded) {
-                setRegisterExpanded(false);
-                event.currentTarget.focus();
-              } else setRegisterExpanded(true);
-            }}
-          >
-            {isRegisterExpanded ? 'Close registration' : 'Register document'}
-          </Button>
-        </div>
+        <SectionHeader
+          title="Source documents"
+          meta={items.length > 0 ? `${items.length} in recorded order` : undefined}
+          actions={
+            <Button
+              variant="outline"
+              size="sm"
+              aria-expanded={isRegisterExpanded}
+              onClick={(event) => {
+                setNotice('');
+                if (isRegisterExpanded) {
+                  setRegisterExpanded(false);
+                  event.currentTarget.focus();
+                } else setRegisterExpanded(true);
+              }}
+            >
+              {isRegisterExpanded ? (
+                <X aria-hidden="true" className="size-4" />
+              ) : (
+                <Upload aria-hidden="true" className="size-4" />
+              )}
+              {isRegisterExpanded ? 'Close registration' : 'Register document'}
+            </Button>
+          }
+        />
         {notice && (
           <p className="mt-2 text-sm" role="status">
             {notice}
@@ -226,61 +245,103 @@ export function DocumentsWorkspace({
             />
           </div>
         )}
-        {documents.hasNextPage && (
-          <p className="mt-2 text-xs text-muted-foreground">More documents may exist.</p>
-        )}
+        {documents.hasNextPage && <Note className="mt-2">More documents may exist.</Note>}
         {items.length === 0 ? (
-          <div className="mt-3 rounded-md border p-5">
-            <h3 className="flex items-center gap-2 text-sm font-medium">
-              <FileText aria-hidden="true" className="size-4" /> No documents registered
-            </h3>
-            <p className="mt-1 text-sm text-muted-foreground">
+          <div className="mt-3 flex flex-col items-center rounded-lg border border-dashed px-6 py-10 text-center">
+            <FileText aria-hidden="true" className="mb-3 size-5 text-muted-foreground" />
+            <h3 className="font-medium">No documents registered</h3>
+            <p className="mt-1 max-w-sm text-sm text-muted-foreground">
               Register an original PDF or an amendment to begin this tender’s document history.
             </p>
           </div>
         ) : (
-          <div className="mt-3 overflow-x-auto rounded-md border">
+          <div className="mt-3 overflow-x-auto rounded-lg border">
             <table className="w-full min-w-150 text-left text-sm">
-              <thead className="h-10 border-b bg-muted/40 text-xs font-medium text-muted-foreground">
+              <thead>
                 <tr>
-                  <th className="px-3">Document</th>
-                  <th className="px-3">Published</th>
-                  <th className="px-3">SHA-256</th>
+                  <th className="pl-4">Document</th>
+                  <th className="w-40">Published</th>
+                  <th className="w-44">SHA-256</th>
                 </tr>
               </thead>
               <tbody>
-                {items.map((item) => (
-                  <tr key={item.id} className="h-16 border-b last:border-0">
-                    <td className="px-3">
-                      <button
-                        type="button"
-                        aria-current={item.id === documentId ? 'true' : undefined}
-                        className="rounded-sm text-left hover:underline focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none aria-[current=true]:font-semibold"
-                        onClick={() =>
-                          void navigate({
-                            search: (previous) => ({ ...previous, document: item.id }),
-                          })
+                {items.map((item, index) => {
+                  const selectedRow = item.id === documentId;
+                  const placed = isPlaced(item);
+                  const previous = items[index - 1];
+                  const next = items[index + 1];
+                  return (
+                    <tr
+                      key={item.id}
+                      className={cn(
+                        'relative transition-colors',
+                        selectedRow ? 'bg-accent/60' : 'hover:bg-surface-hover/60',
+                      )}
+                    >
+                      <td className="relative py-2.5 pl-4">
+                        {/* The rail joins documents with a recorded position; an unplaced
+                            amendment is shown on its own, without implying a sequence. */}
+                        {placed && previous && isPlaced(previous) && (
+                          <span
+                            aria-hidden="true"
+                            className="absolute top-0 left-7.5 h-1/2 w-px -translate-y-px bg-border"
+                          />
+                        )}
+                        {placed && next && isPlaced(next) && (
+                          <span
+                            aria-hidden="true"
+                            className="absolute bottom-0 left-7.5 h-1/2 w-px bg-border"
+                          />
+                        )}
+                        <div className="relative flex min-w-0 items-center gap-3">
+                          <LineageMarker kind={item.kind} order={item.amendment_order} />
+                          <button
+                            type="button"
+                            aria-current={selectedRow ? 'true' : undefined}
+                            className={cn(
+                              'min-w-0 rounded-sm text-left focus-visible:outline-none',
+                              'after:absolute after:inset-0 after:content-[""]',
+                              'focus-visible:after:ring-2 focus-visible:after:ring-ring focus-visible:after:ring-inset',
+                            )}
+                            onClick={() =>
+                              void navigate({
+                                search: (previousSearch) => ({
+                                  ...previousSearch,
+                                  document: item.id,
+                                }),
+                              })
+                            }
+                          >
+                            <span className={cn('block', selectedRow && 'font-medium')}>
+                              {documentLabel(item)}
+                            </span>
+                            <span
+                              className="block max-w-80 truncate text-xs text-muted-foreground"
+                              title={item.filename}
+                            >
+                              {item.filename}
+                            </span>
+                          </button>
+                        </div>
+                      </td>
+                      <td
+                        className={
+                          item.published_at ? 'text-foreground-secondary' : 'text-muted-foreground'
                         }
                       >
-                        <span className="block">{documentLabel(item)}</span>
-                        <span className="block max-w-64 truncate text-xs text-muted-foreground">
-                          {item.filename}
+                        {item.published_at ?? 'Not recorded'}
+                      </td>
+                      <td className="font-mono text-xs text-muted-foreground">
+                        <span
+                          title={item.content_sha256}
+                          aria-label={`SHA-256 ${item.content_sha256}`}
+                        >
+                          {item.content_sha256.slice(0, 12)}…
                         </span>
-                      </button>
-                    </td>
-                    <td className="px-3 text-muted-foreground">
-                      {item.published_at ?? 'Not recorded'}
-                    </td>
-                    <td className="px-3 font-mono text-xs">
-                      <span
-                        title={item.content_sha256}
-                        aria-label={`SHA-256 ${item.content_sha256}`}
-                      >
-                        {item.content_sha256.slice(0, 12)}…
-                      </span>
-                    </td>
-                  </tr>
-                ))}
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>
@@ -289,6 +350,7 @@ export function DocumentsWorkspace({
           <Button
             className="mt-3"
             variant="outline"
+            size="sm"
             onClick={() => void documents.fetchNextPage()}
             disabled={documents.isFetchingNextPage}
           >
@@ -297,7 +359,10 @@ export function DocumentsWorkspace({
         )}
       </div>
       {documentId && !selected && (
-        <p role="status" className="rounded-md border p-4 text-sm">
+        <p
+          role="status"
+          className="rounded-lg border border-dashed p-4 text-sm text-muted-foreground"
+        >
           This document was not found in this tender.
         </p>
       )}
@@ -358,11 +423,11 @@ function RegisterDocumentForm({
   };
   return (
     <form
-      className="rounded-md border p-4"
+      className="rounded-lg border bg-background/60 p-4"
       onSubmit={submit}
       aria-describedby={message ? 'register-message' : undefined}
     >
-      <h2 className="text-base font-semibold">Register a source PDF</h2>
+      <h2 className="font-semibold">Register a source PDF</h2>
       <div className="mt-4 grid gap-4 sm:grid-cols-2">
         <div className="space-y-2">
           <Label htmlFor="source-file">PDF file</Label>
@@ -374,7 +439,7 @@ function RegisterDocumentForm({
             id="document-kind"
             value={kind}
             onChange={(event) => setKind(event.target.value as 'original' | 'amendment')}
-            className="h-9 w-full rounded-md border border-input bg-background px-3 text-sm focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+            className="h-9 w-full rounded-md border border-input bg-card px-3 text-sm shadow-control focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
           >
             <option value="original">Original</option>
             <option value="amendment">Amendment</option>
@@ -404,6 +469,10 @@ function RegisterDocumentForm({
       </Button>
     </form>
   );
+}
+
+function isPlaced(document: DocumentResponse) {
+  return document.kind === 'original' || document.amendment_order !== null;
 }
 
 function documentLabel(document: DocumentResponse) {
@@ -546,31 +615,51 @@ function DocumentDetail({
   const chosenArtifact = artifact.data;
   return (
     <section
-      className="space-y-6 rounded-md border p-4"
+      className="space-y-8 border-t pt-6"
       aria-label={`Document details: ${document.filename}`}
     >
-      <div className="flex flex-wrap items-start justify-between gap-4">
-        <div className="min-w-0">
-          <h2 className="text-base font-semibold">{document.filename}</h2>
-          <p className="mt-1 font-mono text-xs break-all text-muted-foreground">{document.id}</p>
+      <div className="space-y-3">
+        <div className="flex flex-wrap items-start justify-between gap-4">
+          <div className="flex min-w-0 items-start gap-3">
+            <LineageMarker
+              kind={document.kind}
+              order={document.amendment_order}
+              className="mt-px"
+            />
+            <div className="min-w-0">
+              <h2 className="font-semibold break-words">{document.filename}</h2>
+              <p className="mt-0.5 flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground">
+                <span>{documentLabel(document)}</span>
+                <span aria-hidden="true">·</span>
+                <span className="flex items-center gap-0.5">
+                  <span className="font-mono break-all">{document.id}</span>
+                  <CopyButton value={document.id} label="document ID" />
+                </span>
+              </p>
+            </div>
+          </div>
+          <a
+            href={documentContentUrl(document.id)}
+            target="_blank"
+            rel="noopener noreferrer"
+            aria-label="Open source PDF (opens in a new tab)"
+            className={cn(
+              'inline-flex h-9 items-center gap-2 rounded-md border bg-card px-3 text-sm font-medium shadow-control max-sm:min-h-11',
+              'hover:bg-surface-hover focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none',
+            )}
+          >
+            <ExternalLink aria-hidden="true" className="size-4" />
+            Open source PDF <span className="sr-only">opens in a new tab</span>
+          </a>
         </div>
-        <a
-          href={documentContentUrl(document.id)}
-          target="_blank"
-          rel="noopener noreferrer"
-          aria-label="Open source PDF (opens in a new tab)"
-          className="inline-flex min-h-11 items-center rounded-md border px-3 text-sm underline-offset-4 hover:underline focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
-        >
-          Open source PDF <span className="sr-only">opens in a new tab</span>
-        </a>
+        <Note>
+          The PDF opens in a new tab. If the server cannot verify or serve it (integrity failure,
+          missing file, or capacity busy), that tab shows the API error; retry later from here.
+        </Note>
       </div>
-      <p className="text-xs text-muted-foreground">
-        The PDF opens in a new tab. If the server cannot verify or serve it (integrity failure,
-        missing file, or capacity busy), that tab shows the API error; retry later from here.
-      </p>
       {document.kind === 'amendment' && document.amendment_order === null && (
-        <div className="max-w-md border-t pt-4">
-          <h3 className="font-medium">Confirm amendment order</h3>
+        <div className="max-w-md rounded-lg border p-4">
+          <h3 className="font-semibold">Confirm amendment order</h3>
           <p className="mt-1 text-sm text-muted-foreground">
             An assigned order is permanent and cannot be changed through TenderDiff.
           </p>
@@ -646,6 +735,7 @@ function DocumentDetail({
           </div>
           <Button
             variant="outline"
+            size="sm"
             disabled={busy || parse.isPending}
             onClick={() => parse.mutate()}
           >
@@ -664,6 +754,7 @@ function DocumentDetail({
           </div>
           <Button
             variant="outline"
+            size="sm"
             disabled={busy || extract.isPending || extractionDisabled}
             onClick={() => extract.mutate()}
           >
@@ -671,7 +762,7 @@ function DocumentDetail({
           </Button>
         </div>
         {extractionDisabled && (
-          <p className="mt-3 rounded-md border p-3 text-sm">
+          <p className="mt-3 rounded-lg border border-dashed p-3 text-sm text-muted-foreground">
             Extraction is disabled on this server. It can be enabled in server configuration.
           </p>
         )}
@@ -724,33 +815,39 @@ function ParseHistory({
       {query.hasNextPage && (
         <p className="mb-2 text-xs text-muted-foreground">More parsing runs may exist.</p>
       )}
-      <div className="overflow-x-auto rounded-md border">
+      <div className="overflow-x-auto rounded-lg border">
         <table className="w-full min-w-175 text-left text-sm">
-          <thead className="h-10 border-b bg-muted/40 text-xs text-muted-foreground">
+          <thead>
             <tr>
-              <th className="px-3">Outcome</th>
-              <th className="px-3">Parser</th>
-              <th className="px-3">Started / finished</th>
-              <th className="px-3">Failure</th>
-              <th className="px-3">Artifact</th>
+              <th>Outcome</th>
+              <th>Parser</th>
+              <th>Started / finished</th>
+              <th>Failure</th>
+              <th>Artifact</th>
             </tr>
           </thead>
           <tbody>
             {newestFirst.map((run, index) => (
-              <tr key={run.id} className="h-12 border-b last:border-0">
-                <td className="px-3">
+              <tr key={run.id}>
+                <td>
                   <Outcome value={run.outcome} />
                   {index === 0 && newestFirst.length < 100 && (
-                    <span className="ml-2 text-xs text-muted-foreground">Latest</span>
+                    <span className="ml-2 rounded-sm bg-muted px-1.5 py-0.5 text-xs text-muted-foreground">
+                      Latest
+                    </span>
                   )}
                 </td>
-                <td className="px-3">{run.parser}</td>
-                <td className="px-3">
+                <td className="font-mono text-xs">{run.parser}</td>
+                <td className="font-mono text-xs">
                   <span className="block">{run.started_at}</span>
-                  <span className="block text-xs text-muted-foreground">{run.finished_at}</span>
+                  <span className="block text-muted-foreground">{run.finished_at}</span>
                 </td>
-                <td className="px-3">{run.failure_code ?? '—'}</td>
-                <td className="px-3">{run.artifact_sha256 ? 'Available' : 'Unavailable'}</td>
+                <td className={run.failure_code ? '' : 'text-muted-foreground'}>
+                  {run.failure_code ?? '—'}
+                </td>
+                <td className={run.artifact_sha256 ? '' : 'text-muted-foreground'}>
+                  {run.artifact_sha256 ? 'Available' : 'Unavailable'}
+                </td>
               </tr>
             ))}
           </tbody>
@@ -804,47 +901,45 @@ function ExtractionHistory({
       </p>
     );
   return (
-    <div className="mt-3 overflow-x-auto rounded-md border">
+    <div className="mt-3 overflow-x-auto rounded-lg border">
       <table className="w-full min-w-210 text-left text-sm">
-        <thead className="h-10 border-b bg-muted/40 text-xs text-muted-foreground">
+        <thead>
           <tr>
-            <th className="px-3">Outcome</th>
-            <th className="px-3">Strategy</th>
-            <th className="px-3">Requested / returned model</th>
-            <th className="px-3">Tokens</th>
-            <th className="px-3">Failure</th>
-            <th className="px-3">Artifact</th>
-            <th className="px-3">Candidates</th>
+            <th>Outcome</th>
+            <th>Strategy</th>
+            <th>Requested / returned model</th>
+            <th>Tokens</th>
+            <th>Failure</th>
+            <th>Artifact</th>
+            <th>Candidates</th>
           </tr>
         </thead>
         <tbody>
           {rows.map((run) => (
-            <tr key={run.id} className="h-12 border-b last:border-0">
-              <td className="px-3">
+            <tr key={run.id} className={cn(selectedRun === run.id && 'bg-accent/60')}>
+              <td>
                 <Outcome value={run.outcome} />
               </td>
-              <td className="px-3">{run.strategy ?? 'Not recorded'}</td>
-              <td className="px-3">
+              <td className="font-mono text-xs">{run.strategy ?? 'Not recorded'}</td>
+              <td>
                 <span className="block">Requested: {run.requested_model ?? '—'}</span>
                 <span className="block text-xs text-muted-foreground">
                   Returned: {run.returned_model ?? '—'}
                 </span>
               </td>
-              <td className="px-3 tabular-nums">
+              <td className="text-xs tabular-nums">
                 {run.input_tokens === null &&
                 run.output_tokens === null &&
                 run.total_tokens === null
                   ? '—'
                   : `In ${run.input_tokens ?? '—'} / out ${run.output_tokens ?? '—'} / total ${run.total_tokens ?? '—'}`}
               </td>
-              <td className="px-3">
-                {[run.failure_code, run.failure_stage].filter(Boolean).join(' / ') || '—'}
-              </td>
-              <td className="px-3">{run.artifact_available ? 'Available' : 'Unavailable'}</td>
-              <td className="px-3">
+              <td>{[run.failure_code, run.failure_stage].filter(Boolean).join(' / ') || '—'}</td>
+              <td>{run.artifact_available ? 'Available' : 'Unavailable'}</td>
+              <td>
                 {run.outcome === 'success' && run.artifact_available ? (
                   <Button
-                    variant="outline"
+                    variant={selectedRun === run.id ? 'secondary' : 'outline'}
                     size="sm"
                     disabled={busy || loadingRun === run.id}
                     aria-pressed={selectedRun === run.id}
@@ -888,9 +983,15 @@ function ExtractionHistory({
 
 function Outcome({ value }: { value: string }) {
   const Icon = value === 'success' ? CheckCircle2 : value === 'failed' ? AlertCircle : CircleHelp;
+  const tone =
+    value === 'success'
+      ? 'text-status-connected'
+      : value === 'failed'
+        ? 'text-status-unavailable'
+        : 'text-status-pending';
   return (
     <span className="inline-flex items-center gap-1.5">
-      <Icon aria-hidden="true" className="size-4" />
+      <Icon aria-hidden="true" className={cn('size-4', tone)} />
       {value}
     </span>
   );
@@ -908,23 +1009,27 @@ function CandidatePanel({
       ? [...(artifact.output.proposals ?? []), ...(artifact.output.instructions ?? [])]
       : [...(artifact.output.metadata ?? []), ...(artifact.output.requirements ?? [])];
   return (
-    <section className="mt-4 rounded-md border p-4">
-      <h4 className="font-semibold">Extracted candidates — unverified</h4>
-      <p className="mt-1 font-mono text-xs text-muted-foreground">
-        Run {run.id} · {run.started_at}
-      </p>
-      <p className="mt-1 text-sm text-muted-foreground">
-        These candidates are not verified, not reviewed, and are not tender state.
-      </p>
-      <ul className="mt-4 space-y-4">
+    <section className="mt-4 rounded-lg border border-dashed">
+      <div className="border-b border-dashed px-4 py-3">
+        <h4 className="flex flex-wrap items-center gap-2 font-semibold">
+          Extracted candidates — unverified
+        </h4>
+        <p className="mt-0.5 font-mono text-xs text-muted-foreground">
+          Run {run.id} · {run.started_at}
+        </p>
+        <Note className="mt-2">
+          These candidates are not verified, not reviewed, and are not tender state.
+        </Note>
+      </div>
+      <ul className="divide-y divide-border-subtle">
         {candidates.map((candidate, index) => (
-          <li key={`${candidate.category}-${index}`} className="border-t pt-3 text-sm">
+          <li key={`${candidate.category}-${index}`} className="px-4 py-3 text-sm">
             <p className="font-medium">
               {'name' in candidate
                 ? candidate.name
                 : (candidate.target_description ?? candidate.category)}
             </p>
-            <p className="text-xs text-muted-foreground">
+            <p className="mt-0.5 font-mono text-xs text-muted-foreground">
               {candidate.category} · {'status' in candidate ? candidate.status : candidate.intent}
             </p>
             {'extracted_value' in candidate && candidate.extracted_value !== null && (
@@ -944,7 +1049,7 @@ function CandidatePanel({
             )}
             {candidate.issue && <p className="mt-2">Issue: {candidate.issue}</p>}
             {candidate.evidence.map((evidence, evidenceIndex) => (
-              <p key={evidenceIndex} className="mt-2 text-muted-foreground">
+              <p key={evidenceIndex} className="mt-2 text-xs leading-5 text-muted-foreground">
                 {evidence.page_number ? `Page ${evidence.page_number}` : 'Source clue'}
                 {evidence.quote ? ` · “${evidence.quote}”` : ''}
               </p>
@@ -953,7 +1058,9 @@ function CandidatePanel({
         ))}
       </ul>
       {candidates.length === 0 && (
-        <p className="mt-3 text-sm text-muted-foreground">No candidate details were returned.</p>
+        <p className="px-4 py-3 text-sm text-muted-foreground">
+          No candidate details were returned.
+        </p>
       )}
     </section>
   );

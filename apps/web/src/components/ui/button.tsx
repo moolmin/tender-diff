@@ -3,21 +3,22 @@ import type { ButtonHTMLAttributes } from 'react';
 import { cn } from '@/lib/utils';
 
 const buttonVariants = cva(
-  'inline-flex cursor-pointer items-center justify-center gap-2 rounded-md px-4 py-2 text-sm font-medium whitespace-nowrap transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background focus-visible:outline-none disabled:pointer-events-none disabled:cursor-not-allowed disabled:opacity-50',
+  'inline-flex cursor-pointer items-center justify-center gap-2 rounded-md text-sm font-medium whitespace-nowrap transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background focus-visible:outline-none disabled:pointer-events-none disabled:cursor-not-allowed disabled:opacity-50',
   {
     variants: {
       variant: {
         default: 'bg-primary text-primary-foreground hover:bg-primary/90',
-        secondary: 'bg-secondary text-secondary-foreground hover:bg-secondary/80',
-        outline: 'border border-input bg-background text-foreground hover:bg-accent',
-        ghost: 'text-foreground hover:bg-accent',
+        secondary: 'bg-secondary text-secondary-foreground hover:bg-surface-hover',
+        outline:
+          'border border-input bg-card text-foreground shadow-control hover:bg-surface-hover',
+        ghost: 'text-foreground hover:bg-surface-hover',
         destructive: 'bg-destructive text-destructive-foreground hover:bg-destructive/90',
       },
       size: {
-        default: 'h-10',
-        sm: 'h-9 rounded-md px-3',
-        lg: 'h-11 rounded-md px-8',
-        icon: 'size-10 px-0',
+        default: 'h-9 px-3.5',
+        sm: 'h-8 px-3',
+        lg: 'h-10 px-5',
+        icon: 'size-9 px-0',
       },
     },
     defaultVariants: { variant: 'default', size: 'default' },

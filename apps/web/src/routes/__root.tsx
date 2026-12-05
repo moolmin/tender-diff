@@ -20,12 +20,16 @@ function TenderBreadcrumb({ tenderId, pathname }: { tenderId: string; pathname: 
   return (
     <>
       <li className="hidden sm:block">
-        <Link to="/tenders" activeOptions={{ exact: true }} className="hover:underline">
+        <Link
+          to="/tenders"
+          activeOptions={{ exact: true }}
+          className="text-muted-foreground transition-colors hover:text-foreground"
+        >
           Tenders
         </Link>
       </li>
       <li aria-hidden="true" className="hidden text-muted-foreground sm:block">
-        <ChevronRight className="size-3.5" />
+        <ChevronRight className="size-3.5 opacity-60" />
       </li>
       {title ? (
         <>
@@ -34,17 +38,17 @@ function TenderBreadcrumb({ tenderId, pathname }: { tenderId: string; pathname: 
               to="/tenders/$tenderId"
               params={{ tenderId }}
               title={title}
-              className="block max-w-64 truncate hover:underline"
+              className="block max-w-80 truncate text-muted-foreground transition-colors hover:text-foreground"
             >
               {title}
             </Link>
           </li>
           <li aria-hidden="true" className="hidden text-muted-foreground sm:block">
-            <ChevronRight className="size-3.5" />
+            <ChevronRight className="size-3.5 opacity-60" />
           </li>
         </>
       ) : null}
-      <li aria-current="page" className="truncate font-medium">
+      <li aria-current="page" className="truncate font-medium text-foreground">
         {tab}
       </li>
     </>
@@ -69,12 +73,12 @@ function RootLayout() {
         <header
           className={cn(
             'sticky top-0 z-(--z-sticky) flex h-12 shrink-0 items-center gap-2',
-            'border-b border-border-subtle bg-card px-4 sm:px-6',
+            'border-b border-border-subtle bg-card px-3 sm:px-4',
           )}
         >
           <SidebarTrigger aria-label="Toggle sidebar" />
           <nav aria-label="Breadcrumb" className="min-w-0 flex-1 overflow-hidden">
-            <ol className="flex min-w-0 items-center gap-2 text-xs">
+            <ol className="flex min-w-0 items-center gap-1.5 text-sm">
               {tenderId ? (
                 <TenderBreadcrumb tenderId={tenderId} pathname={pathname} />
               ) : pageTitle ? (
@@ -85,7 +89,7 @@ function RootLayout() {
             </ol>
           </nav>
         </header>
-        <div className="min-w-0 flex-1 px-4 py-6 sm:px-7">
+        <div className="min-w-0 flex-1 px-4 py-6 sm:px-8">
           <Outlet />
         </div>
       </SidebarInset>

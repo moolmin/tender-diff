@@ -170,15 +170,18 @@ export function ComparisonWorkspace({
   return (
     <div className="space-y-6 py-6">
       <header>
-        <h2 ref={heading} tabIndex={-1} className="text-lg font-semibold">
+        <h2 ref={heading} tabIndex={-1} className="font-semibold">
           {view === 'changes' ? 'Changes' : 'Analysis'}
         </h2>
-        <p className="mt-1 text-sm text-muted-foreground">
+        <p className="mt-0.5 text-sm text-muted-foreground">
           Compare explicit authoritative revisions. No pair is selected automatically.
         </p>
       </header>
-      <section className="flex flex-wrap items-end gap-3" aria-label="Comparison selection">
-        <label className="grid w-full min-w-0 gap-1 text-sm sm:w-auto sm:max-w-md">
+      <section
+        className="flex flex-wrap items-end gap-3 rounded-lg border bg-background/60 p-3"
+        aria-label="Comparison selection"
+      >
+        <label className="grid w-full min-w-0 gap-1.5 text-xs font-medium text-muted-foreground sm:w-auto sm:max-w-md">
           Earlier revision
           <Select
             value={draftFrom || 'none'}
@@ -199,7 +202,7 @@ export function ComparisonWorkspace({
             </SelectContent>
           </Select>
         </label>
-        <label className="grid w-full min-w-0 gap-1 text-sm sm:w-auto sm:max-w-md">
+        <label className="grid w-full min-w-0 gap-1.5 text-xs font-medium text-muted-foreground sm:w-auto sm:max-w-md">
           Later revision
           <Select
             value={draftTo || 'none'}
@@ -220,9 +223,15 @@ export function ComparisonWorkspace({
             </SelectContent>
           </Select>
         </label>
-        <Button onClick={compare}>Compare</Button>
+        <Button onClick={compare} className="max-sm:w-full">
+          Compare
+        </Button>
       </section>
-      {!from && !to && <p role="status">Choose an earlier and later revision to compare.</p>}
+      {!from && !to && (
+        <p role="status" className="text-sm text-muted-foreground">
+          Choose an earlier and later revision to compare.
+        </p>
+      )}
       {!!from !== !!to && <p role="status">Choose both revisions.</p>}
       {from && to && from === to && <p role="status">Choose two distinct revisions.</p>}
       {(from && to && !snapshots.some((s) => s.id === from)) ||
@@ -231,11 +240,11 @@ export function ComparisonWorkspace({
       ) : null}
       {validPair && query.isPending && <Skeleton className="h-24 w-full" />}
       {validPair && (
-        <p className="min-w-0 text-sm break-words">
+        <p className="min-w-0 text-sm break-words text-foreground-secondary">
           Comparing v{selected?.baseline_version ?? snapshots.find((s) => s.id === from)?.version}{' '}
-          <span className="font-mono break-all">{from}</span> → v
+          <span className="font-mono text-xs break-all text-muted-foreground">{from}</span> → v
           {selected?.target_version ?? snapshots.find((s) => s.id === to)?.version}{' '}
-          <span className="font-mono break-all">{to}</span>
+          <span className="font-mono text-xs break-all text-muted-foreground">{to}</span>
         </p>
       )}
       {validPair && query.isError && (
@@ -268,7 +277,7 @@ export function ComparisonWorkspace({
               to={view === 'changes' ? '/tenders/$tenderId/analysis' : '/tenders/$tenderId/changes'}
               params={{ tenderId }}
               search={linkSearch}
-              className="underline"
+              className="inline-flex min-h-8 items-center gap-1 rounded-sm font-medium text-primary hover:underline focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
             >
               View {view === 'changes' ? 'analysis' : 'changes'}
             </Link>

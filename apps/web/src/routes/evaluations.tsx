@@ -14,13 +14,11 @@ function EvaluationsPage() {
       <section
         className={cn(
           'flex-col-center min-h-56',
-          'rounded-lg border border-dashed bg-card px-6 py-10 text-center',
+          'rounded-lg border border-dashed px-6 py-10 text-center',
         )}
       >
-        <span className="mb-4 flex-center size-10 rounded-lg bg-secondary text-secondary-foreground">
-          <ClipboardCheck aria-hidden="true" className="size-5" />
-        </span>
-        <h2 className="text-base font-medium">Evaluation workspace</h2>
+        <ClipboardCheck aria-hidden="true" className="mb-3 size-5 text-muted-foreground" />
+        <h2 className="font-medium">Evaluation workspace</h2>
         <p className="mt-1 max-w-sm text-sm text-muted-foreground">
           Evaluation datasets and runs are not implemented yet.
         </p>

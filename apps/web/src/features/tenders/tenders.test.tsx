@@ -1,3 +1,4 @@
+import { formatDate } from '@/components/workspace';
 import { createMemoryHistory, createRouter, RouterProvider } from '@tanstack/react-router';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
@@ -178,10 +179,31 @@ describe('tender overview (B2)', () => {
   it('renders tender identity values from the API', async () => {
     vi.stubGlobal('fetch', overviewFetch());
     renderApp(`/tenders/${tender.id}`);
-    expect(await screen.findByText('Bridge repair', { selector: 'dd' })).toBeInTheDocument();
-    expect(screen.getByText('Not recorded')).toBeInTheDocument();
-    expect(screen.getByText(tender.created_at)).toBeInTheDocument();
+    expect(
+      await screen.findByRole('heading', { level: 1, name: 'Bridge repair' }),
+    ).toBeInTheDocument();
+    expect(screen.getByText('Buyer not recorded', { selector: 'dd' })).toBeInTheDocument();
+    const created = screen.getByText(formatDate(tender.created_at));
+    expect(created).toHaveAttribute('dateTime', tender.created_at);
+    expect(created).toHaveAttribute('title', tender.created_at);
     expect(screen.getAllByText(tender.id).length).toBeGreaterThan(0);
+    expect(screen.getByRole('button', { name: 'Copy tender ID' })).toBeInTheDocument();
+  });
+
+  it('announces whether copying the tender ID succeeded', async () => {
+    const writeText = vi
+      .fn()
+      .mockResolvedValueOnce(undefined)
+      .mockRejectedValueOnce(new Error('denied'));
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+    vi.stubGlobal('fetch', overviewFetch());
+    renderApp(`/tenders/${tender.id}`);
+    const copy = await screen.findByRole('button', { name: 'Copy tender ID' });
+    fireEvent.click(copy);
+    expect(await screen.findByText('tender ID copied')).toBeInTheDocument();
+    expect(writeText).toHaveBeenCalledWith(tender.id);
+    fireEvent.click(copy);
+    expect(await screen.findByText('Could not copy tender ID')).toBeInTheDocument();
   });
 
   it('uses singular labels for overview counts of one', async () => {
@@ -276,7 +298,8 @@ describe('tender overview (B2)', () => {
         name: 'Review the original document and establish the baseline',
       }),
     ).toBeInTheDocument();
-    expect(screen.getByText(/Original\.pdf · original/)).toBeInTheDocument();
+    const originalRow = screen.getByText('Original.pdf').closest('li');
+    expect(originalRow).toHaveTextContent('Original');
   });
 
   it('suggests amendment reconciliation when a baseline and amendment are available', async () => {
@@ -294,7 +317,7 @@ describe('tender overview (B2)', () => {
     expect(
       await screen.findByRole('link', { name: 'Reconcile amendments in Review' }),
     ).toBeInTheDocument();
-    expect(screen.getByText(/Amendment\.pdf · amendment · order 8/)).toBeInTheDocument();
+    expect(screen.getByText('Amendment.pdf').closest('li')).toHaveTextContent('Amendment 8');
   });
 
   it('offers revision comparison when history contains at least two revisions', async () => {
@@ -410,10 +433,9 @@ describe('tender overview (B2)', () => {
     expect(
       screen.getByText(
         (_, element) =>
-          element?.tagName === 'P' &&
-          element.textContent?.includes(
-            'Current revision v17 · as-of order 42 · state ID state-value-verbatim',
-          ) === true,
+          element?.tagName === 'DL' &&
+          element.textContent?.includes('v17 · as-of order 42') === true &&
+          element.textContent?.includes('state-value-verbatim') === true,
       ),
     ).toBeInTheDocument();
   });
