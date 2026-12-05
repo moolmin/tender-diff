@@ -1,0 +1,22 @@
+{
+  "dataset_id": "real-world-private-sequence",
+  "dataset_version": "1",
+  "dataset_schema_version": "2",
+  "annotation_guidelines_version": "1",
+  "cases": [
+    {
+      "case_id": "replace-with-private-case-id",
+      "case_version": "1",
+      "cohort": "real_world",
+      "split": "development",
+      "scenario_tags": [],
+      "provenance": {"source_urls": [], "retrieved_at": null, "retrieval_method": null, "licence": "record redistribution rights"},
+      "annotation": {"status": "llm_draft", "coverage": "partial", "annotator": null, "reviewed_at": null, "notes": "Pending human review."},
+      "documents": [],
+      "expected_states": [],
+      "expected_operations": [],
+      "expected_issues": [],
+      "out_of_scope": []
+    }
+  ]
+}

@@ -153,6 +153,8 @@ A visual and usability refinement of the completed Phase 8 workspace before Phas
 
 See the [Phase 9 implementation plan](docs/plans/phase-9.md) for the approved evaluation protocol, scoring contract, evaluation conditions, and milestone specifications.
 
+Accepted milestones: 9.0 (protocol), 9.1 (dataset schema 2 with validation, the fictional `synthetic-sequences-v1` sequence dataset with ground truth authored by construction and not human reviewed, hand-written scripted extraction predictions, annotation guidelines, and a real-world template). No human-annotated or real-world dataset exists yet.
+
 Phase 9 extends the Phase 5B harness into a future Experiments workspace with two distinct modes: **Extraction Strategy** compares native PDF extraction with parsed-document input; **End-to-End Comparison** compares a competitive LLM-only baseline with the complete TenderDiff pipeline. Run both modes through the shared harness and existing application services rather than duplicating extraction, verification, or reconciliation logic. Do not claim an advantage over the baseline before reproducible evaluation supports it.
 
 - [ ] Expand human-annotated expected outputs and datasets to cover sequential amendments and critical failure cases

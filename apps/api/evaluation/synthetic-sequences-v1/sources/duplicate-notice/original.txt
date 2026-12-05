@@ -1,0 +1,6 @@
+Tender: Willow Borough Records Digitization
+Solicitation number: TD-2027-085
+Questions close on 2027-04-10.
+Records are held at Willow Borough Archive.
+Digital records must be retained for 7 years.
+Stored records must use AES-256 encryption.

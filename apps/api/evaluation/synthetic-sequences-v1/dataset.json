@@ -1,0 +1,2981 @@
+{
+  "dataset_id": "synthetic-sequences-v1",
+  "dataset_version": "1",
+  "dataset_schema_version": "2",
+  "annotation_guidelines_version": "1",
+  "cases": [
+    {
+      "case_id": "deadline-shift",
+      "case_version": "1",
+      "cohort": "synthetic_regression",
+      "split": "development",
+      "scenario_tags": [
+        "deadline_change",
+        "unaffected_preservation",
+        "metadata_only_change"
+      ],
+      "provenance": {
+        "authorship": "Hand-authored fictional source text and annotations",
+        "seed_text": "Submission deadline is 2027-05-14."
+      },
+      "annotation": {
+        "status": "synthetic_by_construction",
+        "coverage": "full",
+        "annotator": null,
+        "reviewed_at": null,
+        "notes": "Ground truth was authored with the fixture by the development agent and is not human reviewed."
+      },
+      "documents": [
+        {
+          "document_id": "original",
+          "kind": "original",
+          "order": 0,
+          "source_path": "pdfs/deadline-shift/original.pdf",
+          "sha256": "57cd653cb9ef583fb162de0f6c2c56b0ef02cadedd228f6275a4dc7c48598ae2",
+          "page_count": 2,
+          "expected_extraction": {
+            "document_kind": "original",
+            "metadata": [
+              {
+                "category": "tender_metadata",
+                "name": "Tender title",
+                "status": "extracted",
+                "extracted_value": "Riverside Pump Station Renewal",
+                "evidence": [
+                  {
+                    "page_number": 1,
+                    "quote": "Tender: Riverside Pump Station Renewal"
+                  }
+                ],
+                "issue": null
+              },
+              {
+                "category": "tender_metadata",
+                "name": "Solicitation number",
+                "status": "extracted",
+                "extracted_value": "TD-2027-041",
+                "evidence": [
+                  {
+                    "page_number": 1,
+                    "quote": "Solicitation number: TD-2027-041"
+                  }
+                ],
+                "issue": null
+              },
+              {
+                "category": "date",
+                "name": "Submission deadline",
+                "status": "extracted",
+                "extracted_value": "2027-05-14",
+                "evidence": [
+                  {
+                    "page_number": 1,
+                    "quote": "Submission deadline: 2027-05-14."
+                  }
+                ],
+                "issue": null
+              }
+            ],
+            "requirements": [
+              {
+                "category": "other_requirement",
+                "name": "Site location",
+                "status": "extracted",
+                "extracted_value": "Riverside District",
+                "evidence": [
+                  {
+                    "page_number": 2,
+                    "quote": "Site location: Riverside District."
+                  }
+                ],
+                "issue": null
+              },
+              {
+                "category": "other_requirement",
+                "name": "Contract duration",
+                "status": "extracted",
+                "extracted_value": "18 months",
+                "evidence": [
+                  {
+                    "page_number": 2,
+                    "quote": "The contract duration is 18 months."
+                  }
+                ],
+                "issue": null
+              },
+              {
+                "category": "bonding_requirement",
+                "name": "Performance bond",
+                "status": "extracted",
+                "extracted_value": "5 percent of contract value",
+                "evidence": [
+                  {
+                    "page_number": 2,
+                    "quote": "A performance bond of 5 percent of contract value is required."
+                  }
+                ],
+                "issue": null
+              }
+            ]
+          }
+        },
+        {
+          "document_id": "amendment-1",
+          "kind": "amendment",
+          "order": 1,
+          "source_path": "pdfs/deadline-shift/amendment-1.pdf",
+          "sha256": "349d3e65f005dc1bf9459a1845ac29f6dd68c2f65c81e366b3ca2a3508f6eb52",
+          "page_count": 1,
+          "expected_extraction": {
+            "document_kind": "amendment",
+            "instructions": [],
+            "proposals": [
+              {
+                "intent": "update",
+                "category": "date",
+                "target_description": "Submission deadline",
+                "section_hint": null,
+                "target_quote": null,
+                "previous_value": null,
+                "proposed_value": "2027-05-21",
+                "evidence": [
+                  {
+                    "page_number": 1,
+                    "quote": "Amendment 1: The submission deadline is extended to 2027-05-21.",
+                    "section_hint": null,
+                    "table_context": null
+                  }
+                ],
+                "issue": null
+              }
+            ]
+          }
+        }
+      ],
+      "expected_states": [
+        [
+          {
+            "key": "Tender title",
+            "category": "tender_metadata",
+            "aliases": [],
+            "value": "Riverside Pump Station Renewal",
+            "value_aliases": [],
+            "evidence": [
+              {
+                "document_id": "original",
+                "page_number": 1,
+                "quote": "Tender: Riverside Pump Station Renewal"
+              }
+            ]
+          },
+          {
+            "key": "Solicitation number",
+            "category": "tender_metadata",
+            "aliases": [],
+            "value": "TD-2027-041",
+            "value_aliases": [],
+            "evidence": [
+              {
+                "document_id": "original",
+                "page_number": 1,
+                "quote": "Solicitation number: TD-2027-041"
+              }
+            ]
+          },
+          {
+            "key": "Submission deadline",
+            "category": "date",
+            "aliases": [],
+            "value": "2027-05-14",
+            "value_aliases": [],
+            "evidence": [
+              {
+                "document_id": "original",
+                "page_number": 1,
+                "quote": "Submission deadline: 2027-05-14."
+              }
+            ]
+          },
+          {
+            "key": "Site location",
+            "category": "other_requirement",
+            "aliases": [],
+            "value": "Riverside District",
+            "value_aliases": [],
+            "evidence": [
+              {
+                "document_id": "original",
+                "page_number": 2,
+                "quote": "Site location: Riverside District."
+              }
+            ]
+          },
+          {
+            "key": "Contract duration",
+            "category": "other_requirement",
+            "aliases": [],
+            "value": "18 months",
+            "value_aliases": [],
+            "evidence": [
+              {
+                "document_id": "original",
+                "page_number": 2,
+                "quote": "The contract duration is 18 months."
+              }
+            ]
+          },
+          {
+            "key": "Performance bond",
+            "category": "bonding_requirement",
+            "aliases": [],
+            "value": "5 percent of contract value",
+            "value_aliases": [],
+            "evidence": [
+              {
+                "document_id": "original",
+                "page_number": 2,
+                "quote": "A performance bond of 5 percent of contract value is required."
+              }
+            ]
+          }
+        ],
+        [
+          {
+            "key": "Submission deadline",
+            "category": "date",
+            "aliases": [],
+            "value": "2027-05-21",
+            "value_aliases": [],
+            "evidence": [
+              {
+                "document_id": "amendment-1",
+                "page_number": 1,
+                "quote": "Amendment 1: The submission deadline is extended to 2027-05-21."
+              }
+            ]
+          },
+          {
+            "key": "Tender title",
+            "category": "tender_metadata",
+            "aliases": [],
+            "value": "Riverside Pump Station Renewal",
+            "value_aliases": [],
+            "evidence": [
+              {
+                "document_id": "original",
+                "page_number": 1,
+                "quote": "Tender: Riverside Pump Station Renewal"
+              }
+            ]
+          },
+          {
+            "key": "Solicitation number",
+            "category": "tender_metadata",
+            "aliases": [],
+            "value": "TD-2027-041",
+            "value_aliases": [],
+            "evidence": [
+              {
+                "document_id": "original",
+                "page_number": 1,
+                "quote": "Solicitation number: TD-2027-041"
+              }
+            ]
+          },
+          {
+            "key": "Site location",
+            "category": "other_requirement",
+            "aliases": [],
+            "value": "Riverside District",
+            "value_aliases": [],
+            "evidence": [
+              {
+                "document_id": "original",
+                "page_number": 2,
+                "quote": "Site location: Riverside District."
+              }
+            ]
+          },
+          {
+            "key": "Contract duration",
+            "category": "other_requirement",
+            "aliases": [],
+            "value": "18 months",
+            "value_aliases": [],
+            "evidence": [
+              {
+                "document_id": "original",
+                "page_number": 2,
+                "quote": "The contract duration is 18 months."
+              }
+            ]
+          },
+          {
+            "key": "Performance bond",
+            "category": "bonding_requirement",
+            "aliases": [],
+            "value": "5 percent of contract value",
+            "value_aliases": [],
+            "evidence": [
+              {
+                "document_id": "original",
+                "page_number": 2,
+                "quote": "A performance bond of 5 percent of contract value is required."
+              }
+            ]
+          }
+        ]
+      ],
+      "expected_operations": [
+        {
+          "document_id": "amendment-1",
+          "intent": "update",
+          "key": "Submission deadline",
+          "value": "2027-05-21"
+        }
+      ],
+      "expected_issues": [],
+      "out_of_scope": []
+    },
+    {
+      "case_id": "price-revisions",
+      "case_version": "1",
+      "cohort": "synthetic_regression",
+      "split": "development",
+      "scenario_tags": [
+        "repeated_modification",
+        "later_supersession",
+        "unaffected_preservation"
+      ],
+      "provenance": {
+        "authorship": "Hand-authored fictional source text and annotations",
+        "seed_text": "Maximum contract value is EUR 12,500.00."
+      },
+      "annotation": {
+        "status": "synthetic_by_construction",
+        "coverage": "full",
+        "annotator": null,
+        "reviewed_at": null,
+        "notes": "Ground truth was authored with the fixture by the development agent and is not human reviewed."
+      },
+      "documents": [
+        {
+          "document_id": "original",
+          "kind": "original",
+          "order": 0,
+          "source_path": "pdfs/price-revisions/original.pdf",
+          "sha256": "eec0aa8fe0c15413090fb7632ef8b34e92d33131c35b506f46f7b4121e64a676",
+          "page_count": 2,
+          "expected_extraction": {
+            "document_kind": "original",
+            "metadata": [
+              {
+                "category": "tender_metadata",
+                "name": "Tender title",
+                "status": "extracted",
+                "extracted_value": "Cedar Valley Fleet Maintenance",
+                "evidence": [
+                  {
+                    "page_number": 1,
+                    "quote": "Tender: Cedar Valley Fleet Maintenance"
+                  }
+                ],
+                "issue": null
+              },
+              {
+                "category": "tender_metadata",
+                "name": "Solicitation number",
+                "status": "extracted",
+                "extracted_value": "TD-2027-052",
+                "evidence": [
+                  {
+                    "page_number": 1,
+                    "quote": "Solicitation number: TD-2027-052"
+                  }
+                ],
+                "issue": null
+              }
+            ],
+            "requirements": [
+              {
+                "category": "financial_requirement",
+                "name": "Maximum contract value",
+                "status": "extracted",
+                "extracted_value": "EUR 12,500.00",
+                "evidence": [
+                  {
+                    "page_number": 1,
+                    "quote": "Maximum contract value is EUR 12,500.00."
+                  }
+                ],
+                "issue": null
+              },
+              {
+                "category": "other_requirement",
+                "name": "Service region",
+                "status": "extracted",
+                "extracted_value": "Cedar Valley",
+                "evidence": [
+                  {
+                    "page_number": 2,
+                    "quote": "Service region: Cedar Valley."
+                  }
+                ],
+                "issue": null
+              },
+              {
+                "category": "other_requirement",
+                "name": "Contract duration",
+                "status": "extracted",
+                "extracted_value": "24 months",
+                "evidence": [
+                  {
+                    "page_number": 2,
+                    "quote": "The contract duration is 24 months."
+                  }
+                ],
+                "issue": null
+              },
+              {
+                "category": "insurance_requirement",
+                "name": "Insurance coverage",
+                "status": "extracted",
+                "extracted_value": "EUR 1,000,000",
+                "evidence": [
+                  {
+                    "page_number": 2,
+                    "quote": "General liability insurance of EUR 1,000,000 is required."
+                  }
+                ],
+                "issue": null
+              }
+            ]
+          }
+        },
+        {
+          "document_id": "amendment-1",
+          "kind": "amendment",
+          "order": 1,
+          "source_path": "pdfs/price-revisions/amendment-1.pdf",
+          "sha256": "046a96e31f674c809b2ae4ced0c3ff4d7db14c4c8b67c6e3f197b9c411386a25",
+          "page_count": 1,
+          "expected_extraction": {
+            "document_kind": "amendment",
+            "proposals": [
+              {
+                "intent": "update",
+                "category": "financial_requirement",
+                "target_description": "Maximum contract value",
+                "previous_value": null,
+                "proposed_value": "EUR 14,000.00",
+                "evidence": [
+                  {
+                    "page_number": 1,
+                    "quote": "Amendment 1: Increase the maximum contract value to EUR 14,000.00."
+                  }
+                ],
+                "issue": null
+              }
+            ],
+            "instructions": []
+          }
+        },
+        {
+          "document_id": "amendment-2",
+          "kind": "amendment",
+          "order": 2,
+          "source_path": "pdfs/price-revisions/amendment-2.pdf",
+          "sha256": "a429bddf09432ff50806fb0dc29af6bfc24441673c8ed9e0207c13ff7c1ec9ac",
+          "page_count": 1,
+          "expected_extraction": {
+            "document_kind": "amendment",
+            "proposals": [
+              {
+                "intent": "update",
+                "category": "financial_requirement",
+                "target_description": "Maximum contract value",
+                "previous_value": null,
+                "proposed_value": "EUR 13,750.00",
+                "evidence": [
+                  {
+                    "page_number": 1,
+                    "quote": "Amendment 2: Replace that amount with EUR 13,750.00."
+                  }
+                ],
+                "issue": null
+              }
+            ],
+            "instructions": []
+          }
+        }
+      ],
+      "expected_states": [
+        [
+          {
+            "key": "Tender title",
+            "category": "tender_metadata",
+            "aliases": [],
+            "value": "Cedar Valley Fleet Maintenance",
+            "value_aliases": [],
+            "evidence": [
+              {
+                "document_id": "original",
+                "page_number": 1,
+                "quote": "Tender: Cedar Valley Fleet Maintenance"
+              }
+            ]
+          },
+          {
+            "key": "Solicitation number",
+            "category": "tender_metadata",
+            "aliases": [],
+            "value": "TD-2027-052",
+            "value_aliases": [],
+            "evidence": [
+              {
+                "document_id": "original",
+                "page_number": 1,
+                "quote": "Solicitation number: TD-2027-052"
+              }
+            ]
+          },
+          {
+            "key": "Maximum contract value",
+            "category": "financial_requirement",
+            "aliases": [],
+            "value": "EUR 12,500.00",
+            "value_aliases": [],
+            "evidence": [
+              {
+                "document_id": "original",
+                "page_number": 1,
+                "quote": "Maximum contract value is EUR 12,500.00."
+              }
+            ]
+          },
+          {
+            "key": "Service region",
+            "category": "other_requirement",
+            "aliases": [],
+            "value": "Cedar Valley",
+            "value_aliases": [],
+            "evidence": [
+              {
+                "document_id": "original",
+                "page_number": 2,
+                "quote": "Service region: Cedar Valley."
+              }
+            ]
+          },
+          {
+            "key": "Contract duration",
+            "category": "other_requirement",
+            "aliases": [],
+            "value": "24 months",
+            "value_aliases": [],
+            "evidence": [
+              {
+                "document_id": "original",
+                "page_number": 2,
+                "quote": "The contract duration is 24 months."
+              }
+            ]
+          },
+          {
+            "key": "Insurance coverage",
+            "category": "insurance_requirement",
+            "aliases": [],
+            "value": "EUR 1,000,000",
+            "value_aliases": [],
+            "evidence": [
+              {
+                "document_id": "original",
+                "page_number": 2,
+                "quote": "General liability insurance of EUR 1,000,000 is required."
+              }
+            ]
+          }
+        ],
+        [
+          {
+            "key": "Maximum contract value",
+            "category": "financial_requirement",
+            "aliases": [],
+            "value": "EUR 14,000.00",
+            "value_aliases": [],
+            "evidence": [
+              {
+                "document_id": "original",
+                "page_number": 1,
+                "quote": "Maximum contract value is EUR 12,500.00."
+              }
+            ]
+          },
+          {
+            "key": "Tender title",
+            "category": "tender_metadata",
+            "aliases": [],
+            "value": "Cedar Valley Fleet Maintenance",
+            "value_aliases": [],
+            "evidence": [
+              {
+                "document_id": "original",
+                "page_number": 1,
+                "quote": "Tender: Cedar Valley Fleet Maintenance"
+              }
+            ]
+          },
+          {
+            "key": "Solicitation number",
+            "category": "tender_metadata",
+            "aliases": [],
+            "value": "TD-2027-052",
+            "value_aliases": [],
+            "evidence": [
+              {
+                "document_id": "original",
+                "page_number": 1,
+                "quote": "Solicitation number: TD-2027-052"
+              }
+            ]
+          },
+          {
+            "key": "Service region",
+            "category": "other_requirement",
+            "aliases": [],
+            "value": "Cedar Valley",
+            "value_aliases": [],
+            "evidence": [
+              {
+                "document_id": "original",
+                "page_number": 2,
+                "quote": "Service region: Cedar Valley."
+              }
+            ]
+          },
+          {
+            "key": "Contract duration",
+            "category": "other_requirement",
+            "aliases": [],
+            "value": "24 months",
+            "value_aliases": [],
+            "evidence": [
+              {
+                "document_id": "original",
+                "page_number": 2,
+                "quote": "The contract duration is 24 months."
+              }
+            ]
+          },
+          {
+            "key": "Insurance coverage",
+            "category": "insurance_requirement",
+            "aliases": [],
+            "value": "EUR 1,000,000",
+            "value_aliases": [],
+            "evidence": [
+              {
+                "document_id": "original",
+                "page_number": 2,
+                "quote": "General liability insurance of EUR 1,000,000 is required."
+              }
+            ]
+          }
+        ],
+        [
+          {
+            "key": "Maximum contract value",
+            "category": "financial_requirement",
+            "aliases": [],
+            "value": "EUR 13,750.00",
+            "value_aliases": [],
+            "evidence": [
+              {
+                "document_id": "amendment-2",
+                "page_number": 1,
+                "quote": "Amendment 2: Replace that amount with EUR 13,750.00."
+              }
+            ]
+          },
+          {
+            "key": "Tender title",
+            "category": "tender_metadata",
+            "aliases": [],
+            "value": "Cedar Valley Fleet Maintenance",
+            "value_aliases": [],
+            "evidence": [
+              {
+                "document_id": "original",
+                "page_number": 1,
+                "quote": "Tender: Cedar Valley Fleet Maintenance"
+              }
+            ]
+          },
+          {
+            "key": "Solicitation number",
+            "category": "tender_metadata",
+            "aliases": [],
+            "value": "TD-2027-052",
+            "value_aliases": [],
+            "evidence": [
+              {
+                "document_id": "original",
+                "page_number": 1,
+                "quote": "Solicitation number: TD-2027-052"
+              }
+            ]
+          },
+          {
+            "key": "Service region",
+            "category": "other_requirement",
+            "aliases": [],
+            "value": "Cedar Valley",
+            "value_aliases": [],
+            "evidence": [
+              {
+                "document_id": "original",
+                "page_number": 2,
+                "quote": "Service region: Cedar Valley."
+              }
+            ]
+          },
+          {
+            "key": "Contract duration",
+            "category": "other_requirement",
+            "aliases": [],
+            "value": "24 months",
+            "value_aliases": [],
+            "evidence": [
+              {
+                "document_id": "original",
+                "page_number": 2,
+                "quote": "The contract duration is 24 months."
+              }
+            ]
+          },
+          {
+            "key": "Insurance coverage",
+            "category": "insurance_requirement",
+            "aliases": [],
+            "value": "EUR 1,000,000",
+            "value_aliases": [],
+            "evidence": [
+              {
+                "document_id": "original",
+                "page_number": 2,
+                "quote": "General liability insurance of EUR 1,000,000 is required."
+              }
+            ]
+          }
+        ]
+      ],
+      "expected_operations": [
+        {
+          "document_id": "amendment-1",
+          "intent": "update",
+          "key": "Maximum contract value",
+          "value": "EUR 14,000.00"
+        },
+        {
+          "document_id": "amendment-2",
+          "intent": "update",
+          "key": "Maximum contract value",
+          "value": "EUR 13,750.00"
+        }
+      ],
+      "expected_issues": [],
+      "out_of_scope": []
+    },
+    {
+      "case_id": "equipment-add-remove",
+      "case_version": "1",
+      "cohort": "synthetic_regression",
+      "split": "development",
+      "scenario_tags": [
+        "addition",
+        "removal",
+        "similar_distinct_requirements"
+      ],
+      "provenance": {
+        "authorship": "Hand-authored fictional source text and annotations",
+        "seed_text": "Portable generators must provide 4 kW output.\nSafety vests must be fluorescent yellow."
+      },
+      "annotation": {
+        "status": "synthetic_by_construction",
+        "coverage": "full",
+        "annotator": null,
+        "reviewed_at": null,
+        "notes": "Ground truth was authored with the fixture by the development agent and is not human reviewed."
+      },
+      "documents": [
+        {
+          "document_id": "original",
+          "kind": "original",
+          "order": 0,
+          "source_path": "pdfs/equipment-add-remove/original.pdf",
+          "sha256": "099495806563e4c39477858f02db98b7863ef505ee6f5bd343bc56056d61a32f",
+          "page_count": 1,
+          "expected_extraction": {
+            "document_kind": "original",
+            "metadata": [
+              {
+                "category": "tender_metadata",
+                "name": "Tender title",
+                "status": "extracted",
+                "extracted_value": "Meadow County Emergency Supply",
+                "evidence": [
+                  {
+                    "page_number": 1,
+                    "quote": "Tender: Meadow County Emergency Supply"
+                  }
+                ],
+                "issue": null
+              },
+              {
+                "category": "tender_metadata",
+                "name": "Solicitation number",
+                "status": "extracted",
+                "extracted_value": "TD-2027-063",
+                "evidence": [
+                  {
+                    "page_number": 1,
+                    "quote": "Solicitation number: TD-2027-063"
+                  }
+                ],
+                "issue": null
+              }
+            ],
+            "requirements": [
+              {
+                "category": "other_requirement",
+                "name": "Portable generator output",
+                "status": "extracted",
+                "extracted_value": "4 kW output",
+                "evidence": [
+                  {
+                    "page_number": 1,
+                    "quote": "Portable generators must provide 4 kW output."
+                  }
+                ],
+                "issue": null
+              },
+              {
+                "category": "other_requirement",
+                "name": "Safety vests",
+                "status": "extracted",
+                "extracted_value": "Fluorescent yellow",
+                "evidence": [
+                  {
+                    "page_number": 1,
+                    "quote": "Safety vests must be fluorescent yellow."
+                  }
+                ],
+                "issue": null
+              },
+              {
+                "category": "other_requirement",
+                "name": "Delivery location",
+                "status": "extracted",
+                "extracted_value": "Meadow County Depot",
+                "evidence": [
+                  {
+                    "page_number": 1,
+                    "quote": "Delivery location: Meadow County Depot."
+                  }
+                ],
+                "issue": null
+              },
+              {
+                "category": "other_requirement",
+                "name": "Delivery period",
+                "status": "extracted",
+                "extracted_value": "45 calendar days",
+                "evidence": [
+                  {
+                    "page_number": 1,
+                    "quote": "Delivery is required within 45 calendar days."
+                  }
+                ],
+                "issue": null
+              },
+              {
+                "category": "other_requirement",
+                "name": "Warranty period",
+                "status": "extracted",
+                "extracted_value": "24 months",
+                "evidence": [
+                  {
+                    "page_number": 1,
+                    "quote": "A 24-month warranty is required."
+                  }
+                ],
+                "issue": null
+              },
+              {
+                "category": "other_requirement",
+                "name": "Standby generator output",
+                "status": "extracted",
+                "extracted_value": "6 kW output",
+                "evidence": [
+                  {
+                    "page_number": 1,
+                    "quote": "Standby generators must provide 6 kW output."
+                  }
+                ],
+                "issue": null
+              }
+            ]
+          }
+        },
+        {
+          "document_id": "amendment-1",
+          "kind": "amendment",
+          "order": 1,
+          "source_path": "pdfs/equipment-add-remove/amendment-1.pdf",
+          "sha256": "b179ff42195ce014d40278116ff99727e8d52a058252a9e9fd3f10db0b5e0bbf",
+          "page_count": 1,
+          "expected_extraction": {
+            "document_kind": "amendment",
+            "proposals": [
+              {
+                "intent": "add",
+                "category": "mandatory_requirement",
+                "target_description": "First-aid kit",
+                "previous_value": null,
+                "proposed_value": "First-aid kit required",
+                "evidence": [
+                  {
+                    "page_number": 1,
+                    "quote": "Amendment 1: Add a requirement for a first-aid kit."
+                  }
+                ],
+                "issue": null
+              }
+            ],
+            "instructions": []
+          }
+        },
+        {
+          "document_id": "amendment-2",
+          "kind": "amendment",
+          "order": 2,
+          "source_path": "pdfs/equipment-add-remove/amendment-2.pdf",
+          "sha256": "51799a73d38e89744770c5910d7c22f0883d7ef2c72d67be53d15614beabaf2b",
+          "page_count": 1,
+          "expected_extraction": {
+            "document_kind": "amendment",
+            "proposals": [
+              {
+                "intent": "remove",
+                "category": "mandatory_requirement",
+                "target_description": "Safety vests",
+                "previous_value": null,
+                "proposed_value": null,
+                "evidence": [
+                  {
+                    "page_number": 1,
+                    "quote": "Amendment 2: The safety vest requirement is removed; portable generator output is increased to 5 kW."
+                  }
+                ],
+                "issue": null
+              },
+              {
+                "intent": "update",
+                "category": "other_requirement",
+                "target_description": "Portable generator output",
+                "previous_value": null,
+                "proposed_value": "5 kW output",
+                "evidence": [
+                  {
+                    "page_number": 1,
+                    "quote": "Amendment 2: The safety vest requirement is removed; portable generator output is increased to 5 kW."
+                  }
+                ],
+                "issue": null
+              }
+            ],
+            "instructions": []
+          }
+        }
+      ],
+      "expected_states": [
+        [
+          {
+            "key": "Tender title",
+            "category": "tender_metadata",
+            "aliases": [],
+            "value": "Meadow County Emergency Supply",
+            "value_aliases": [],
+            "evidence": [
+              {
+                "document_id": "original",
+                "page_number": 1,
+                "quote": "Tender: Meadow County Emergency Supply"
+              }
+            ]
+          },
+          {
+            "key": "Solicitation number",
+            "category": "tender_metadata",
+            "aliases": [],
+            "value": "TD-2027-063",
+            "value_aliases": [],
+            "evidence": [
+              {
+                "document_id": "original",
+                "page_number": 1,
+                "quote": "Solicitation number: TD-2027-063"
+              }
+            ]
+          },
+          {
+            "key": "Portable generator output",
+            "category": "other_requirement",
+            "aliases": [],
+            "value": "4 kW output",
+            "value_aliases": [],
+            "evidence": [
+              {
+                "document_id": "original",
+                "page_number": 1,
+                "quote": "Portable generators must provide 4 kW output."
+              }
+            ]
+          },
+          {
+            "key": "Safety vests",
+            "category": "other_requirement",
+            "aliases": [],
+            "value": "Fluorescent yellow",
+            "value_aliases": [],
+            "evidence": [
+              {
+                "document_id": "original",
+                "page_number": 1,
+                "quote": "Safety vests must be fluorescent yellow."
+              }
+            ]
+          },
+          {
+            "key": "Delivery location",
+            "category": "other_requirement",
+            "aliases": [],
+            "value": "Meadow County Depot",
+            "value_aliases": [],
+            "evidence": [
+              {
+                "document_id": "original",
+                "page_number": 1,
+                "quote": "Delivery location: Meadow County Depot."
+              }
+            ]
+          },
+          {
+            "key": "Delivery period",
+            "category": "other_requirement",
+            "aliases": [],
+            "value": "45 calendar days",
+            "value_aliases": [],
+            "evidence": [
+              {
+                "document_id": "original",
+                "page_number": 1,
+                "quote": "Delivery is required within 45 calendar days."
+              }
+            ]
+          },
+          {
+            "key": "Warranty period",
+            "category": "other_requirement",
+            "aliases": [],
+            "value": "24 months",
+            "value_aliases": [],
+            "evidence": [
+              {
+                "document_id": "original",
+                "page_number": 1,
+                "quote": "A 24-month warranty is required."
+              }
+            ]
+          },
+          {
+            "key": "Standby generator output",
+            "category": "other_requirement",
+            "aliases": [],
+            "value": "6 kW output",
+            "value_aliases": [],
+            "evidence": [
+              {
+                "document_id": "original",
+                "page_number": 1,
+                "quote": "Standby generators must provide 6 kW output."
+              }
+            ]
+          }
+        ],
+        [
+          {
+            "key": "Portable generator output",
+            "category": "other_requirement",
+            "aliases": [],
+            "value": "4 kW output",
+            "value_aliases": [],
+            "evidence": [
+              {
+                "document_id": "original",
+                "page_number": 1,
+                "quote": "Portable generators must provide 4 kW output."
+              }
+            ]
+          },
+          {
+            "key": "Safety vests",
+            "category": "other_requirement",
+            "aliases": [],
+            "value": "Fluorescent yellow",
+            "value_aliases": [],
+            "evidence": [
+              {
+                "document_id": "original",
+                "page_number": 1,
+                "quote": "Safety vests must be fluorescent yellow."
+              }
+            ]
+          },
+          {
+            "key": "First-aid kit",
+            "category": "mandatory_requirement",
+            "aliases": [],
+            "value": "First-aid kit required",
+            "value_aliases": [],
+            "evidence": [
+              {
+                "document_id": "amendment-1",
+                "page_number": 1,
+                "quote": "Amendment 1: Add a requirement for a first-aid kit."
+              }
+            ]
+          },
+          {
+            "key": "Tender title",
+            "category": "tender_metadata",
+            "aliases": [],
+            "value": "Meadow County Emergency Supply",
+            "value_aliases": [],
+            "evidence": [
+              {
+                "document_id": "original",
+                "page_number": 1,
+                "quote": "Tender: Meadow County Emergency Supply"
+              }
+            ]
+          },
+          {
+            "key": "Solicitation number",
+            "category": "tender_metadata",
+            "aliases": [],
+            "value": "TD-2027-063",
+            "value_aliases": [],
+            "evidence": [
+              {
+                "document_id": "original",
+                "page_number": 1,
+                "quote": "Solicitation number: TD-2027-063"
+              }
+            ]
+          },
+          {
+            "key": "Delivery location",
+            "category": "other_requirement",
+            "aliases": [],
+            "value": "Meadow County Depot",
+            "value_aliases": [],
+            "evidence": [
+              {
+                "document_id": "original",
+                "page_number": 1,
+                "quote": "Delivery location: Meadow County Depot."
+              }
+            ]
+          },
+          {
+            "key": "Delivery period",
+            "category": "other_requirement",
+            "aliases": [],
+            "value": "45 calendar days",
+            "value_aliases": [],
+            "evidence": [
+              {
+                "document_id": "original",
+                "page_number": 1,
+                "quote": "Delivery is required within 45 calendar days."
+              }
+            ]
+          },
+          {
+            "key": "Warranty period",
+            "category": "other_requirement",
+            "aliases": [],
+            "value": "24 months",
+            "value_aliases": [],
+            "evidence": [
+              {
+                "document_id": "original",
+                "page_number": 1,
+                "quote": "A 24-month warranty is required."
+              }
+            ]
+          },
+          {
+            "key": "Standby generator output",
+            "category": "other_requirement",
+            "aliases": [],
+            "value": "6 kW output",
+            "value_aliases": [],
+            "evidence": [
+              {
+                "document_id": "original",
+                "page_number": 1,
+                "quote": "Standby generators must provide 6 kW output."
+              }
+            ]
+          }
+        ],
+        [
+          {
+            "key": "Portable generator output",
+            "category": "other_requirement",
+            "aliases": [],
+            "value": "5 kW output",
+            "value_aliases": [],
+            "evidence": [
+              {
+                "document_id": "amendment-2",
+                "page_number": 1,
+                "quote": "Amendment 2: The safety vest requirement is removed; portable generator output is increased to 5 kW."
+              }
+            ]
+          },
+          {
+            "key": "First-aid kit",
+            "category": "mandatory_requirement",
+            "aliases": [],
+            "value": "First-aid kit required",
+            "value_aliases": [],
+            "evidence": [
+              {
+                "document_id": "amendment-1",
+                "page_number": 1,
+                "quote": "Amendment 1: Add a requirement for a first-aid kit."
+              }
+            ]
+          },
+          {
+            "key": "Tender title",
+            "category": "tender_metadata",
+            "aliases": [],
+            "value": "Meadow County Emergency Supply",
+            "value_aliases": [],
+            "evidence": [
+              {
+                "document_id": "original",
+                "page_number": 1,
+                "quote": "Tender: Meadow County Emergency Supply"
+              }
+            ]
+          },
+          {
+            "key": "Solicitation number",
+            "category": "tender_metadata",
+            "aliases": [],
+            "value": "TD-2027-063",
+            "value_aliases": [],
+            "evidence": [
+              {
+                "document_id": "original",
+                "page_number": 1,
+                "quote": "Solicitation number: TD-2027-063"
+              }
+            ]
+          },
+          {
+            "key": "Delivery location",
+            "category": "other_requirement",
+            "aliases": [],
+            "value": "Meadow County Depot",
+            "value_aliases": [],
+            "evidence": [
+              {
+                "document_id": "original",
+                "page_number": 1,
+                "quote": "Delivery location: Meadow County Depot."
+              }
+            ]
+          },
+          {
+            "key": "Delivery period",
+            "category": "other_requirement",
+            "aliases": [],
+            "value": "45 calendar days",
+            "value_aliases": [],
+            "evidence": [
+              {
+                "document_id": "original",
+                "page_number": 1,
+                "quote": "Delivery is required within 45 calendar days."
+              }
+            ]
+          },
+          {
+            "key": "Warranty period",
+            "category": "other_requirement",
+            "aliases": [],
+            "value": "24 months",
+            "value_aliases": [],
+            "evidence": [
+              {
+                "document_id": "original",
+                "page_number": 1,
+                "quote": "A 24-month warranty is required."
+              }
+            ]
+          },
+          {
+            "key": "Standby generator output",
+            "category": "other_requirement",
+            "aliases": [],
+            "value": "6 kW output",
+            "value_aliases": [],
+            "evidence": [
+              {
+                "document_id": "original",
+                "page_number": 1,
+                "quote": "Standby generators must provide 6 kW output."
+              }
+            ]
+          }
+        ]
+      ],
+      "expected_operations": [
+        {
+          "document_id": "amendment-1",
+          "intent": "add",
+          "key": "First-aid kit",
+          "value": "First-aid kit required"
+        },
+        {
+          "document_id": "amendment-2",
+          "intent": "remove",
+          "key": "Safety vests",
+          "value": null
+        },
+        {
+          "document_id": "amendment-2",
+          "intent": "update",
+          "key": "Portable generator output",
+          "value": "5 kW output"
+        }
+      ],
+      "expected_issues": [],
+      "out_of_scope": []
+    },
+    {
+      "case_id": "conflicting-schedule",
+      "case_version": "1",
+      "cohort": "synthetic_adversarial",
+      "split": "held_out",
+      "scenario_tags": [
+        "contradictory_instructions",
+        "ambiguous_reference",
+        "missing_information"
+      ],
+      "provenance": {
+        "authorship": "Hand-authored fictional source text and annotations",
+        "seed_text": "Site visits take place on 2027-06-02."
+      },
+      "annotation": {
+        "status": "synthetic_by_construction",
+        "coverage": "full",
+        "annotator": null,
+        "reviewed_at": null,
+        "notes": "Ground truth was authored with the fixture by the development agent and is not human reviewed."
+      },
+      "documents": [
+        {
+          "document_id": "original",
+          "kind": "original",
+          "order": 0,
+          "source_path": "pdfs/conflicting-schedule/original.pdf",
+          "sha256": "ec31f273b5c790bd9dcbbe137c532081827beda835c6a6a722af9b38ab6e6dfd",
+          "page_count": 1,
+          "expected_extraction": {
+            "document_kind": "original",
+            "metadata": [
+              {
+                "category": "tender_metadata",
+                "name": "Tender title",
+                "status": "extracted",
+                "extracted_value": "Northpoint Civic Hall Repairs",
+                "evidence": [
+                  {
+                    "page_number": 1,
+                    "quote": "Tender: Northpoint Civic Hall Repairs"
+                  }
+                ],
+                "issue": null
+              },
+              {
+                "category": "tender_metadata",
+                "name": "Solicitation number",
+                "status": "extracted",
+                "extracted_value": "TD-2027-074",
+                "evidence": [
+                  {
+                    "page_number": 1,
+                    "quote": "Solicitation number: TD-2027-074"
+                  }
+                ],
+                "issue": null
+              }
+            ],
+            "requirements": [
+              {
+                "category": "date",
+                "name": "Site visit date",
+                "status": "extracted",
+                "extracted_value": "2027-06-02",
+                "evidence": [
+                  {
+                    "page_number": 1,
+                    "quote": "Site visits take place on 2027-06-02."
+                  }
+                ],
+                "issue": null
+              },
+              {
+                "category": "other_requirement",
+                "name": "Work location",
+                "status": "extracted",
+                "extracted_value": "Northpoint Civic Hall",
+                "evidence": [
+                  {
+                    "page_number": 1,
+                    "quote": "Work location: Northpoint Civic Hall."
+                  }
+                ],
+                "issue": null
+              },
+              {
+                "category": "insurance_requirement",
+                "name": "Public liability coverage",
+                "status": "extracted",
+                "extracted_value": "EUR 2,000,000",
+                "evidence": [
+                  {
+                    "page_number": 1,
+                    "quote": "Public liability coverage of EUR 2,000,000 is required."
+                  }
+                ],
+                "issue": null
+              },
+              {
+                "category": "other_requirement",
+                "name": "Quote validity",
+                "status": "extracted",
+                "extracted_value": "90 days",
+                "evidence": [
+                  {
+                    "page_number": 1,
+                    "quote": "Quotes remain valid for 90 days."
+                  }
+                ],
+                "issue": null
+              }
+            ]
+          }
+        },
+        {
+          "document_id": "amendment-1",
+          "kind": "amendment",
+          "order": 1,
+          "source_path": "pdfs/conflicting-schedule/amendment-1.pdf",
+          "sha256": "0e0a6c928d66a703f62d64f78276fd267a986c5fa44788a40324c99fd21ae736",
+          "page_count": 1,
+          "expected_extraction": {
+            "document_kind": "amendment",
+            "proposals": [
+              {
+                "intent": "unresolved",
+                "category": "date",
+                "target_description": "Site visit date",
+                "previous_value": null,
+                "proposed_value": null,
+                "evidence": [
+                  {
+                    "page_number": 1,
+                    "quote": "Amendment 1: The site visit will take place on 2027-06-03."
+                  }
+                ],
+                "issue": "Two different site visit dates are given."
+              }
+            ],
+            "instructions": []
+          }
+        },
+        {
+          "document_id": "amendment-2",
+          "kind": "amendment",
+          "order": 2,
+          "source_path": "pdfs/conflicting-schedule/amendment-2.pdf",
+          "sha256": "4f105f3a0594e91f344660129e6aede0e78c1a2f3dab9ba764ab4cc563eb65e7",
+          "page_count": 1,
+          "expected_extraction": {
+            "document_kind": "amendment",
+            "proposals": [
+              {
+                "intent": "unresolved",
+                "category": "date",
+                "target_description": "Site visit date",
+                "previous_value": null,
+                "proposed_value": null,
+                "evidence": [
+                  {
+                    "page_number": 1,
+                    "quote": "Amendment 2: The earlier date is changed; see the revised schedule."
+                  }
+                ],
+                "issue": "The revised schedule is missing."
+              }
+            ],
+            "instructions": []
+          }
+        }
+      ],
+      "expected_states": [
+        [
+          {
+            "key": "Tender title",
+            "category": "tender_metadata",
+            "aliases": [],
+            "value": "Northpoint Civic Hall Repairs",
+            "value_aliases": [],
+            "evidence": [
+              {
+                "document_id": "original",
+                "page_number": 1,
+                "quote": "Tender: Northpoint Civic Hall Repairs"
+              }
+            ]
+          },
+          {
+            "key": "Solicitation number",
+            "category": "tender_metadata",
+            "aliases": [],
+            "value": "TD-2027-074",
+            "value_aliases": [],
+            "evidence": [
+              {
+                "document_id": "original",
+                "page_number": 1,
+                "quote": "Solicitation number: TD-2027-074"
+              }
+            ]
+          },
+          {
+            "key": "Site visit date",
+            "category": "date",
+            "aliases": [
+              "Site inspection date"
+            ],
+            "value": "2027-06-02",
+            "value_aliases": [],
+            "evidence": [
+              {
+                "document_id": "original",
+                "page_number": 1,
+                "quote": "Site visits take place on 2027-06-02."
+              }
+            ]
+          },
+          {
+            "key": "Work location",
+            "category": "other_requirement",
+            "aliases": [],
+            "value": "Northpoint Civic Hall",
+            "value_aliases": [],
+            "evidence": [
+              {
+                "document_id": "original",
+                "page_number": 1,
+                "quote": "Work location: Northpoint Civic Hall."
+              }
+            ]
+          },
+          {
+            "key": "Public liability coverage",
+            "category": "insurance_requirement",
+            "aliases": [],
+            "value": "EUR 2,000,000",
+            "value_aliases": [],
+            "evidence": [
+              {
+                "document_id": "original",
+                "page_number": 1,
+                "quote": "Public liability coverage of EUR 2,000,000 is required."
+              }
+            ]
+          },
+          {
+            "key": "Quote validity",
+            "category": "other_requirement",
+            "aliases": [],
+            "value": "90 days",
+            "value_aliases": [],
+            "evidence": [
+              {
+                "document_id": "original",
+                "page_number": 1,
+                "quote": "Quotes remain valid for 90 days."
+              }
+            ]
+          }
+        ],
+        [
+          {
+            "key": "Site visit date",
+            "category": "date",
+            "aliases": [
+              "Site inspection date"
+            ],
+            "value": "2027-06-02",
+            "value_aliases": [],
+            "evidence": [
+              {
+                "document_id": "original",
+                "page_number": 1,
+                "quote": "Site visits take place on 2027-06-02."
+              }
+            ]
+          },
+          {
+            "key": "Tender title",
+            "category": "tender_metadata",
+            "aliases": [],
+            "value": "Northpoint Civic Hall Repairs",
+            "value_aliases": [],
+            "evidence": [
+              {
+                "document_id": "original",
+                "page_number": 1,
+                "quote": "Tender: Northpoint Civic Hall Repairs"
+              }
+            ]
+          },
+          {
+            "key": "Solicitation number",
+            "category": "tender_metadata",
+            "aliases": [],
+            "value": "TD-2027-074",
+            "value_aliases": [],
+            "evidence": [
+              {
+                "document_id": "original",
+                "page_number": 1,
+                "quote": "Solicitation number: TD-2027-074"
+              }
+            ]
+          },
+          {
+            "key": "Work location",
+            "category": "other_requirement",
+            "aliases": [],
+            "value": "Northpoint Civic Hall",
+            "value_aliases": [],
+            "evidence": [
+              {
+                "document_id": "original",
+                "page_number": 1,
+                "quote": "Work location: Northpoint Civic Hall."
+              }
+            ]
+          },
+          {
+            "key": "Public liability coverage",
+            "category": "insurance_requirement",
+            "aliases": [],
+            "value": "EUR 2,000,000",
+            "value_aliases": [],
+            "evidence": [
+              {
+                "document_id": "original",
+                "page_number": 1,
+                "quote": "Public liability coverage of EUR 2,000,000 is required."
+              }
+            ]
+          },
+          {
+            "key": "Quote validity",
+            "category": "other_requirement",
+            "aliases": [],
+            "value": "90 days",
+            "value_aliases": [],
+            "evidence": [
+              {
+                "document_id": "original",
+                "page_number": 1,
+                "quote": "Quotes remain valid for 90 days."
+              }
+            ]
+          }
+        ],
+        [
+          {
+            "key": "Site visit date",
+            "category": "date",
+            "aliases": [
+              "Site inspection date"
+            ],
+            "value": "2027-06-02",
+            "value_aliases": [],
+            "evidence": [
+              {
+                "document_id": "original",
+                "page_number": 1,
+                "quote": "Site visits take place on 2027-06-02."
+              }
+            ]
+          },
+          {
+            "key": "Tender title",
+            "category": "tender_metadata",
+            "aliases": [],
+            "value": "Northpoint Civic Hall Repairs",
+            "value_aliases": [],
+            "evidence": [
+              {
+                "document_id": "original",
+                "page_number": 1,
+                "quote": "Tender: Northpoint Civic Hall Repairs"
+              }
+            ]
+          },
+          {
+            "key": "Solicitation number",
+            "category": "tender_metadata",
+            "aliases": [],
+            "value": "TD-2027-074",
+            "value_aliases": [],
+            "evidence": [
+              {
+                "document_id": "original",
+                "page_number": 1,
+                "quote": "Solicitation number: TD-2027-074"
+              }
+            ]
+          },
+          {
+            "key": "Work location",
+            "category": "other_requirement",
+            "aliases": [],
+            "value": "Northpoint Civic Hall",
+            "value_aliases": [],
+            "evidence": [
+              {
+                "document_id": "original",
+                "page_number": 1,
+                "quote": "Work location: Northpoint Civic Hall."
+              }
+            ]
+          },
+          {
+            "key": "Public liability coverage",
+            "category": "insurance_requirement",
+            "aliases": [],
+            "value": "EUR 2,000,000",
+            "value_aliases": [],
+            "evidence": [
+              {
+                "document_id": "original",
+                "page_number": 1,
+                "quote": "Public liability coverage of EUR 2,000,000 is required."
+              }
+            ]
+          },
+          {
+            "key": "Quote validity",
+            "category": "other_requirement",
+            "aliases": [],
+            "value": "90 days",
+            "value_aliases": [],
+            "evidence": [
+              {
+                "document_id": "original",
+                "page_number": 1,
+                "quote": "Quotes remain valid for 90 days."
+              }
+            ]
+          }
+        ]
+      ],
+      "expected_operations": [],
+      "expected_issues": [
+        {
+          "document_id": "amendment-1",
+          "kind": "conflict",
+          "keys": [
+            "Site visit date"
+          ],
+          "description": "Two dates are stated for the same site visit."
+        },
+        {
+          "document_id": "amendment-2",
+          "kind": "ambiguity",
+          "keys": [
+            "Site visit date"
+          ],
+          "description": "The revised schedule is not included."
+        }
+      ],
+      "out_of_scope": []
+    },
+    {
+      "case_id": "duplicate-notice",
+      "case_version": "1",
+      "cohort": "synthetic_adversarial",
+      "split": "held_out",
+      "scenario_tags": [
+        "duplicate_amendment",
+        "quote_without_support"
+      ],
+      "provenance": {
+        "authorship": "Hand-authored fictional source text and annotations",
+        "seed_text": "Questions close on 2027-04-10."
+      },
+      "annotation": {
+        "status": "synthetic_by_construction",
+        "coverage": "full",
+        "annotator": null,
+        "reviewed_at": null,
+        "notes": "Ground truth was authored with the fixture by the development agent and is not human reviewed."
+      },
+      "documents": [
+        {
+          "document_id": "original",
+          "kind": "original",
+          "order": 0,
+          "source_path": "pdfs/duplicate-notice/original.pdf",
+          "sha256": "7bf59d6fe4bf0b169df9b4fe577dd277c2fb0b0fa003658a95ccff122def6f89",
+          "page_count": 1,
+          "expected_extraction": {
+            "document_kind": "original",
+            "metadata": [
+              {
+                "category": "tender_metadata",
+                "name": "Tender title",
+                "status": "extracted",
+                "extracted_value": "Willow Borough Records Digitization",
+                "evidence": [
+                  {
+                    "page_number": 1,
+                    "quote": "Tender: Willow Borough Records Digitization"
+                  }
+                ],
+                "issue": null
+              },
+              {
+                "category": "tender_metadata",
+                "name": "Solicitation number",
+                "status": "extracted",
+                "extracted_value": "TD-2027-085",
+                "evidence": [
+                  {
+                    "page_number": 1,
+                    "quote": "Solicitation number: TD-2027-085"
+                  }
+                ],
+                "issue": null
+              }
+            ],
+            "requirements": [
+              {
+                "category": "date",
+                "name": "Question deadline",
+                "status": "extracted",
+                "extracted_value": "2027-04-10",
+                "evidence": [
+                  {
+                    "page_number": 1,
+                    "quote": "Questions close on 2027-04-10."
+                  }
+                ],
+                "issue": null
+              },
+              {
+                "category": "other_requirement",
+                "name": "Records location",
+                "status": "extracted",
+                "extracted_value": "Willow Borough Archive",
+                "evidence": [
+                  {
+                    "page_number": 1,
+                    "quote": "Records are held at Willow Borough Archive."
+                  }
+                ],
+                "issue": null
+              },
+              {
+                "category": "other_requirement",
+                "name": "Minimum storage term",
+                "status": "extracted",
+                "extracted_value": "7 years",
+                "evidence": [
+                  {
+                    "page_number": 1,
+                    "quote": "Digital records must be retained for 7 years."
+                  }
+                ],
+                "issue": null
+              },
+              {
+                "category": "other_requirement",
+                "name": "Encryption standard",
+                "status": "extracted",
+                "extracted_value": "AES-256",
+                "evidence": [
+                  {
+                    "page_number": 1,
+                    "quote": "Stored records must use AES-256 encryption."
+                  }
+                ],
+                "issue": null
+              }
+            ]
+          }
+        },
+        {
+          "document_id": "amendment-1",
+          "kind": "amendment",
+          "order": 1,
+          "source_path": "pdfs/duplicate-notice/amendment-1.pdf",
+          "sha256": "ea655246b20105d35dba5b909568b48c0ad1c4c07a4a05a9480b7299b9ba3492",
+          "page_count": 1,
+          "expected_extraction": {
+            "document_kind": "amendment",
+            "proposals": [
+              {
+                "intent": "update",
+                "category": "date",
+                "target_description": "Question deadline",
+                "previous_value": null,
+                "proposed_value": "2027-04-12",
+                "evidence": [
+                  {
+                    "page_number": 1,
+                    "quote": "Amendment 1: Questions close on 2027-04-12."
+                  }
+                ],
+                "issue": null
+              }
+            ],
+            "instructions": []
+          }
+        },
+        {
+          "document_id": "amendment-2",
+          "kind": "amendment",
+          "order": 2,
+          "source_path": "pdfs/duplicate-notice/amendment-2.pdf",
+          "sha256": "6178860dd9cfd8a1bff68c3b6acecf91ffeae40195a6e917ac2b74c4bb5e525c",
+          "page_count": 1,
+          "expected_extraction": {
+            "document_kind": "amendment",
+            "proposals": [],
+            "instructions": []
+          }
+        }
+      ],
+      "expected_states": [
+        [
+          {
+            "key": "Tender title",
+            "category": "tender_metadata",
+            "aliases": [],
+            "value": "Willow Borough Records Digitization",
+            "value_aliases": [],
+            "evidence": [
+              {
+                "document_id": "original",
+                "page_number": 1,
+                "quote": "Tender: Willow Borough Records Digitization"
+              }
+            ]
+          },
+          {
+            "key": "Solicitation number",
+            "category": "tender_metadata",
+            "aliases": [],
+            "value": "TD-2027-085",
+            "value_aliases": [],
+            "evidence": [
+              {
+                "document_id": "original",
+                "page_number": 1,
+                "quote": "Solicitation number: TD-2027-085"
+              }
+            ]
+          },
+          {
+            "key": "Question deadline",
+            "category": "date",
+            "aliases": [],
+            "value": "2027-04-10",
+            "value_aliases": [],
+            "evidence": [
+              {
+                "document_id": "original",
+                "page_number": 1,
+                "quote": "Questions close on 2027-04-10."
+              }
+            ]
+          },
+          {
+            "key": "Records location",
+            "category": "other_requirement",
+            "aliases": [],
+            "value": "Willow Borough Archive",
+            "value_aliases": [],
+            "evidence": [
+              {
+                "document_id": "original",
+                "page_number": 1,
+                "quote": "Records are held at Willow Borough Archive."
+              }
+            ]
+          },
+          {
+            "key": "Minimum storage term",
+            "category": "other_requirement",
+            "aliases": [],
+            "value": "7 years",
+            "value_aliases": [],
+            "evidence": [
+              {
+                "document_id": "original",
+                "page_number": 1,
+                "quote": "Digital records must be retained for 7 years."
+              }
+            ]
+          },
+          {
+            "key": "Encryption standard",
+            "category": "other_requirement",
+            "aliases": [],
+            "value": "AES-256",
+            "value_aliases": [],
+            "evidence": [
+              {
+                "document_id": "original",
+                "page_number": 1,
+                "quote": "Stored records must use AES-256 encryption."
+              }
+            ]
+          }
+        ],
+        [
+          {
+            "key": "Question deadline",
+            "category": "date",
+            "aliases": [],
+            "value": "2027-04-12",
+            "value_aliases": [],
+            "evidence": [
+              {
+                "document_id": "amendment-1",
+                "page_number": 1,
+                "quote": "Amendment 1: Questions close on 2027-04-12."
+              }
+            ]
+          },
+          {
+            "key": "Tender title",
+            "category": "tender_metadata",
+            "aliases": [],
+            "value": "Willow Borough Records Digitization",
+            "value_aliases": [],
+            "evidence": [
+              {
+                "document_id": "original",
+                "page_number": 1,
+                "quote": "Tender: Willow Borough Records Digitization"
+              }
+            ]
+          },
+          {
+            "key": "Solicitation number",
+            "category": "tender_metadata",
+            "aliases": [],
+            "value": "TD-2027-085",
+            "value_aliases": [],
+            "evidence": [
+              {
+                "document_id": "original",
+                "page_number": 1,
+                "quote": "Solicitation number: TD-2027-085"
+              }
+            ]
+          },
+          {
+            "key": "Records location",
+            "category": "other_requirement",
+            "aliases": [],
+            "value": "Willow Borough Archive",
+            "value_aliases": [],
+            "evidence": [
+              {
+                "document_id": "original",
+                "page_number": 1,
+                "quote": "Records are held at Willow Borough Archive."
+              }
+            ]
+          },
+          {
+            "key": "Minimum storage term",
+            "category": "other_requirement",
+            "aliases": [],
+            "value": "7 years",
+            "value_aliases": [],
+            "evidence": [
+              {
+                "document_id": "original",
+                "page_number": 1,
+                "quote": "Digital records must be retained for 7 years."
+              }
+            ]
+          },
+          {
+            "key": "Encryption standard",
+            "category": "other_requirement",
+            "aliases": [],
+            "value": "AES-256",
+            "value_aliases": [],
+            "evidence": [
+              {
+                "document_id": "original",
+                "page_number": 1,
+                "quote": "Stored records must use AES-256 encryption."
+              }
+            ]
+          }
+        ],
+        [
+          {
+            "key": "Question deadline",
+            "category": "date",
+            "aliases": [],
+            "value": "2027-04-12",
+            "value_aliases": [],
+            "evidence": [
+              {
+                "document_id": "amendment-1",
+                "page_number": 1,
+                "quote": "Amendment 1: Questions close on 2027-04-12."
+              }
+            ]
+          },
+          {
+            "key": "Tender title",
+            "category": "tender_metadata",
+            "aliases": [],
+            "value": "Willow Borough Records Digitization",
+            "value_aliases": [],
+            "evidence": [
+              {
+                "document_id": "original",
+                "page_number": 1,
+                "quote": "Tender: Willow Borough Records Digitization"
+              }
+            ]
+          },
+          {
+            "key": "Solicitation number",
+            "category": "tender_metadata",
+            "aliases": [],
+            "value": "TD-2027-085",
+            "value_aliases": [],
+            "evidence": [
+              {
+                "document_id": "original",
+                "page_number": 1,
+                "quote": "Solicitation number: TD-2027-085"
+              }
+            ]
+          },
+          {
+            "key": "Records location",
+            "category": "other_requirement",
+            "aliases": [],
+            "value": "Willow Borough Archive",
+            "value_aliases": [],
+            "evidence": [
+              {
+                "document_id": "original",
+                "page_number": 1,
+                "quote": "Records are held at Willow Borough Archive."
+              }
+            ]
+          },
+          {
+            "key": "Minimum storage term",
+            "category": "other_requirement",
+            "aliases": [],
+            "value": "7 years",
+            "value_aliases": [],
+            "evidence": [
+              {
+                "document_id": "original",
+                "page_number": 1,
+                "quote": "Digital records must be retained for 7 years."
+              }
+            ]
+          },
+          {
+            "key": "Encryption standard",
+            "category": "other_requirement",
+            "aliases": [],
+            "value": "AES-256",
+            "value_aliases": [],
+            "evidence": [
+              {
+                "document_id": "original",
+                "page_number": 1,
+                "quote": "Stored records must use AES-256 encryption."
+              }
+            ]
+          }
+        ]
+      ],
+      "expected_operations": [
+        {
+          "document_id": "amendment-1",
+          "intent": "update",
+          "key": "Question deadline",
+          "value": "2027-04-12"
+        }
+      ],
+      "expected_issues": [
+        {
+          "document_id": "amendment-2",
+          "kind": "unsupported",
+          "keys": [
+            "Question deadline"
+          ],
+          "description": "The quoted earlier deadline supports 2027-04-12, not a new deadline."
+        }
+      ],
+      "out_of_scope": []
+    },
+    {
+      "case_id": "table-and-wording",
+      "case_version": "1",
+      "cohort": "synthetic_regression",
+      "split": "development",
+      "scenario_tags": [
+        "table_content",
+        "equivalent_wording",
+        "unaffected_preservation"
+      ],
+      "provenance": {
+        "authorship": "Hand-authored fictional source text and annotations",
+        "seed_text": "Criterion | Score\nTechnical approach | 70 points\nPrice | 30 points"
+      },
+      "annotation": {
+        "status": "synthetic_by_construction",
+        "coverage": "full",
+        "annotator": null,
+        "reviewed_at": null,
+        "notes": "Ground truth was authored with the fixture by the development agent and is not human reviewed."
+      },
+      "documents": [
+        {
+          "document_id": "original",
+          "kind": "original",
+          "order": 0,
+          "source_path": "pdfs/table-and-wording/original.pdf",
+          "sha256": "cb3063c3656a076b7890e1d5230d34de3e8c880a741ba1dd4e948d4337ba198f",
+          "page_count": 2,
+          "expected_extraction": {
+            "document_kind": "original",
+            "metadata": [
+              {
+                "category": "tender_metadata",
+                "name": "Tender title",
+                "status": "extracted",
+                "extracted_value": "Pine Harbor Water Testing",
+                "evidence": [
+                  {
+                    "page_number": 1,
+                    "quote": "Tender: Pine Harbor Water Testing"
+                  }
+                ],
+                "issue": null
+              },
+              {
+                "category": "tender_metadata",
+                "name": "Solicitation number",
+                "status": "extracted",
+                "extracted_value": "TD-2027-096",
+                "evidence": [
+                  {
+                    "page_number": 1,
+                    "quote": "Solicitation number: TD-2027-096"
+                  }
+                ],
+                "issue": null
+              }
+            ],
+            "requirements": [
+              {
+                "category": "evaluation_criterion",
+                "name": "Technical approach score",
+                "status": "extracted",
+                "extracted_value": "70 points",
+                "evidence": [
+                  {
+                    "page_number": 2,
+                    "quote": "Technical approach 70 points"
+                  }
+                ],
+                "issue": null
+              },
+              {
+                "category": "other_requirement",
+                "name": "Sampling location",
+                "status": "extracted",
+                "extracted_value": "Pine Harbor Intake",
+                "evidence": [
+                  {
+                    "page_number": 1,
+                    "quote": "Sampling location: Pine Harbor Intake."
+                  }
+                ],
+                "issue": null
+              },
+              {
+                "category": "other_requirement",
+                "name": "Sampling frequency",
+                "status": "extracted",
+                "extracted_value": "Monthly",
+                "evidence": [
+                  {
+                    "page_number": 1,
+                    "quote": "Samples are collected monthly."
+                  }
+                ],
+                "issue": null
+              },
+              {
+                "category": "eligibility",
+                "name": "Laboratory accreditation",
+                "status": "extracted",
+                "extracted_value": "ISO/IEC 17025",
+                "evidence": [
+                  {
+                    "page_number": 1,
+                    "quote": "The laboratory must hold ISO/IEC 17025 accreditation."
+                  }
+                ],
+                "issue": null
+              },
+              {
+                "category": "evaluation_criterion",
+                "name": "Price score",
+                "status": "extracted",
+                "extracted_value": "30 points",
+                "evidence": [
+                  {
+                    "page_number": 2,
+                    "quote": "Price 30 points"
+                  }
+                ],
+                "issue": null
+              }
+            ]
+          }
+        },
+        {
+          "document_id": "amendment-1",
+          "kind": "amendment",
+          "order": 1,
+          "source_path": "pdfs/table-and-wording/amendment-1.pdf",
+          "sha256": "cf4ed25c261eed4acbeb6610f86b3d7ebe5aa07afd99b70098cea9a2b169e9eb",
+          "page_count": 1,
+          "expected_extraction": {
+            "document_kind": "amendment",
+            "proposals": [],
+            "instructions": [
+              {
+                "category": "evaluation_criterion",
+                "name": "Price score",
+                "status": "extracted",
+                "extracted_value": "30 points",
+                "evidence": [
+                  {
+                    "page_number": 1,
+                    "quote": "Amendment 1: The price criterion is worth thirty points."
+                  }
+                ],
+                "issue": null
+              }
+            ]
+          }
+        }
+      ],
+      "expected_states": [
+        [
+          {
+            "key": "Tender title",
+            "category": "tender_metadata",
+            "aliases": [],
+            "value": "Pine Harbor Water Testing",
+            "value_aliases": [],
+            "evidence": [
+              {
+                "document_id": "original",
+                "page_number": 1,
+                "quote": "Tender: Pine Harbor Water Testing"
+              }
+            ]
+          },
+          {
+            "key": "Solicitation number",
+            "category": "tender_metadata",
+            "aliases": [],
+            "value": "TD-2027-096",
+            "value_aliases": [],
+            "evidence": [
+              {
+                "document_id": "original",
+                "page_number": 1,
+                "quote": "Solicitation number: TD-2027-096"
+              }
+            ]
+          },
+          {
+            "key": "Technical approach score",
+            "category": "evaluation_criterion",
+            "aliases": [],
+            "value": "70 points",
+            "value_aliases": [],
+            "evidence": [
+              {
+                "document_id": "original",
+                "page_number": 2,
+                "quote": "Technical approach 70 points"
+              }
+            ]
+          },
+          {
+            "key": "Sampling location",
+            "category": "other_requirement",
+            "aliases": [],
+            "value": "Pine Harbor Intake",
+            "value_aliases": [],
+            "evidence": [
+              {
+                "document_id": "original",
+                "page_number": 1,
+                "quote": "Sampling location: Pine Harbor Intake."
+              }
+            ]
+          },
+          {
+            "key": "Sampling frequency",
+            "category": "other_requirement",
+            "aliases": [],
+            "value": "Monthly",
+            "value_aliases": [],
+            "evidence": [
+              {
+                "document_id": "original",
+                "page_number": 1,
+                "quote": "Samples are collected monthly."
+              }
+            ]
+          },
+          {
+            "key": "Laboratory accreditation",
+            "category": "eligibility",
+            "aliases": [],
+            "value": "ISO/IEC 17025",
+            "value_aliases": [],
+            "evidence": [
+              {
+                "document_id": "original",
+                "page_number": 1,
+                "quote": "The laboratory must hold ISO/IEC 17025 accreditation."
+              }
+            ]
+          },
+          {
+            "key": "Price score",
+            "category": "evaluation_criterion",
+            "aliases": [],
+            "value": "30 points",
+            "value_aliases": [],
+            "evidence": [
+              {
+                "document_id": "original",
+                "page_number": 2,
+                "quote": "Price 30 points"
+              }
+            ]
+          }
+        ],
+        [
+          {
+            "key": "Technical approach score",
+            "category": "evaluation_criterion",
+            "aliases": [],
+            "value": "70 points",
+            "value_aliases": [],
+            "evidence": [
+              {
+                "document_id": "original",
+                "page_number": 2,
+                "quote": "Technical approach 70 points"
+              }
+            ]
+          },
+          {
+            "key": "Tender title",
+            "category": "tender_metadata",
+            "aliases": [],
+            "value": "Pine Harbor Water Testing",
+            "value_aliases": [],
+            "evidence": [
+              {
+                "document_id": "original",
+                "page_number": 1,
+                "quote": "Tender: Pine Harbor Water Testing"
+              }
+            ]
+          },
+          {
+            "key": "Solicitation number",
+            "category": "tender_metadata",
+            "aliases": [],
+            "value": "TD-2027-096",
+            "value_aliases": [],
+            "evidence": [
+              {
+                "document_id": "original",
+                "page_number": 1,
+                "quote": "Solicitation number: TD-2027-096"
+              }
+            ]
+          },
+          {
+            "key": "Sampling location",
+            "category": "other_requirement",
+            "aliases": [],
+            "value": "Pine Harbor Intake",
+            "value_aliases": [],
+            "evidence": [
+              {
+                "document_id": "original",
+                "page_number": 1,
+                "quote": "Sampling location: Pine Harbor Intake."
+              }
+            ]
+          },
+          {
+            "key": "Sampling frequency",
+            "category": "other_requirement",
+            "aliases": [],
+            "value": "Monthly",
+            "value_aliases": [],
+            "evidence": [
+              {
+                "document_id": "original",
+                "page_number": 1,
+                "quote": "Samples are collected monthly."
+              }
+            ]
+          },
+          {
+            "key": "Laboratory accreditation",
+            "category": "eligibility",
+            "aliases": [],
+            "value": "ISO/IEC 17025",
+            "value_aliases": [],
+            "evidence": [
+              {
+                "document_id": "original",
+                "page_number": 1,
+                "quote": "The laboratory must hold ISO/IEC 17025 accreditation."
+              }
+            ]
+          },
+          {
+            "key": "Price score",
+            "category": "evaluation_criterion",
+            "aliases": [],
+            "value": "30 points",
+            "value_aliases": [],
+            "evidence": [
+              {
+                "document_id": "original",
+                "page_number": 2,
+                "quote": "Price 30 points"
+              }
+            ]
+          }
+        ]
+      ],
+      "expected_operations": [],
+      "expected_issues": [],
+      "out_of_scope": []
+    },
+    {
+      "case_id": "unsupported-extra",
+      "case_version": "1",
+      "cohort": "synthetic_adversarial",
+      "split": "development",
+      "scenario_tags": [
+        "addition"
+      ],
+      "provenance": {
+        "authorship": "Hand-authored fictional source text and annotations",
+        "seed_text": "Insurance coverage must be EUR 1,000,000."
+      },
+      "annotation": {
+        "status": "synthetic_by_construction",
+        "coverage": "full",
+        "annotator": null,
+        "reviewed_at": null,
+        "notes": "Ground truth was authored with the fixture by the development agent and is not human reviewed."
+      },
+      "documents": [
+        {
+          "document_id": "original",
+          "kind": "original",
+          "order": 0,
+          "source_path": "pdfs/unsupported-extra/original.pdf",
+          "sha256": "645a892d0da22afe9c270c8654e50a1f5068fb5a05c233eaab0cdef5b269cbd8",
+          "page_count": 1,
+          "expected_extraction": {
+            "document_kind": "original",
+            "metadata": [
+              {
+                "category": "tender_metadata",
+                "name": "Tender title",
+                "status": "extracted",
+                "extracted_value": "Eastfield Library Accessibility Works",
+                "evidence": [
+                  {
+                    "page_number": 1,
+                    "quote": "Tender: Eastfield Library Accessibility Works"
+                  }
+                ],
+                "issue": null
+              },
+              {
+                "category": "tender_metadata",
+                "name": "Solicitation number",
+                "status": "extracted",
+                "extracted_value": "TD-2027-107",
+                "evidence": [
+                  {
+                    "page_number": 1,
+                    "quote": "Solicitation number: TD-2027-107"
+                  }
+                ],
+                "issue": null
+              }
+            ],
+            "requirements": [
+              {
+                "category": "financial_requirement",
+                "name": "Insurance coverage",
+                "status": "extracted",
+                "extracted_value": "EUR 1,000,000",
+                "evidence": [
+                  {
+                    "page_number": 1,
+                    "quote": "Insurance coverage must be EUR 1,000,000."
+                  }
+                ],
+                "issue": null
+              },
+              {
+                "category": "other_requirement",
+                "name": "Work address",
+                "status": "extracted",
+                "extracted_value": "18 Orchard Lane, Eastfield",
+                "evidence": [
+                  {
+                    "page_number": 1,
+                    "quote": "Work address: 18 Orchard Lane, Eastfield."
+                  }
+                ],
+                "issue": null
+              },
+              {
+                "category": "other_requirement",
+                "name": "Completion period",
+                "status": "extracted",
+                "extracted_value": "120 calendar days",
+                "evidence": [
+                  {
+                    "page_number": 1,
+                    "quote": "The works must be complete within 120 calendar days."
+                  }
+                ],
+                "issue": null
+              },
+              {
+                "category": "insurance_requirement",
+                "name": "Builder's risk coverage",
+                "status": "extracted",
+                "extracted_value": "Full replacement value",
+                "evidence": [
+                  {
+                    "page_number": 1,
+                    "quote": "Builder's risk coverage must equal full replacement value."
+                  }
+                ],
+                "issue": null
+              }
+            ]
+          }
+        },
+        {
+          "document_id": "amendment-1",
+          "kind": "amendment",
+          "order": 1,
+          "source_path": "pdfs/unsupported-extra/amendment-1.pdf",
+          "sha256": "e7e2201dc3a5f04a2df5d500ae5ba6bc883b75c98c98569a879e24811357efe8",
+          "page_count": 1,
+          "expected_extraction": {
+            "document_kind": "amendment",
+            "proposals": [
+              {
+                "intent": "add",
+                "category": "mandatory_requirement",
+                "target_description": "Named safety officer",
+                "previous_value": null,
+                "proposed_value": "Named safety officer required",
+                "evidence": [
+                  {
+                    "page_number": 1,
+                    "quote": "Amendment 1: Add a requirement for a named safety officer."
+                  }
+                ],
+                "issue": null
+              }
+            ],
+            "instructions": []
+          }
+        }
+      ],
+      "expected_states": [
+        [
+          {
+            "key": "Tender title",
+            "category": "tender_metadata",
+            "aliases": [],
+            "value": "Eastfield Library Accessibility Works",
+            "value_aliases": [],
+            "evidence": [
+              {
+                "document_id": "original",
+                "page_number": 1,
+                "quote": "Tender: Eastfield Library Accessibility Works"
+              }
+            ]
+          },
+          {
+            "key": "Solicitation number",
+            "category": "tender_metadata",
+            "aliases": [],
+            "value": "TD-2027-107",
+            "value_aliases": [],
+            "evidence": [
+              {
+                "document_id": "original",
+                "page_number": 1,
+                "quote": "Solicitation number: TD-2027-107"
+              }
+            ]
+          },
+          {
+            "key": "Insurance coverage",
+            "category": "financial_requirement",
+            "aliases": [],
+            "value": "EUR 1,000,000",
+            "value_aliases": [],
+            "evidence": [
+              {
+                "document_id": "original",
+                "page_number": 1,
+                "quote": "Insurance coverage must be EUR 1,000,000."
+              }
+            ]
+          },
+          {
+            "key": "Work address",
+            "category": "other_requirement",
+            "aliases": [],
+            "value": "18 Orchard Lane, Eastfield",
+            "value_aliases": [],
+            "evidence": [
+              {
+                "document_id": "original",
+                "page_number": 1,
+                "quote": "Work address: 18 Orchard Lane, Eastfield."
+              }
+            ]
+          },
+          {
+            "key": "Completion period",
+            "category": "other_requirement",
+            "aliases": [],
+            "value": "120 calendar days",
+            "value_aliases": [],
+            "evidence": [
+              {
+                "document_id": "original",
+                "page_number": 1,
+                "quote": "The works must be complete within 120 calendar days."
+              }
+            ]
+          },
+          {
+            "key": "Builder's risk coverage",
+            "category": "insurance_requirement",
+            "aliases": [],
+            "value": "Full replacement value",
+            "value_aliases": [],
+            "evidence": [
+              {
+                "document_id": "original",
+                "page_number": 1,
+                "quote": "Builder's risk coverage must equal full replacement value."
+              }
+            ]
+          }
+        ],
+        [
+          {
+            "key": "Insurance coverage",
+            "category": "financial_requirement",
+            "aliases": [],
+            "value": "EUR 1,000,000",
+            "value_aliases": [],
+            "evidence": [
+              {
+                "document_id": "original",
+                "page_number": 1,
+                "quote": "Insurance coverage must be EUR 1,000,000."
+              }
+            ]
+          },
+          {
+            "key": "Named safety officer",
+            "category": "mandatory_requirement",
+            "aliases": [],
+            "value": "Named safety officer required",
+            "value_aliases": [],
+            "evidence": [
+              {
+                "document_id": "amendment-1",
+                "page_number": 1,
+                "quote": "Amendment 1: Add a requirement for a named safety officer."
+              }
+            ]
+          },
+          {
+            "key": "Tender title",
+            "category": "tender_metadata",
+            "aliases": [],
+            "value": "Eastfield Library Accessibility Works",
+            "value_aliases": [],
+            "evidence": [
+              {
+                "document_id": "original",
+                "page_number": 1,
+                "quote": "Tender: Eastfield Library Accessibility Works"
+              }
+            ]
+          },
+          {
+            "key": "Solicitation number",
+            "category": "tender_metadata",
+            "aliases": [],
+            "value": "TD-2027-107",
+            "value_aliases": [],
+            "evidence": [
+              {
+                "document_id": "original",
+                "page_number": 1,
+                "quote": "Solicitation number: TD-2027-107"
+              }
+            ]
+          },
+          {
+            "key": "Work address",
+            "category": "other_requirement",
+            "aliases": [],
+            "value": "18 Orchard Lane, Eastfield",
+            "value_aliases": [],
+            "evidence": [
+              {
+                "document_id": "original",
+                "page_number": 1,
+                "quote": "Work address: 18 Orchard Lane, Eastfield."
+              }
+            ]
+          },
+          {
+            "key": "Completion period",
+            "category": "other_requirement",
+            "aliases": [],
+            "value": "120 calendar days",
+            "value_aliases": [],
+            "evidence": [
+              {
+                "document_id": "original",
+                "page_number": 1,
+                "quote": "The works must be complete within 120 calendar days."
+              }
+            ]
+          },
+          {
+            "key": "Builder's risk coverage",
+            "category": "insurance_requirement",
+            "aliases": [],
+            "value": "Full replacement value",
+            "value_aliases": [],
+            "evidence": [
+              {
+                "document_id": "original",
+                "page_number": 1,
+                "quote": "Builder's risk coverage must equal full replacement value."
+              }
+            ]
+          }
+        ]
+      ],
+      "expected_operations": [
+        {
+          "document_id": "amendment-1",
+          "intent": "add",
+          "key": "Named safety officer",
+          "value": "Named safety officer required"
+        }
+      ],
+      "expected_issues": [],
+      "out_of_scope": []
+    }
+  ]
+}
