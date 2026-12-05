@@ -67,6 +67,15 @@ function renderApp(path = '/tenders') {
 afterEach(() => vi.unstubAllGlobals());
 
 describe('tender list (F1)', () => {
+  it('shows Tenders and Evaluations as their current breadcrumbs', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json([])));
+    renderApp('/evaluations');
+    expect(await screen.findByRole('heading', { name: 'Evaluations' })).toBeInTheDocument();
+    expect(
+      within(screen.getByRole('navigation', { name: 'Breadcrumb' })).getByText('Evaluations'),
+    ).toHaveAttribute('aria-current', 'page');
+  });
+
   it('shows loading then API-backed tender rows', async () => {
     let resolve!: (value: Response) => void;
     vi.stubGlobal(
@@ -85,6 +94,10 @@ describe('tender list (F1)', () => {
     expect(screen.getByText('1 tender loaded')).toBeInTheDocument();
     expect(screen.getByText('Buyer not recorded')).toBeInTheDocument();
     expect(screen.getByRole('cell', { name: tender.id })).toBeInTheDocument();
+    expect(
+      within(screen.getByRole('navigation', { name: 'Breadcrumb' })).getByText('Tenders'),
+    ).toHaveAttribute('aria-current', 'page');
+    expect(screen.getByRole('button', { name: /toggle sidebar/i })).toBeInTheDocument();
     expect(fetch).toHaveBeenCalledWith('/api/tenders?limit=100&offset=0', expect.anything());
   });
 
@@ -587,12 +600,40 @@ describe('create and workspace (F2–F6)', () => {
     renderApp(`/tenders/${tender.id}/documents`);
     expect(await screen.findByText('No documents registered')).toBeInTheDocument();
     expect(fetch).toHaveBeenCalledWith(`/api/tenders/${tender.id}`, expect.anything());
+    expect(
+      vi.mocked(fetch).mock.calls.filter(([path]) => path === `/api/tenders/${tender.id}`),
+    ).toHaveLength(1);
     expect(screen.getByRole('link', { name: 'Documents' })).toHaveAttribute('aria-current', 'page');
     const breadcrumb = screen.getByRole('navigation', { name: 'Breadcrumb' });
     expect(within(breadcrumb).getByRole('link', { name: 'Tenders' })).not.toHaveAttribute(
       'aria-current',
     );
+    expect(within(breadcrumb).getByRole('link', { name: tender.title })).toHaveAttribute(
+      'href',
+      `/tenders/${tender.id}`,
+    );
+    expect(within(breadcrumb).getByText('Documents')).toHaveAttribute('aria-current', 'page');
     expect(screen.getByRole('button', { name: /register document/i })).toBeInTheDocument();
+  });
+
+  it('keeps the full tender title available in the breadcrumb and shows the current tab', async () => {
+    const longTitle =
+      'Regional water treatment plant membrane filtration upgrade, intake rehabilitation and associated civil works, phase two';
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((input: RequestInfo | URL) =>
+        String(input) === `/api/tenders/${tender.id}`
+          ? Promise.resolve(Response.json({ ...tender, title: longTitle }))
+          : Promise.resolve(Response.json([])),
+      ),
+    );
+    renderApp(`/tenders/${tender.id}/review`);
+    expect(await screen.findByRole('heading', { name: longTitle })).toBeInTheDocument();
+    const breadcrumb = screen.getByRole('navigation', { name: 'Breadcrumb' });
+    const titleLink = within(breadcrumb).getByRole('link', { name: longTitle });
+    expect(titleLink).toHaveAttribute('title', longTitle);
+    expect(within(breadcrumb).getByText('Review')).toHaveAttribute('aria-current', 'page');
+    expect(screen.getByRole('link', { name: 'Review' })).toHaveAttribute('aria-current', 'page');
   });
 
   it.each([`/tenders/${tender.id.toUpperCase()}`, `/tenders/${tender.id.toUpperCase()}/`])(
@@ -628,5 +669,8 @@ describe('create and workspace (F2–F6)', () => {
     renderApp('/tenders/22222222-2222-4222-8222-222222222222');
     expect(await screen.findByRole('heading', { name: 'Tender not found' })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Back to Tenders' })).toBeInTheDocument();
+    const breadcrumb = screen.getByRole('navigation', { name: 'Breadcrumb' });
+    expect(within(breadcrumb).getByRole('link', { name: 'Tenders' })).toBeInTheDocument();
+    expect(breadcrumb).not.toHaveTextContent('22222222-2222-4222-8222-222222222222');
   });
 });

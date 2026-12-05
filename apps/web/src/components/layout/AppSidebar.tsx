@@ -1,5 +1,5 @@
 import { Link, useRouterState } from '@tanstack/react-router';
-import { ClipboardCheck, Files } from 'lucide-react';
+import { ClipboardCheck, FileDiff, Files } from 'lucide-react';
 import {
   Sidebar,
   SidebarContent,
@@ -23,14 +23,14 @@ export function AppSidebar() {
   const { isMobile, setOpenMobile } = useSidebar();
 
   return (
-    <Sidebar collapsible="icon" variant="inset">
+    <Sidebar collapsible="icon" variant="sidebar">
       <SidebarHeader className="h-12 justify-center px-3 group-data-[collapsible=icon]:px-2">
         <Link
           to="/tenders"
           className="flex h-8 items-center gap-2 rounded-md px-2 focus-visible:ring-2 focus-visible:ring-sidebar-ring focus-visible:outline-none"
         >
           <span className="flex-center size-4 shrink-0 text-primary">
-            <Files aria-hidden="true" className="size-4 stroke-[1.75]" />
+            <FileDiff aria-hidden="true" className="size-4 stroke-[1.75]" />
           </span>
           <span className="truncate text-sm font-semibold tracking-tight group-data-[collapsible=icon]:hidden">
             TenderDiff
@@ -48,7 +48,7 @@ export function AppSidebar() {
                     asChild
                     isActive={to === '/tenders' ? pathname.startsWith('/tenders') : pathname === to}
                     tooltip={label}
-                    className="px-3 hover:bg-muted hover:text-sidebar-foreground data-[active=true]:bg-sidebar-accent"
+                    className="px-3 hover:bg-surface-hover hover:text-sidebar-foreground data-[active=true]:bg-sidebar-accent data-[active=true]:font-medium data-[active=true]:text-sidebar-accent-foreground"
                   >
                     <Link
                       to={to}

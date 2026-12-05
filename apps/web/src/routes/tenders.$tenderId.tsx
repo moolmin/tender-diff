@@ -1,4 +1,4 @@
-import { createFileRoute, Link, Outlet } from '@tanstack/react-router';
+import { createFileRoute, Link, Outlet, useRouterState } from '@tanstack/react-router';
 import { useEffect, useRef } from 'react';
 import { PageContainer } from '@/components/layout/PageContainer';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -17,8 +17,28 @@ const tabs = [
 
 function TenderWorkspace() {
   const { tenderId } = Route.useParams();
+  const pathname = useRouterState({ select: (state) => state.location.pathname });
   const tender = useTender(tenderId);
   const heading = useRef<HTMLHeadingElement>(null);
+  const tabNav = useRef<HTMLElement>(null);
+  useEffect(() => {
+    const revealActiveTab = () => {
+      const nav = tabNav.current;
+      const active = nav?.querySelector<HTMLAnchorElement>('[aria-current="page"]');
+      if (!nav || !active) return;
+
+      const navBounds = nav.getBoundingClientRect();
+      const activeBounds = active.getBoundingClientRect();
+      if (activeBounds.right > navBounds.right)
+        nav.scrollLeft += activeBounds.right - navBounds.right + 1;
+      else if (activeBounds.left < navBounds.left)
+        nav.scrollLeft -= navBounds.left - activeBounds.left + 1;
+    };
+
+    revealActiveTab();
+    window.addEventListener('resize', revealActiveTab);
+    return () => window.removeEventListener('resize', revealActiveTab);
+  }, [pathname, tender.isSuccess]);
   useEffect(() => {
     if (tender.isSuccess) heading.current?.focus();
   }, [tender.isSuccess, tender.data?.id]);
@@ -71,8 +91,12 @@ function TenderWorkspace() {
         {item.title}
       </h1>
       <p className="mt-1 text-sm text-muted-foreground">{item.buyer || 'Buyer not recorded'}</p>
-      <nav aria-label="Tender workspace" className="-mx-1 mt-6 overflow-x-auto border-b">
-        <ul className="flex min-w-max gap-1 px-1">
+      <nav
+        ref={tabNav}
+        aria-label="Tender workspace"
+        className="-mx-1 mt-6 overflow-x-auto border-b"
+      >
+        <ul className="flex min-w-max gap-1 pr-2 pl-1">
           {tabs.map(({ label, route }) => {
             return (
               <li key={label}>
@@ -81,7 +105,7 @@ function TenderWorkspace() {
                   params={{ tenderId }}
                   activeOptions={{ exact: true }}
                   activeProps={{ 'aria-current': 'page' }}
-                  className="inline-flex h-10 items-center rounded-t-md px-3 text-sm text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none aria-[current=page]:border-b-2 aria-[current=page]:border-primary aria-[current=page]:font-medium aria-[current=page]:text-foreground"
+                  className="inline-flex h-10 items-center px-3 text-sm text-foreground-secondary hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none focus-visible:ring-inset aria-[current=page]:border-b-2 aria-[current=page]:border-primary aria-[current=page]:font-medium aria-[current=page]:text-primary"
                 >
                   {label}
                 </Link>
