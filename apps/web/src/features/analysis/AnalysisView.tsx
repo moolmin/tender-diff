@@ -57,7 +57,7 @@ export function AnalysisView({
       </section>
       <section>
         <h3 className="mb-2 font-semibold">Findings</h3>
-        <div className="overflow-x-auto rounded-lg border">
+        <div className="overflow-x-auto rounded-lg border bg-card">
           <table className="w-full min-w-[1100px] text-left text-sm">
             <thead>
               <tr>

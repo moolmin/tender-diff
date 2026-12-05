@@ -21,6 +21,11 @@
   --color-border-subtle: var(--border-subtle);
   --color-input: var(--input);
   --color-ring: var(--ring);
+  --color-tint-violet: var(--tint-violet);
+  --color-tint-violet-foreground: var(--tint-violet-foreground);
+  --color-tint-blue: var(--tint-blue);
+  --color-tint-blue-foreground: var(--tint-blue-foreground);
+  --color-lineage-rail: var(--lineage-rail);
   --color-change-added: var(--change-added);
   --color-change-added-surface: var(--change-added-surface);
   --color-change-modified: var(--change-modified);

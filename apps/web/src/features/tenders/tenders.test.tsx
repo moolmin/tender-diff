@@ -68,13 +68,11 @@ function renderApp(path = '/tenders') {
 afterEach(() => vi.unstubAllGlobals());
 
 describe('tender list (F1)', () => {
-  it('shows Tenders and Evaluations as their current breadcrumbs', async () => {
+  it('shows top-level pages without a breadcrumb', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json([])));
     renderApp('/evaluations');
     expect(await screen.findByRole('heading', { name: 'Evaluations' })).toBeInTheDocument();
-    expect(
-      within(screen.getByRole('navigation', { name: 'Breadcrumb' })).getByText('Evaluations'),
-    ).toHaveAttribute('aria-current', 'page');
+    expect(screen.queryByRole('navigation', { name: 'Breadcrumb' })).not.toBeInTheDocument();
   });
 
   it('shows loading then API-backed tender rows', async () => {
@@ -95,10 +93,8 @@ describe('tender list (F1)', () => {
     expect(screen.getByText('1 tender loaded')).toBeInTheDocument();
     expect(screen.getByText('Buyer not recorded')).toBeInTheDocument();
     expect(screen.getByRole('cell', { name: tender.id })).toBeInTheDocument();
-    expect(
-      within(screen.getByRole('navigation', { name: 'Breadcrumb' })).getByText('Tenders'),
-    ).toHaveAttribute('aria-current', 'page');
-    expect(screen.getByRole('button', { name: /toggle sidebar/i })).toBeInTheDocument();
+    expect(screen.queryByRole('navigation', { name: 'Breadcrumb' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Collapse sidebar' })).toBeInTheDocument();
     expect(fetch).toHaveBeenCalledWith('/api/tenders?limit=100&offset=0', expect.anything());
   });
 
@@ -635,6 +631,10 @@ describe('create and workspace (F2–F6)', () => {
       `/tenders/${tender.id}`,
     );
     expect(within(breadcrumb).getByText('Documents')).toHaveAttribute('aria-current', 'page');
+    expect(screen.getByRole('link', { name: 'Go back to Tenders' })).toHaveAttribute(
+      'href',
+      '/tenders',
+    );
     expect(screen.getByRole('button', { name: /register document/i })).toBeInTheDocument();
   });
 

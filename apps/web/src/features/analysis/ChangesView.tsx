@@ -59,7 +59,7 @@ export function ChangesView({
                   ? 'Unknown snapshot transition'
                   : `v${fromVersion} → v${toVersion}`}
               </h4>
-              <div className="overflow-x-auto rounded-lg border">
+              <div className="overflow-x-auto rounded-lg border bg-card">
                 <table className="w-full min-w-[850px] table-fixed text-left text-sm">
                   <thead>
                     <tr>

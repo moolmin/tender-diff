@@ -598,7 +598,7 @@ export function AmendmentReconciliation({
         </p>
       )}
       {proposal && (
-        <section className="space-y-2 rounded-md border p-3">
+        <section className="space-y-2 rounded-md border bg-card p-3">
           <h4 className="font-medium">
             Extracted amendment proposal —{' '}
             {applicationComplete
@@ -627,7 +627,11 @@ export function AmendmentReconciliation({
       )}
       {application?.status === 'applied' &&
         (application.applications ?? []).map((item) => (
-          <div key={item.change_id} role="status" className="space-y-1 rounded-md border p-3">
+          <div
+            key={item.change_id}
+            role="status"
+            className="space-y-1 rounded-md border bg-card p-3"
+          >
             <p>Already applied in state version {item.resulting_state.version}.</p>
             <p className="break-all">Applying decision ID: {item.decision_id}</p>
             <Link
@@ -658,7 +662,7 @@ export function AmendmentReconciliation({
               : 'Effective review decisions block application:'}
           </p>
           {(blockers.blocking_decisions ?? []).map((decision) => (
-            <article key={decision.id} className="rounded-md border p-2">
+            <article key={decision.id} className="rounded-md border bg-card p-2">
               {appliedSupersededIds.has(decision.id) ? (
                 <p>Superseded by the applied decision.</p>
               ) : application?.status === 'applied' ? (
@@ -755,7 +759,7 @@ export function AmendmentReconciliation({
               <label className="block space-y-1 text-sm">
                 Why reject or defer?
                 <textarea
-                  className="min-h-20 w-full rounded-md border bg-background p-2"
+                  className="min-h-20 w-full rounded-md border bg-card p-2"
                   value={reviewRationale}
                   disabled={reviewMutation.isPending}
                   aria-describedby={
@@ -907,7 +911,7 @@ export function AmendmentReconciliation({
           <Label htmlFor={`amendment-rationale-${execution.id}`}>Rationale</Label>
           <textarea
             id={`amendment-rationale-${execution.id}`}
-            className="min-h-20 w-full rounded-md border bg-background p-2"
+            className="min-h-20 w-full rounded-md border bg-card p-2"
             value={rationale}
             disabled={outcomePending || applicationComplete || !applicationAllowsAction}
             onChange={(event) => {
@@ -952,7 +956,7 @@ export function AmendmentReconciliation({
       )}
       {previewNotice && !outcomePending && <p role="status">{previewNotice}</p>}
       {!applicationComplete && preview && !outcomePending && applicationAllowsAction && (
-        <section className="space-y-2 rounded-md border p-3">
+        <section className="space-y-2 rounded-md border bg-card p-3">
           <p>Resolution status: {preview.resolution.status}</p>
           <p>Reason: {preview.resolution.reason}</p>
           {preview.resolution.status === 'resolved' && preview.resolution.accepted && (
@@ -1213,7 +1217,7 @@ function AmendmentConflicts({
             <Label htmlFor={`conflict-rationale-${conflict.id}`}>Rationale</Label>
             <textarea
               id={`conflict-rationale-${conflict.id}`}
-              className="min-h-16 w-full rounded-md border p-2"
+              className="min-h-16 w-full rounded-md border bg-card p-2"
               value={current.reason}
               onChange={(event) =>
                 setDrafts((old) => ({

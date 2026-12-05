@@ -307,7 +307,7 @@ export function VerificationWorkspace({ tenderId, search }: { tenderId: string; 
     );
   if (documentsQuery.isError)
     return (
-      <section className="mt-6 rounded-md border p-5">
+      <section className="mt-6 rounded-md border bg-card p-5">
         <h2 className="font-semibold">Review data could not be loaded</h2>
         <p>{message(documentsQuery.error, 'load')}</p>
         <Button onClick={() => void documentsQuery.refetch()}>Retry</Button>
@@ -315,7 +315,7 @@ export function VerificationWorkspace({ tenderId, search }: { tenderId: string; 
     );
   return (
     <section className="mt-6 space-y-6">
-      <div className="grid gap-3 rounded-lg border bg-background/60 p-3 sm:grid-cols-3">
+      <div className="grid gap-3 rounded-lg border bg-card p-3 sm:grid-cols-3">
         <label className="space-y-1.5 text-xs font-medium text-muted-foreground">
           Source document
           <select
@@ -461,7 +461,7 @@ export function VerificationWorkspace({ tenderId, search }: { tenderId: string; 
             </div>
           )}
           {historyRows.length > 0 && (
-            <div className="overflow-x-auto rounded-lg border">
+            <div className="overflow-x-auto rounded-lg border bg-card">
               <table className="w-full min-w-240 text-left text-sm">
                 <thead>
                   <tr>
@@ -597,7 +597,7 @@ export function VerificationWorkspace({ tenderId, search }: { tenderId: string; 
                 );
               if (!visibleRows.length) return null;
               return (
-                <section key={collection} className="space-y-3 rounded-md border p-4">
+                <section key={collection} className="space-y-3 rounded-md border bg-card p-4">
                   <h3 className="font-medium">{collection}</h3>
                   {visibleRows.map(({ candidate, index }) => (
                     <div key={index} className="border-t pt-3">
@@ -789,7 +789,10 @@ function ExecutionPanel({
   const v = execution.verification;
   const locations = v.source_match.locations;
   return (
-    <section className="space-y-4 rounded-md border p-4" aria-label={`Execution ${execution.id}`}>
+    <section
+      className="space-y-4 rounded-md border bg-card p-4"
+      aria-label={`Execution ${execution.id}`}
+    >
       <h2 className="font-semibold">Verification outcome</h2>
       <p className="font-mono text-xs break-all">{execution.id}</p>
       <p className="text-sm">Verification does not accept the candidate or change tender state.</p>

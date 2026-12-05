@@ -252,7 +252,7 @@ export function DecisionForm({
       <label className="block space-y-1 text-sm">
         Rationale
         <textarea
-          className="min-h-20 w-full rounded-md border bg-background p-2"
+          className="min-h-20 w-full rounded-md border bg-card p-2"
           aria-describedby={error ? `rationale-error-${execution.id}` : undefined}
           value={draft}
           disabled={submitting || mutation.isPending}
@@ -567,7 +567,7 @@ export function ReviewSections({
   );
   return (
     <div className="space-y-8">
-      <section className="space-y-3 rounded-lg border p-4" aria-label="Baseline">
+      <section className="space-y-3 rounded-lg border bg-card p-4" aria-label="Baseline">
         <h2 id="baseline-section-heading" tabIndex={-1} className="font-semibold">
           Baseline
         </h2>
@@ -626,7 +626,7 @@ export function ReviewSections({
                           JSON.stringify(execution.verification.inputs.candidate),
                     );
                     return (
-                      <li key={decision.id} className="rounded-md border p-3">
+                      <li key={decision.id} className="rounded-md border bg-card p-3">
                         <label className="flex gap-2">
                           <input
                             aria-label={`Select ${decision.id}`}
@@ -703,7 +703,7 @@ export function ReviewSections({
         )}
       </section>
       {pending && (
-        <section className="space-y-4 rounded-lg border p-4">
+        <section className="space-y-4 rounded-lg border bg-card p-4">
           <h2 className="font-semibold">Baseline conflicts</h2>
           {pending.conflicts.map((conflict) => {
             const record = (conflicts.data ?? []).find((item) => item.id === conflict.identity);
@@ -800,7 +800,7 @@ export function ReviewSections({
                         : undefined;
                       const candidatePath = `${input.candidate.collection}[${input.candidate.candidate_index}].evidence[${input.candidate.evidence_index ?? 'no evidence index'}]`;
                       return (
-                        <label key={input.input_id} className="block rounded-md border p-2">
+                        <label key={input.input_id} className="block rounded-md border bg-card p-2">
                           <input
                             type="radio"
                             name={`winner-${conflict.identity}`}
@@ -826,7 +826,7 @@ export function ReviewSections({
                 <label>
                   Rationale
                   <textarea
-                    className="block min-h-16 w-full rounded-md border bg-background p-2"
+                    className="block min-h-16 w-full rounded-md border bg-card p-2"
                     value={draft.rationale}
                     disabled={locked || conflictPending.includes(conflict.identity)}
                     onChange={(event) =>
@@ -918,7 +918,7 @@ export function ReviewSections({
           ) : (issues.data ?? []).length === 0 ? (
             <p className="text-sm text-muted-foreground">No unresolved review issues recorded</p>
           ) : (
-            <ul className="divide-y divide-border-subtle rounded-lg border text-sm">
+            <ul className="divide-y divide-border-subtle rounded-lg border bg-card text-sm">
               {issues.data!.map((item) => (
                 <li key={item.id} className="space-y-0.5 px-3 py-2.5">
                   <p className="font-mono text-xs text-muted-foreground">{item.kind}</p>

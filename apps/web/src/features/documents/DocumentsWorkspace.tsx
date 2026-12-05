@@ -179,7 +179,7 @@ export function DocumentsWorkspace({
     documents.error.code === 'http_error';
   if (documents.isError) {
     return (
-      <section className="mt-6 rounded-md border p-5" aria-live="polite">
+      <section className="mt-6 rounded-md border bg-card p-5" aria-live="polite">
         <h2 className="font-semibold">
           {apiDisabled ? 'Document API is not enabled' : 'Documents could not be loaded'}
         </h2>
@@ -207,7 +207,7 @@ export function DocumentsWorkspace({
           meta={items.length > 0 ? `${items.length} in recorded order` : undefined}
           actions={
             <Button
-              variant="outline"
+              variant={isRegisterExpanded ? 'outline' : 'default'}
               size="sm"
               aria-expanded={isRegisterExpanded}
               onClick={(event) => {
@@ -255,13 +255,13 @@ export function DocumentsWorkspace({
             </p>
           </div>
         ) : (
-          <div className="mt-3 overflow-x-auto rounded-lg border">
+          <div className="mt-3 overflow-x-auto rounded-lg border bg-card">
             <table className="w-full min-w-150 text-left text-sm">
               <thead>
                 <tr>
-                  <th className="pl-4">Document</th>
+                  <th className="pl-5">Document</th>
                   <th className="w-40">Published</th>
-                  <th className="w-44">SHA-256</th>
+                  <th className="w-44 pr-5">SHA-256</th>
                 </tr>
               </thead>
               <tbody>
@@ -278,23 +278,23 @@ export function DocumentsWorkspace({
                         selectedRow ? 'bg-accent/60' : 'hover:bg-surface-hover/60',
                       )}
                     >
-                      <td className="relative py-2.5 pl-4">
+                      <td className="relative py-3 pl-5">
                         {/* The rail joins documents with a recorded position; an unplaced
                             amendment is shown on its own, without implying a sequence. */}
                         {placed && previous && isPlaced(previous) && (
                           <span
                             aria-hidden="true"
-                            className="absolute top-0 left-7.5 h-1/2 w-px -translate-y-px bg-border"
+                            className="absolute top-0 left-9 h-1/2 w-px -translate-y-px bg-lineage-rail"
                           />
                         )}
                         {placed && next && isPlaced(next) && (
                           <span
                             aria-hidden="true"
-                            className="absolute bottom-0 left-7.5 h-1/2 w-px bg-border"
+                            className="absolute bottom-0 left-9 h-1/2 w-px bg-lineage-rail"
                           />
                         )}
                         <div className="relative flex min-w-0 items-center gap-3">
-                          <LineageMarker kind={item.kind} order={item.amendment_order} />
+                          <LineageMarker kind={item.kind} order={item.amendment_order} size="lg" />
                           <button
                             type="button"
                             aria-current={selectedRow ? 'true' : undefined}
@@ -312,7 +312,14 @@ export function DocumentsWorkspace({
                               })
                             }
                           >
-                            <span className={cn('block', selectedRow && 'font-medium')}>
+                            <span
+                              className={cn(
+                                'block',
+                                selectedRow
+                                  ? 'font-semibold text-accent-foreground'
+                                  : 'font-medium',
+                              )}
+                            >
                               {documentLabel(item)}
                             </span>
                             <span
@@ -331,7 +338,7 @@ export function DocumentsWorkspace({
                       >
                         {item.published_at ?? 'Not recorded'}
                       </td>
-                      <td className="font-mono text-xs text-muted-foreground">
+                      <td className="pr-5 font-mono text-xs text-muted-foreground">
                         <span
                           title={item.content_sha256}
                           aria-label={`SHA-256 ${item.content_sha256}`}
@@ -423,7 +430,7 @@ function RegisterDocumentForm({
   };
   return (
     <form
-      className="rounded-lg border bg-background/60 p-4"
+      className="rounded-lg border bg-card p-4"
       onSubmit={submit}
       aria-describedby={message ? 'register-message' : undefined}
     >
@@ -615,19 +622,15 @@ function DocumentDetail({
   const chosenArtifact = artifact.data;
   return (
     <section
-      className="space-y-8 border-t pt-6"
+      className="space-y-8 border-t pt-8"
       aria-label={`Document details: ${document.filename}`}
     >
       <div className="space-y-3">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div className="flex min-w-0 items-start gap-3">
-            <LineageMarker
-              kind={document.kind}
-              order={document.amendment_order}
-              className="mt-px"
-            />
+            <LineageMarker kind={document.kind} order={document.amendment_order} size="lg" />
             <div className="min-w-0">
-              <h2 className="font-semibold break-words">{document.filename}</h2>
+              <h2 className="leading-8 font-semibold break-words">{document.filename}</h2>
               <p className="mt-0.5 flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground">
                 <span>{documentLabel(document)}</span>
                 <span aria-hidden="true">·</span>
@@ -658,7 +661,7 @@ function DocumentDetail({
         </Note>
       </div>
       {document.kind === 'amendment' && document.amendment_order === null && (
-        <div className="max-w-md rounded-lg border p-4">
+        <div className="max-w-md rounded-lg border bg-card p-4">
           <h3 className="font-semibold">Confirm amendment order</h3>
           <p className="mt-1 text-sm text-muted-foreground">
             An assigned order is permanent and cannot be changed through TenderDiff.
@@ -815,7 +818,7 @@ function ParseHistory({
       {query.hasNextPage && (
         <p className="mb-2 text-xs text-muted-foreground">More parsing runs may exist.</p>
       )}
-      <div className="overflow-x-auto rounded-lg border">
+      <div className="overflow-x-auto rounded-lg border bg-card">
         <table className="w-full min-w-175 text-left text-sm">
           <thead>
             <tr>
@@ -901,7 +904,7 @@ function ExtractionHistory({
       </p>
     );
   return (
-    <div className="mt-3 overflow-x-auto rounded-lg border">
+    <div className="mt-3 overflow-x-auto rounded-lg border bg-card">
       <table className="w-full min-w-210 text-left text-sm">
         <thead>
           <tr>

@@ -380,7 +380,7 @@ function StateTable({
           None in this snapshot
         </p>
       ) : (
-        <div className="overflow-x-auto rounded-lg border">
+        <div className="overflow-x-auto rounded-lg border bg-card">
           <table className="w-full min-w-180 text-left text-sm">
             <thead>
               <tr>

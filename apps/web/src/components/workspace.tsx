@@ -1,4 +1,4 @@
-import { Check, Copy, FileText, Info } from 'lucide-react';
+import { Check, Copy, FileText, Files, Info, type LucideIcon } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { cn } from '@/lib/utils';
 
@@ -78,23 +78,60 @@ export function CopyButton({ value, label }: { value: string; label: string }) {
   );
 }
 
+const tintTones = {
+  violet: 'bg-tint-violet text-tint-violet-foreground',
+  blue: 'bg-tint-blue text-tint-blue-foreground',
+  neutral: 'border border-dashed bg-card text-muted-foreground',
+} as const;
+
+/** A decorative tinted tile that marks a record's type; it never carries status. */
+export function TintedIcon({
+  icon: Icon = Files,
+  tone = 'violet',
+  className,
+}: {
+  icon?: LucideIcon;
+  tone?: keyof typeof tintTones;
+  className?: string;
+}) {
+  return (
+    <span
+      aria-hidden="true"
+      className={cn(
+        'inline-flex size-8 shrink-0 items-center justify-center rounded-lg',
+        tintTones[tone],
+        className,
+      )}
+    >
+      <Icon className="size-4" strokeWidth={1.75} />
+    </span>
+  );
+}
+
 /**
  * Position of a source document in the tender's recorded sequence. An amendment
  * without a confirmed order is shown as unplaced rather than given a position.
+ * The tint separates the original from amendments; the label carries the meaning.
  */
 export function LineageMarker({
   kind,
   order,
+  size = 'sm',
   className,
 }: {
   kind: 'original' | 'amendment';
   order: number | null;
+  size?: 'sm' | 'lg';
   className?: string;
 }) {
+  const unplaced = kind === 'amendment' && order === null;
   const label =
     kind === 'original' ? (
-      <FileText className="size-3" strokeWidth={2} />
-    ) : order === null ? (
+      <FileText
+        className={size === 'lg' ? 'size-4' : 'size-3'}
+        strokeWidth={size === 'lg' ? 1.75 : 2}
+      />
+    ) : unplaced ? (
       'A?'
     ) : (
       `A${order}`
@@ -103,10 +140,9 @@ export function LineageMarker({
     <span
       aria-hidden="true"
       className={cn(
-        'inline-flex h-5 min-w-7 shrink-0 items-center justify-center rounded-sm px-1',
-        'border bg-card font-mono text-xs leading-none font-medium tabular-nums',
-        kind === 'original' ? 'border-foreground/25 text-foreground' : 'text-foreground-secondary',
-        order === null && kind === 'amendment' && 'border-dashed text-muted-foreground',
+        'inline-flex shrink-0 items-center justify-center font-mono leading-none font-medium tabular-nums',
+        size === 'lg' ? 'size-8 rounded-lg text-xs' : 'h-5 min-w-7 rounded-sm px-1 text-xs',
+        tintTones[kind === 'original' ? 'violet' : unplaced ? 'neutral' : 'blue'],
         className,
       )}
     >

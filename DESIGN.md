@@ -7,7 +7,7 @@ The CSS custom properties in `apps/web/src/styles/tokens.css` and `@theme inline
 ## Product principles
 
 - Put tender identity, current facts, amendment changes, source evidence, and uncertainty ahead of decoration.
-- Use neutral surfaces for structure. Reserve muted lavender for TenderDiff identity, selected navigation, and keyboard focus.
+- Use soft neutral surfaces for structure and a visible but restrained purple for identity, primary actions, selection, and focus. Pale lavender marks selected navigation, selected rows, and subtle emphasis; tinted icon tiles mark record and document types. The result should feel calm and lightly tinted, never monochrome or loud.
 - Show source facts separately from extracted interpretations, verification, and derived review actions.
 - Keep the interface compact and calm, with enough room to scan long procurement names and evidence details.
 - Use text, icons, and structure with color for every consequential status. Color alone never communicates meaning.
@@ -16,7 +16,7 @@ The CSS custom properties in `apps/web/src/styles/tokens.css` and `@theme inline
 
 A tender is a versioned record, not a page of forms. Every tender screen shares one record header and tab bar, and each tab is a calm ledger of the record's sources, revisions, and derived outputs. The product's distinct visual element is lineage: a document's position in the recorded sequence and a revision's place in history are drawn the same way wherever they appear.
 
-- **Lineage markers** (`LineageMarker`): a small bordered mono tag for a source document's position — a document glyph for the original, `A1`, `A2` for confirmed amendments, and a dashed `A?` for an amendment without a confirmed order. Use them in the Documents list, the Overview document list, the evidence inspector, and the Review context line.
+- **Lineage markers** (`LineageMarker`): a tinted mono tag for a source document's position — a document glyph on the violet tint for the original, `A1`, `A2` on the blue tint for confirmed amendments, and a dashed neutral `A?` for an amendment without a confirmed order. The label carries the meaning; the tint only separates document types. Use the `lg` 32px tile in the Documents list and document detail, and the small tag in the Overview document list, the evidence inspector, and the Review context line. Rails between placed documents use the `lineage-rail` token.
 - **Rails** connect only documents with a recorded position. Never connect an unplaced amendment, never draw arrows that imply an amendment replaces the original, and never imply that a paginated list is complete.
 - **Revision rail**: Current state shows revision history as a vertical rail beside the tables on wide screens and below them on narrow screens. The current revision has a filled lavender marker and a `Current` tag; the viewed revision is tinted and tagged `Viewing`. Several revisions can share one as-of order.
 - **Authority is drawn with the border**: solid borders hold authoritative records (current state, documents, verification history). Dashed borders hold non-authoritative material: extraction candidates, derived analysis, recommended actions, selected proposals, and empty states. Derived analysis also carries a `Derived` tag.
@@ -24,30 +24,31 @@ A tender is a versioned record, not a page of forms. Every tender screen shares 
 
 ## Application shell
 
-- On desktop, use a 240px sidebar and a flexible main area. Pages use the available width and stay left-aligned with the breadcrumb; do not center a fixed-width column. The sidebar may collapse to the existing 48px icon rail; icon-only controls need tooltips and accessible names.
-- Use a flat shell with a near-white sidebar and white, full-height workspace. Separate them with a subtle 1px structural divider; do not inset, round, or shadow the workspace.
+- On desktop, use a 240px sidebar and a flexible main area. Pages use the available width and stay left-aligned; do not center a fixed-width column. The sidebar may collapse to the existing 48px icon rail through the collapse control at the bottom of the sidebar; icon-only controls need tooltips and accessible names.
+- Use a flat shell: a soft neutral sidebar beside a white, full-height workspace, separated by a 1px divider. Grouped content (tables, property lists, panels) sits in white bordered regions. Do not inset, round, or shadow the workspace itself.
 - Keep the sidebar visually quieter than the workspace. Use a near-white surface, a subtle divider, and compact navigation rows. Do not wash the full sidebar with lavender.
-- Use a 48px shell header. Align its toggle, breadcrumb, and any page actions vertically; avoid a second toolbar unless the page has real controls that need it.
+- There is no shell header. Top-level pages (Tenders, Evaluations) start with their page title. Detail pages start with a back button and a slash-separated breadcrumb (`Tenders / tender title / tab`); the back button returns to the Tenders list. Avoid a second toolbar unless the page has real controls that need it.
 - When a page needs real filters or sorting, use a 40px toolbar directly above its content; keep toolbar controls 32–36px high and separate it from the table with spacing rather than another full-width border.
-- Main content starts 24px below the shell header and uses 16px horizontal padding, increasing to 32px from the `sm` breakpoint.
-- The tender record header shows the title (20px semibold), then one property line: buyer, created date, and a short tender ID with a copy action. The tender tab bar sticks below the shell header, spans the full workspace width, and aligns its labels with the content edge.
+- Main content starts 24px from the top of the workspace and uses 16px horizontal padding, increasing to 32px from the `sm` breakpoint.
+- The tender record header shows a 40px violet `TintedIcon` tile (hidden below `sm`), the title (24px semibold), then one property line: buyer, created date, and a short tender ID with a copy action. The tender tab bar sticks to the top of the workspace, spans the full workspace width, and aligns its labels with the content edge.
 - Wide tender tabs may use a main column plus a narrow aside (Overview: next steps and review status; Current state: revision rail). Grids use explicit `grid-cols-1` on narrow screens so wide tables cannot widen the page.
 - Keep the workspace full height. Let long content scroll within the page without hiding focus or sticky controls.
 
 ## Sidebar and navigation
 
-- The brand row is 48px high. Keep the mark small and lavender; do not use a filled brand block as a large navigation accent.
-- Primary navigation rows are 32px high with 12px horizontal padding, 8px icon-to-label gap, and 14px labels. Group labels use 11px medium text and muted foreground.
+- The brand row is 48px high. The mark is a small 24px primary tile with a white glyph; do not enlarge it or repeat filled purple blocks in navigation.
+- Primary navigation rows are 32px high with 12px horizontal padding, 8px icon-to-label gap, and 14px labels. Group labels use 12px medium text and muted foreground.
 - Use Lucide icons at 16px with a consistent 1.75px stroke. Align icons to the center of a 16px box.
 - Hover uses a visibly distinct neutral surface (`surface-hover`) for navigation, buttons, menu items, and rows; lavender is reserved for selection. Active navigation uses a soft lavender surface and accessible purple foreground with stronger text weight, plus `aria-current`; do not add a loud border or saturated fill.
-- Tender tabs use muted labels; the active tab uses the foreground color, medium weight, and a 2px primary underline. Do not round the active tab or use lavender hover surfaces.
+- Inactive sidebar items use muted text and icons; the active item uses the lavender surface, accessible purple text and icon, and semibold weight.
+- Tender tabs use muted labels; the active tab uses accessible purple text, semibold weight, and a 2px primary underline. Tab activity follows the path only, so in-tab search state never unmarks it. Do not round the active tab or use lavender hover surfaces.
 - Focus-visible uses the semantic ring and remains visible against both sidebar and workspace surfaces. Disabled items use muted text and reduced opacity, with a discoverable explanation when the reason is not obvious.
 - At mobile widths, use the existing shadcn sheet behavior. Closing the sheet returns focus to its trigger; navigation must remain reachable by keyboard.
 
 ## Type and icon hierarchy
 
-- Use self-hosted Geist Variable for interface text and Geist Mono Variable for tender IDs, document IDs, and aligned numeric values.
-- Page titles: 20px / 28px, weight 600, slight negative tracking. Section titles (`h2` element default): 15px / 22px, weight 600; subsection titles (`h3`, `h4`): 14px / 20px. Section headers may carry a muted count or context and right-aligned actions (`SectionHeader`). Body: 14px / 20px. Use foreground, secondary, and muted text tiers. Secondary labels: 12px / 16px. Avoid essential content below 12px.
+- Use self-hosted Pretendard Variable (dynamic subset from the `pretendard` package) for all interface text and Geist Mono Variable for tender IDs, document IDs, hashes, and aligned machine values.
+- Page titles and the tender record title: 24px / 32px, weight 600, slight negative tracking. Section titles (`h2` element default): 15px / 22px, weight 600; subsection titles (`h3`, `h4`): 14px / 20px. Section headers may carry a muted count or context and right-aligned actions (`SectionHeader`). Body: 14px / 20px. Use foreground, secondary, and muted text tiers. Secondary labels: 12px / 16px. Avoid essential content below 12px.
 - Table headers and metadata use 12px / 16px, medium weight. Numeric columns use tabular figures and consistent alignment.
 - Use sentence case and concise labels. Do not use all-caps headings for visual decoration.
 - Prefer human-readable labels, with raw codes available as accessible secondary detail. Show long identifiers in short form with `Identifier`: the first characters in muted Geist Mono, the full value in the tooltip and in visually hidden text. Provide an explicit copy action (`CopyButton`) where an identifier is likely to be reused, such as the record header and document detail.
@@ -65,7 +66,7 @@ A tender is a versioned record, not a page of forms. Every tender screen shares 
 
 ## Surfaces, borders, and elevation
 
-- Use the near-white sidebar, white workspace, bordered controls and data containers, and overlay as the four structural levels. Filter and comparison toolbars (Review context selectors, revision comparison) sit in one bordered region on the near-white background. Do not introduce extra shades for decorative panels.
+- Use the soft neutral sidebar, white workspace, white bordered controls and data containers, and overlay as the four structural levels. Solid bordered regions use `bg-card`, so they stay white if the workspace background changes. Filter and comparison toolbars sit in one bordered white region. Do not introduce extra shades for decorative panels.
 - Use the stylesheet's semantic background, card, muted, border, sidebar, and popover tokens. Components must not contain raw color values.
 - Prefer a 1px low-contrast border for tables, inputs, and overlays. Use separators only when proximity and whitespace cannot communicate grouping.
 - Controls use the small radius token; bordered data containers and panels inside the workspace use the medium radius token. The workspace shell itself is never rounded; dialogs may use the large radius token. Avoid pill styling except for compact status labels where it improves scanning.
@@ -77,6 +78,7 @@ A tender is a versioned record, not a page of forms. Every tender screen shares 
 - Use semantic tables for genuinely tabular data. `base.css` sets element defaults: 36px header rows with 12px medium muted labels and no fill, 8px/12px cell padding, a border under the header, and subtle row separators. Do not add header fills or per-table separator classes. Tables are positioned so visually hidden cell content stays inside scrolled regions.
 - Wrap tables in a single `rounded-lg border` region with horizontal scroll and a minimum width when needed. Use `table-fixed` with column widths when related tables must align (for example, per-transition change tables).
 - When a whole row navigates, stretch the row's primary link or button over the row and give the row a neutral hover; otherwise rows stay static. Selected rows use a light accent tint.
+- Record lists (Tenders) read as designed records: a 32px `TintedIcon` tile, the title in medium weight with the buyer beneath it, then date and ID columns, in a `rounded-lg` white region. Tinted tiles are decorative type markers: violet for tenders and originals, blue for amendments. Keep them off green, amber, and red so they never read as change or verification states.
 - Keep tender title and authority together. Put stable identifiers in Geist Mono; align dates and status consistently; right-align currency and use tabular numerals.
 - On narrow screens, allow the table region to scroll horizontally with a clear minimum width. Keep the tender identity column available first and do not clip keyboard focus.
 - Show change type, verification, and human review as separate concepts. Use distinct text and icon labels as well as semantic colors. Change operations are small tags (`Added`, `Updated`, `Removed`) with an icon on the change-type surface tokens; earlier values of an update are muted and struck through, later values are emphasized. Verification outcomes color only the icon with the verification tokens; the label carries the meaning, and `Eligible for human decision — not accepted` uses the review tone, never the verified tone.
@@ -85,7 +87,7 @@ A tender is a versioned record, not a page of forms. Every tender screen shares 
 
 ## Empty, loading, and error states
 
-- Empty states explain what belongs here and why the space is empty. Use a dashed-border region, a small muted icon without a colored tile, a short heading, one concise sentence, and an action only when that action exists.
+- Empty states explain what belongs here and why the space is empty. Use a dashed-border region, a small muted icon without a tinted tile, a short heading, one concise sentence, and an action only when that action exists.
 - Loading states reserve the final content dimensions and use the existing Skeleton primitive. Avoid flashing full-page spinners for local content.
 - Errors state what failed in plain language and provide a retry action only when retry is implemented. Keep error and empty states distinct.
 - Development fixtures must be explicitly labeled, fictional, and guarded from production builds. Never imply that preview content is operational procurement data.
@@ -101,7 +103,7 @@ A tender is a versioned record, not a page of forms. Every tender screen shares 
 ## Responsive behavior
 
 - At 768px and wider, show the collapsible sidebar beside the flat white workspace.
-- Below 768px, use the shadcn mobile sheet for navigation and keep the header at 48px.
+- Below 768px, use the shadcn mobile sheet for navigation, opened from a 48px mobile-only bar at the top of the workspace. The sheet has its own close button, so the sidebar collapse control is desktop-only.
 - At 640px and below, use 16px main-content side padding. Stack page title and actions when needed; preserve readable labels and horizontal scroll for genuinely wide tables.
 - Support widths down to 320px without page-level horizontal overflow. Keep controls usable at 200% zoom and allow long tender names and authority labels to wrap or truncate with an accessible full value.
 

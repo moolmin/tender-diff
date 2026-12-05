@@ -178,7 +178,7 @@ export function ComparisonWorkspace({
         </p>
       </header>
       <section
-        className="flex flex-wrap items-end gap-3 rounded-lg border bg-background/60 p-3"
+        className="flex flex-wrap items-end gap-3 rounded-lg border bg-card p-3"
         aria-label="Comparison selection"
       >
         <label className="grid w-full min-w-0 gap-1.5 text-xs font-medium text-muted-foreground sm:w-auto sm:max-w-md">

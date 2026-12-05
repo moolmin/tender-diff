@@ -136,7 +136,7 @@ export function TenderOverview({ tenderId }: { tenderId: string }) {
                   No baseline established yet.
                 </p>
               ) : (
-                <div role="alert" className="space-y-2 rounded-lg border px-4 py-3 text-sm">
+                <div role="alert" className="space-y-2 rounded-lg border bg-card px-4 py-3 text-sm">
                   <p>Authoritative state could not be loaded. {state.error.message}</p>
                   <Button variant="outline" size="sm" onClick={() => void state.refetch()}>
                     Retry state
@@ -144,7 +144,7 @@ export function TenderOverview({ tenderId }: { tenderId: string }) {
                 </div>
               )
             ) : (
-              <dl className="divide-y divide-border-subtle rounded-lg border text-sm">
+              <dl className="divide-y divide-border-subtle rounded-lg border bg-card text-sm">
                 <Property label="Revision">
                   <span className="font-medium">v{state.data.version}</span>
                   <span className="text-muted-foreground">
@@ -210,7 +210,7 @@ export function TenderOverview({ tenderId }: { tenderId: string }) {
             {documents.isPending ? (
               <Skeleton className="h-28 w-full" />
             ) : documents.isError ? (
-              <div role="alert" className="space-y-2 rounded-lg border px-4 py-3 text-sm">
+              <div role="alert" className="space-y-2 rounded-lg border bg-card px-4 py-3 text-sm">
                 <p>Documents could not be loaded. {documents.error.message}</p>
                 <Button variant="outline" size="sm" onClick={() => void documents.refetch()}>
                   Retry documents
@@ -223,7 +223,7 @@ export function TenderOverview({ tenderId }: { tenderId: string }) {
                     No documents registered.
                   </p>
                 ) : (
-                  <ol className="rounded-lg border py-1">
+                  <ol className="rounded-lg border bg-card py-1">
                     {rows.slice(0, 5).map((item, index, shown) => (
                       <DocumentRow
                         key={item.id}
@@ -392,7 +392,7 @@ function NextStep({
         params={{ tenderId }}
         search={search as never}
         className={cn(
-          'group flex min-h-11 items-center justify-between gap-3 rounded-lg border px-3 py-2 text-sm font-medium',
+          'group flex min-h-11 items-center justify-between gap-3 rounded-lg border bg-card px-3 py-2 text-sm font-medium',
           'transition-colors hover:bg-surface-hover',
           'focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none',
         )}
@@ -429,7 +429,7 @@ function DocumentRow({
       {connectDown && (
         <span
           aria-hidden="true"
-          className="absolute top-1/2 left-7.5 h-full w-px translate-y-2.5 bg-border"
+          className="absolute top-1/2 left-7.5 h-full w-px translate-y-2.5 bg-lineage-rail"
         />
       )}
       <LineageMarker kind={document.kind} order={document.amendment_order} className="relative" />

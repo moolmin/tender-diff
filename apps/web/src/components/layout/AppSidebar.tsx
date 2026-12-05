@@ -1,8 +1,9 @@
 import { Link, useRouterState } from '@tanstack/react-router';
-import { ClipboardCheck, FileDiff, Files } from 'lucide-react';
+import { ClipboardCheck, FileDiff, Files, PanelLeft } from 'lucide-react';
 import {
   Sidebar,
   SidebarContent,
+  SidebarFooter,
   SidebarGroup,
   SidebarGroupContent,
   SidebarGroupLabel,
@@ -12,15 +13,17 @@ import {
   SidebarMenuItem,
   useSidebar,
 } from '@/components/ui/sidebar';
+import { cn } from '@/lib/utils';
 
-export const appNavigation = [
+const appNavigation = [
   { label: 'Tenders', to: '/tenders', icon: Files },
   { label: 'Evaluations', to: '/evaluations', icon: ClipboardCheck },
 ] as const;
 
 export function AppSidebar() {
   const pathname = useRouterState({ select: (state) => state.location.pathname });
-  const { isMobile, setOpenMobile } = useSidebar();
+  const { isMobile, open, setOpenMobile, toggleSidebar } = useSidebar();
+  const toggleLabel = open ? 'Collapse sidebar' : 'Expand sidebar';
 
   return (
     <Sidebar collapsible="icon" variant="sidebar">
@@ -29,17 +32,19 @@ export function AppSidebar() {
           to="/tenders"
           className="flex h-8 items-center gap-2 rounded-md px-2 focus-visible:ring-2 focus-visible:ring-sidebar-ring focus-visible:outline-none"
         >
-          <span className="flex-center size-4 shrink-0 text-primary">
-            <FileDiff aria-hidden="true" className="size-4 stroke-[1.75]" />
+          <span className="-ml-1 flex-center size-6 shrink-0 rounded-md bg-primary text-primary-foreground group-data-[collapsible=icon]:ml-0">
+            <FileDiff aria-hidden="true" className="size-3.5 stroke-2" />
           </span>
-          <span className="truncate text-sm font-semibold tracking-tight group-data-[collapsible=icon]:hidden">
+          <span className="truncate text-[15px] font-semibold tracking-tight group-data-[collapsible=icon]:hidden">
             TenderDiff
           </span>
         </Link>
       </SidebarHeader>
-      <SidebarContent className="pt-3">
+      <SidebarContent className="pt-2">
         <SidebarGroup>
-          <SidebarGroupLabel className="h-7 px-3 text-[11px]">Workspace</SidebarGroupLabel>
+          <SidebarGroupLabel className="h-7 px-3 text-xs font-medium text-muted-foreground">
+            Workspace
+          </SidebarGroupLabel>
           <SidebarGroupContent>
             <SidebarMenu>
               {appNavigation.map(({ label, to, icon: Icon }) => (
@@ -48,7 +53,11 @@ export function AppSidebar() {
                     asChild
                     isActive={to === '/tenders' ? pathname.startsWith('/tenders') : pathname === to}
                     tooltip={label}
-                    className="px-3 hover:bg-surface-hover hover:text-sidebar-foreground data-[active=true]:bg-sidebar-accent data-[active=true]:font-medium data-[active=true]:text-sidebar-accent-foreground"
+                    className={cn(
+                      'px-3 text-muted-foreground',
+                      'hover:bg-surface-hover hover:text-sidebar-foreground',
+                      'data-[active=true]:bg-sidebar-accent data-[active=true]:font-semibold data-[active=true]:text-sidebar-accent-foreground',
+                    )}
                   >
                     <Link
                       to={to}
@@ -72,6 +81,24 @@ export function AppSidebar() {
           </SidebarGroupContent>
         </SidebarGroup>
       </SidebarContent>
+      {/* The mobile sheet has its own close button, so the collapse control is desktop-only. */}
+      {!isMobile && (
+        <SidebarFooter className="border-t border-sidebar-border p-2">
+          <SidebarMenu>
+            <SidebarMenuItem>
+              <SidebarMenuButton
+                tooltip={toggleLabel}
+                aria-label={toggleLabel}
+                onClick={toggleSidebar}
+                className="px-3 text-muted-foreground hover:bg-surface-hover hover:text-sidebar-foreground"
+              >
+                <PanelLeft aria-hidden="true" className="stroke-[1.75]" />
+                <span>{toggleLabel}</span>
+              </SidebarMenuButton>
+            </SidebarMenuItem>
+          </SidebarMenu>
+        </SidebarFooter>
+      )}
     </Sidebar>
   );
 }

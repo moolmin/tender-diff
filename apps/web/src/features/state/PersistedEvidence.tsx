@@ -78,7 +78,7 @@ export function PersistedEvidence({
                     const doc = documents[index];
                     const location = span.location;
                     return (
-                      <article key={span.id} className="overflow-hidden rounded-lg border">
+                      <article key={span.id} className="overflow-hidden rounded-lg border bg-card">
                         <figure className="border-b bg-muted/50 px-4 py-3">
                           <figcaption className="mb-1.5 text-xs text-muted-foreground">
                             Stored evidence quote
