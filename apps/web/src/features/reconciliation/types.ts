@@ -44,7 +44,7 @@ export type AmendmentApplication = {
 };
 export type StateReference = Pick<State, 'id' | 'version' | 'as_of_order'>;
 export type AmendmentDecision = {
-  version: 'amendment-review-v1';
+  version: 'amendment-review-v1' | 'amendment-review-v2';
   id: string;
   decision: 'accept';
   tender_id: string;
@@ -60,6 +60,10 @@ export type AmendmentDecision = {
   reviewed_at: string;
   reviewer: 'local_unattributed';
   supersedes_review_decision_ids?: string[];
+  metadata_approval?: {
+    category: { action: 'unknown' } | { action: 'approved'; value: string };
+    normalized: { action: 'unknown' };
+  };
 };
 export type Preconditions = {
   prior_state: StateReference;

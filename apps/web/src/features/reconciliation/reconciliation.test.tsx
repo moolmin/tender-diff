@@ -4,6 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { DecisionForm } from '@/features/review/ReviewSections';
 import { reviewKeys } from '@/features/review/api';
+import { verificationKeys } from '@/features/verification/api';
 import { analysisKeys } from '@/features/analysis/api';
 import { reconciliationKeys } from './api';
 import type { VerificationExecution } from '@/features/verification/types';
@@ -90,9 +91,32 @@ function harness(ui: React.ReactNode) {
   return render(<QueryClientProvider client={client}>{ui}</QueryClientProvider>);
 }
 const json = (body: unknown, status = 200) => Response.json(body, { status });
-function apiFetchMock(resolve: (url: string, init?: RequestInit) => Response | Promise<Response>) {
+function apiFetchMock(
+  resolve: (url: string, init?: RequestInit) => Response | Promise<Response>,
+  onDecisionPost?: (url: string, init?: RequestInit) => Response | Promise<Response>,
+) {
   const fn = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
+    if (url.includes('/verification-executions/') && url.endsWith('/decisions'))
+      if (init?.method === 'POST' && onDecisionPost) return onDecisionPost(url, init);
+    if (url.includes('/verification-executions/') && url.endsWith('/decisions'))
+      return init?.method === 'POST'
+        ? json(
+            {
+              id: 'review-decision-1',
+              tender_id: tender,
+              source_document_id: sourceId,
+              verification_execution_id: executionId,
+              decision: {
+                decision: 'defer',
+                rationale: 'Review pending',
+                decided_at: '2026-12-05T00:00:00Z',
+                reviewer: 'local_unattributed',
+              },
+            },
+            201,
+          )
+        : json([]);
     if (url.endsWith('/amendment-application')) {
       try {
         return resolve(url, init);
@@ -189,6 +213,23 @@ function HistoryWatcher({ tenderId }: { tenderId: string }) {
   return null;
 }
 
+function DecisionHistoryWatcher({
+  tenderId,
+  executionId,
+}: {
+  tenderId: string;
+  executionId: string;
+}) {
+  useQuery({
+    queryKey: verificationKeys.decisions(tenderId, executionId),
+    queryFn: async () =>
+      (
+        await fetch(`/api/tenders/${tenderId}/verification-executions/${executionId}/decisions`)
+      ).json(),
+  });
+  return null;
+}
+
 function StateWatcher({ tenderId }: { tenderId: string }) {
   const stateQuery = useQuery({
     queryKey: reviewKeys.state(tenderId),
@@ -209,6 +250,189 @@ function AnalysisWatcher({ tenderId, onRead }: { tenderId: string; onRead: () =>
 }
 
 describe('amendment reconciliation', () => {
+  it('DB2 renders the newly refetched defer blocker unchecked', async () => {
+    let recorded = false;
+    let blockerReads = 0;
+    const blocker = (status: 'clear' | 'blocked') =>
+      json({
+        verification_execution_id: executionId,
+        status,
+        blocking_decision_ids: status === 'blocked' ? ['decision-77'] : [],
+        blocking_decisions:
+          status === 'blocked'
+            ? [
+                {
+                  id: 'decision-77',
+                  tender_id: tender,
+                  source_document_id: sourceId,
+                  verification_execution_id: executionId,
+                  decision: {
+                    decision: 'defer',
+                    rationale: 'Awaiting clarification',
+                    decided_at: '2026-12-05T00:00:00Z',
+                  },
+                },
+              ]
+            : [],
+      });
+    apiFetchMock(
+      (url) => {
+        if (url.endsWith('/amendment-proposal')) return json(proposal);
+        if (url.endsWith('/amendment-blockers')) {
+          blockerReads += 1;
+          return blocker(recorded ? 'blocked' : 'clear');
+        }
+        if (url.endsWith('/amendment-application'))
+          return json({
+            verification_execution_id: executionId,
+            status: 'not_applied',
+            reason_code: null,
+            applications: [],
+          });
+        if (url.includes('/documents?')) return json([doc]);
+        if (url.endsWith('/state')) return json(state);
+        if (url.endsWith('/decisions')) return json([]);
+        throw new Error(`Unexpected ${url}`);
+      },
+      () => {
+        recorded = true;
+        return json({ id: 'decision-77' }, 201);
+      },
+    );
+    const user = userEvent.setup();
+    harness(<DecisionForm tenderId={tender} execution={execution()} />);
+    await user.click(await screen.findByRole('radio', { name: 'Defer' }));
+    await user.type(screen.getByLabelText('Why reject or defer?'), 'Please pause.');
+    await user.click(screen.getByRole('button', { name: 'Record decision' }));
+    expect(await screen.findByText('Rationale: Awaiting clarification')).toBeInTheDocument();
+    const supersede = screen.getByRole('checkbox', {
+      name: /Supersede these 1 decisions for this application only/,
+    });
+    expect(supersede).not.toBeChecked();
+    expect(blockerReads).toBeGreaterThan(1);
+  });
+
+  it('DB5 keeps the reject/defer draft after a definitive 409 without blocker refetch', async () => {
+    let blockerReads = 0;
+    const calls = apiFetchMock(
+      (url) => {
+        if (url.endsWith('/amendment-proposal')) return json(proposal);
+        if (url.endsWith('/amendment-blockers')) {
+          blockerReads += 1;
+          return json({
+            verification_execution_id: executionId,
+            status: 'clear',
+            blocking_decision_ids: [],
+            blocking_decisions: [],
+          });
+        }
+        if (url.endsWith('/amendment-application'))
+          return json({
+            verification_execution_id: executionId,
+            status: 'not_applied',
+            reason_code: null,
+            applications: [],
+          });
+        if (url.includes('/documents?')) return json([doc]);
+        if (url.endsWith('/state')) return json(state);
+        throw new Error(`Unexpected ${url}`);
+      },
+      () => json({ error: { code: 'decision_not_allowed', message: 'Decision not allowed' } }, 409),
+    );
+    const user = userEvent.setup();
+    harness(<DecisionForm tenderId={tender} execution={execution()} />);
+    await user.click(await screen.findByRole('radio', { name: 'Defer' }));
+    await user.type(screen.getByLabelText('Why reject or defer?'), 'Retain this note');
+    await user.click(screen.getByRole('button', { name: 'Record decision' }));
+    expect(await screen.findByText('Decision not allowed')).toBeInTheDocument();
+    expect(screen.getByRole('radio', { name: 'Defer' })).toBeChecked();
+    expect(screen.getByLabelText('Why reject or defer?')).toHaveValue('Retain this note');
+    expect(blockerReads).toBe(1);
+    expect(calls.mock.calls.filter(([, init]) => init?.method === 'POST')).toHaveLength(1);
+  });
+
+  it.each(['network', 'invalid 2xx'] as const)(
+    'DB6 refetches history and never resubmits after %s',
+    async (failure) => {
+      const calls = apiFetchMock(
+        (url) => {
+          if (url.endsWith('/amendment-proposal')) return json(proposal);
+          if (url.endsWith('/amendment-blockers'))
+            return json({
+              verification_execution_id: executionId,
+              status: 'clear',
+              blocking_decision_ids: [],
+              blocking_decisions: [],
+            });
+          if (url.endsWith('/amendment-application'))
+            return json({
+              verification_execution_id: executionId,
+              status: 'not_applied',
+              reason_code: null,
+              applications: [],
+            });
+          if (url.includes('/documents?')) return json([doc]);
+          if (url.endsWith('/state')) return json(state);
+          throw new Error(`Unexpected ${url}`);
+        },
+        () =>
+          failure === 'network'
+            ? Promise.reject(new TypeError('offline'))
+            : new Response('invalid', { status: 201 }),
+      );
+      const user = userEvent.setup();
+      harness(
+        <>
+          <DecisionHistoryWatcher tenderId={tender} executionId={executionId} />
+          <DecisionForm tenderId={tender} execution={execution()} />
+        </>,
+      );
+      await user.click(await screen.findByRole('radio', { name: 'Defer' }));
+      await user.type(screen.getByLabelText('Why reject or defer?'), 'Wait');
+      await user.click(screen.getByRole('button', { name: 'Record decision' }));
+      expect(await screen.findByText(/decision outcome is unknown/i)).toBeInTheDocument();
+      await waitFor(() =>
+        expect(
+          calls.mock.calls.filter(
+            ([url, init]) => String(url).endsWith('/decisions') && init?.method !== 'POST',
+          ).length,
+        ).toBeGreaterThan(0),
+      );
+      expect(calls.mock.calls.filter(([, init]) => init?.method === 'POST')).toHaveLength(1);
+    },
+  );
+
+  it('records only reject or defer while not applied and refreshes blocker data', async () => {
+    const user = userEvent.setup();
+    const fetchMock = standard();
+    harness(<DecisionForm tenderId={tender} execution={execution()} />);
+    expect(await screen.findByRole('radio', { name: 'Reject' })).not.toBeChecked();
+    expect(screen.getByRole('radio', { name: 'Defer' })).not.toBeChecked();
+    expect(screen.queryByRole('radio', { name: 'Accept' })).not.toBeInTheDocument();
+    await user.type(screen.getByLabelText('Why reject or defer?'), '  Review pending  ');
+    const submit = screen.getByRole('button', { name: 'Record decision' });
+    expect(submit).toBeDisabled();
+    await user.click(screen.getByRole('radio', { name: 'Defer' }));
+    expect(submit).toBeEnabled();
+    await user.dblClick(submit);
+    await screen.findByText('Decision recorded.');
+    const posts = fetchMock.mock.calls.filter(
+      ([url, init]) => String(url).endsWith('/decisions') && init?.method === 'POST',
+    );
+    expect(posts).toHaveLength(1);
+    expect(String(posts[0][0])).toBe(
+      `/api/tenders/${tender}/verification-executions/${executionId}/decisions`,
+    );
+    expect(JSON.parse(String(posts[0][1]?.body))).toMatchObject({
+      decision: 'defer',
+      rationale: 'Review pending',
+      decided_at: expect.any(String),
+    });
+    expect(
+      fetchMock.mock.calls.filter(([url]) => String(url).endsWith('/amendment-blockers')).length,
+    ).toBeGreaterThan(1);
+  });
+
   afterEach(() => window.sessionStorage.clear());
   it('R1 renders reconciliation only for amendment proposal executions and keeps the original form', async () => {
     apiFetchMock(() =>
@@ -255,6 +479,102 @@ describe('amendment reconciliation', () => {
       selected_target_id: 'requirement-1',
     });
     expect(body.decision.id).toEqual(expect.any(String));
+  });
+
+  it('DC3/DC6 previews and applies v2 metadata and discards preview when category changes', async () => {
+    const calls = standard(resolvedPreview);
+    const user = userEvent.setup();
+    harness(<DecisionForm tenderId={tender} execution={execution()} />);
+    await user.click(await screen.findByRole('button', { name: 'Find server-matched targets' }));
+    await user.click(await screen.findByRole('radio', { name: /Bond requirement-1/ }));
+    await user.type(screen.getByLabelText('Rationale'), 'Reviewed category');
+    const category = screen.getByLabelText(/Requirement category/);
+    expect(category).toHaveValue('');
+    await user.click(screen.getByRole('button', { name: 'Preview amendment' }));
+    await screen.findByText('Resolution status: resolved');
+    let resolveCalls = calls.mock.calls.filter(([url]) =>
+      String(url).endsWith('/amendments/resolve'),
+    );
+    let body = JSON.parse(String(resolveCalls.at(-1)?.[1]?.body));
+    expect(body.decision.version).toBe('amendment-review-v1');
+    expect(body.decision).not.toHaveProperty('metadata_approval');
+    await user.selectOptions(category, 'mandatory_requirement');
+    expect(screen.queryByText('Resolution status: resolved')).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Preview amendment' }));
+    await screen.findByText('Resolution status: resolved');
+    resolveCalls = calls.mock.calls.filter(([url]) => String(url).endsWith('/amendments/resolve'));
+    body = JSON.parse(String(resolveCalls.at(-1)?.[1]?.body));
+    expect(body.decision).toMatchObject({
+      version: 'amendment-review-v2',
+      metadata_approval: {
+        category: { action: 'approved', value: 'mandatory_requirement' },
+        normalized: { action: 'unknown' },
+      },
+    });
+    await user.selectOptions(category, 'date');
+    expect(screen.queryByText('Resolution status: resolved')).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Preview amendment' }));
+    await screen.findByText('Resolution status: resolved');
+    resolveCalls = calls.mock.calls.filter(([url]) => String(url).endsWith('/amendments/resolve'));
+    body = JSON.parse(String(resolveCalls.at(-1)?.[1]?.body));
+    expect(body.decision.metadata_approval.category.value).toBe('date');
+    await user.click(screen.getByRole('button', { name: 'Apply amendment' }));
+    await user.click(await screen.findByRole('button', { name: 'Confirm apply' }));
+    await waitFor(() =>
+      expect(
+        calls.mock.calls.some(
+          ([url, init]) =>
+            String(url).endsWith('/amendments/apply') &&
+            JSON.parse(String(init?.body)).decisions[0].metadata_approval.category.value === 'date',
+        ),
+      ).toBe(true),
+    );
+  });
+
+  it('DC4 hides category approval for a removal proposal', async () => {
+    const calls = standard(resolvedPreview);
+    const original = calls.getMockImplementation()!;
+    calls.mockImplementation((url, init) =>
+      String(url).endsWith('/amendment-proposal')
+        ? json({ ...proposal, proposal: { ...proposal.proposal, intent: 'remove' } })
+        : original(url, init),
+    );
+    harness(<DecisionForm tenderId={tender} execution={execution()} />);
+    await screen.findByRole('button', { name: 'Find server-matched targets' });
+    expect(screen.queryByLabelText(/Requirement category/)).not.toBeInTheDocument();
+  });
+
+  it('DC5 treats metadata_decision_required as definitive and clears pending apply', async () => {
+    const calls = standard(resolvedPreview);
+    const original = calls.getMockImplementation()!;
+    calls.mockImplementation((url, init) =>
+      String(url).endsWith('/amendments/apply')
+        ? json(
+            {
+              status: 'precondition_failed',
+              reason_code: 'metadata_decision_required',
+            },
+            409,
+          )
+        : original(url, init),
+    );
+    const user = userEvent.setup();
+    harness(<DecisionForm tenderId={tender} execution={execution()} />);
+    await user.click(await screen.findByRole('button', { name: 'Find server-matched targets' }));
+    await user.click(await screen.findByRole('radio', { name: /Bond requirement-1/ }));
+    await user.type(screen.getByLabelText('Rationale'), 'Apply');
+    await user.click(screen.getByRole('button', { name: 'Preview amendment' }));
+    await user.click(await screen.findByRole('button', { name: 'Apply amendment' }));
+    await user.click(screen.getByRole('button', { name: 'Confirm apply' }));
+    expect(await screen.findByRole('status')).toHaveTextContent('The amendment was not applied.');
+    expect(screen.getByText(/requirement carries approved metadata/i)).toBeInTheDocument();
+    expect(screen.getByText('The amendment was not applied.')).toBeInTheDocument();
+    expect(
+      window.sessionStorage.getItem(`tenderdiff:pending-amendment-apply:${tender}:${executionId}`),
+    ).toBeNull();
+    expect(
+      screen.queryByRole('button', { name: 'Resend the identical request' }),
+    ).not.toBeInTheDocument();
   });
 
   it('R3 keeps blocker preview disabled until explicit supersession and uses the returned IDs verbatim', async () => {
@@ -829,7 +1149,9 @@ describe('amendment reconciliation', () => {
     });
     const original = calls.getMockImplementation()!;
     calls.mockImplementation((url, init) =>
-      String(url).endsWith('/amendments/apply') ? json({ nonsense: true }) : original(url, init),
+      String(url).endsWith('/amendments/apply')
+        ? new Response('{', { status: 200 })
+        : original(url, init),
     );
     const user = userEvent.setup();
     harness(<DecisionForm tenderId={tender} execution={execution()} />);
@@ -1167,6 +1489,9 @@ describe('amendment reconciliation', () => {
     });
     harness(<DecisionForm tenderId={tender} execution={execution()} />);
     expect(await screen.findByText('Already applied in state version 2.')).toBeInTheDocument();
+    expect(
+      screen.queryByRole('heading', { name: 'Record amendment review decision' }),
+    ).not.toBeInTheDocument();
     const discover = screen.getByRole('button', { name: 'Find server-matched targets' });
     expect(discover).toBeDisabled();
     await userEvent.setup().click(discover);
@@ -1201,6 +1526,9 @@ describe('amendment reconciliation', () => {
     expect(
       await screen.findByText('Checking whether this proposal has already been applied…'),
     ).toBeInTheDocument();
+    expect(
+      screen.queryByRole('heading', { name: 'Record amendment review decision' }),
+    ).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Preview amendment' })).toBeDisabled();
     await act(async () => {
       releaseApplication(
@@ -1247,6 +1575,9 @@ describe('amendment reconciliation', () => {
       harness(<DecisionForm tenderId={tender} execution={execution()} />);
       const previewButton = await screen.findByRole('button', { name: 'Preview amendment' });
       await waitFor(() => expect(previewButton).toBeDisabled());
+      expect(
+        screen.queryByRole('heading', { name: 'Record amendment review decision' }),
+      ).not.toBeInTheDocument();
       expect(screen.queryByText('Resolution status: resolved')).not.toBeInTheDocument();
       cleanup();
       window.sessionStorage.clear();

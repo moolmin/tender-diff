@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { apiFetch, ApiError } from './client';
+import { apiFetch, apiFetchWithStatus, ApiError } from './client';
 import { createQueryClient } from './query-client';
 import { getTender } from '@/features/tenders/api';
 
@@ -37,6 +37,35 @@ describe('apiFetch', () => {
     vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('offline')));
     await expect(apiFetch('/api/test')).rejects.toMatchObject({ status: 0, code: 'network_error' });
   });
+
+  it('rejects unreadable successful JSON bodies', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi
+        .fn()
+        .mockResolvedValueOnce(new Response(''))
+        .mockResolvedValueOnce(new Response('{'))
+        .mockResolvedValueOnce({
+          ok: true,
+          status: 200,
+          json: () => Promise.reject(new Error('aborted')),
+        }),
+    );
+    for (let index = 0; index < 3; index += 1)
+      await expect(apiFetch('/api/test')).rejects.toMatchObject({
+        status: 200,
+        code: 'invalid_response',
+        message: 'The response body could not be read.',
+      });
+  });
+
+  it('preserves status with valid JSON success bodies', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json({ ok: true })));
+    await expect(apiFetchWithStatus('/api/test')).resolves.toEqual({
+      status: 200,
+      data: { ok: true },
+    });
+  });
 });
 
 describe('query retry policy', () => {
@@ -51,17 +80,19 @@ describe('query retry policy', () => {
     expect(fn).toHaveBeenCalledTimes(2);
   });
 
-  it.each(['tender_not_found', 'validation_error', 'processing_capacity_exhausted'])(
-    'does not retry %s',
-    async (code) => {
-      const client = createQueryClient();
-      const fn = vi.fn().mockRejectedValue(new ApiError(422, code, 'failed'));
-      await expect(
-        client.fetchQuery({ queryKey: ['no-retry'], queryFn: fn }),
-      ).rejects.toBeInstanceOf(ApiError);
-      expect(fn).toHaveBeenCalledTimes(1);
-    },
-  );
+  it.each([
+    'tender_not_found',
+    'validation_error',
+    'processing_capacity_exhausted',
+    'invalid_response',
+  ])('does not retry %s', async (code) => {
+    const client = createQueryClient();
+    const fn = vi.fn().mockRejectedValue(new ApiError(422, code, 'failed'));
+    await expect(client.fetchQuery({ queryKey: ['no-retry'], queryFn: fn })).rejects.toBeInstanceOf(
+      ApiError,
+    );
+    expect(fn).toHaveBeenCalledTimes(1);
+  });
 
   it('never retries mutations', async () => {
     const client = createQueryClient();

@@ -1958,6 +1958,7 @@ def test_distinct_candidates_in_one_run_apply_and_report_separately(migrated_sch
                 },
             )
             assert applied.status_code == 200 and applied.json()["status"] == "applied"
+
         for selected in (first_decision, second_decision):
             status = client.get(
                 f"{base}/verification-executions/{selected.verification_execution_id}/amendment-application",
@@ -2009,3 +2010,128 @@ def test_identical_add_proposal_text_from_distinct_amendment_sources_applies(
                 },
             )
             assert applied.status_code == 200 and applied.json()["status"] == "applied"
+
+
+@pytest.mark.integration
+def test_application_lookup_fails_closed_on_source_digest_mismatch(migrated_schema, monkeypatch):
+    engine, _ = migrated_schema
+    case = amendment_case(
+        monkeypatch, intent=OperationKind.ADD, target=False, previous=None, records=True
+    )
+    monkeypatch.undo()
+    decision, baseline, sources = _persist_amendment_api_case(engine, case)
+    expected = StateReference(
+        id=baseline.id, version=baseline.version, as_of_order=baseline.as_of_order
+    )
+    headers = {"host": "localhost:8000"}
+    with _client(monkeypatch, engine) as client:
+        resolved = client.post(
+            f"/api/tenders/{decision.tender_id}/amendments/resolve",
+            headers=headers,
+            json={
+                "prior_state": expected.model_dump(mode="json"),
+                "source_document_ids": [str(item.id) for item in sources],
+                "decision": decision.model_dump(mode="json"),
+            },
+        )
+        assert resolved.status_code == 200
+        applied = client.post(
+            f"/api/tenders/{decision.tender_id}/amendments/apply",
+            headers=headers,
+            json={
+                "expected": expected.model_dump(mode="json"),
+                "decisions": [decision.model_dump(mode="json")],
+                "preconditions": [resolved.json()["preconditions"]],
+            },
+        )
+        assert applied.status_code == 200
+
+    with Session(engine) as session:
+        repository = AmendmentRepository(session)
+        assert (
+            repository.proposal_applications(
+                decision.tender_id, decision.verification_inputs
+            ).status
+            == "applied"
+        )
+        changed_digest = decision.verification_inputs.model_copy(update={"source_sha256": "f" * 64})
+        assert (
+            repository.proposal_applications(decision.tender_id, changed_digest).status
+            == "ambiguous"
+        )
+
+
+@pytest.mark.integration
+def test_effective_decision_read_tracks_latest_and_scopes_tender(migrated_schema, monkeypatch):
+    engine, _ = migrated_schema
+    request, source, run, executions, decisions = baseline_case(monkeypatch, second=False)
+    monkeypatch.undo()
+    persist_case(engine, request, source, run, executions, decisions)
+    selected = request.acceptances[0]
+    accepted = decisions[selected.decision_id]
+    tender_id = request.tender_id
+    other_tender_id, _, _, _, other_execution = _create_verification_case(
+        engine, include_parse=False
+    )
+    none_tender_id, _, _, _, none_execution = _create_verification_case(engine, include_parse=False)
+    with Session(engine) as session, session.begin():
+        VerificationExecutionRepository(session).add(other_execution)
+        VerificationExecutionRepository(session).add(none_execution)
+
+    with _client(monkeypatch, engine) as client:
+        headers = {"host": "localhost:8000"}
+        path = (
+            f"/api/tenders/{tender_id}/verification-executions/"
+            f"{selected.verification_id}/effective-decision"
+        )
+        accepted_response = client.get(path, headers=headers)
+        with Session(engine) as session, session.begin():
+            ReviewDecisionRepository(session).append(
+                tender_id,
+                selected.verification_id,
+                accepted.decision.model_copy(update={"decision": HumanDecisionKind.DEFER}),
+            )
+        deferred_response = client.get(path, headers=headers)
+        none_response = client.get(
+            f"/api/tenders/{none_tender_id}/verification-executions/"
+            f"{none_execution.id}/effective-decision",
+            headers=headers,
+        )
+        foreign_response = client.get(
+            f"/api/tenders/{tender_id}/verification-executions/"
+            f"{other_execution.id}/effective-decision",
+            headers=headers,
+        )
+        missing_response = client.get(
+            f"/api/tenders/{uuid4()}/verification-executions/"
+            f"{selected.verification_id}/effective-decision",
+            headers=headers,
+        )
+
+    assert accepted_response.status_code == 200
+    assert accepted_response.json()["status"] == "effective"
+    assert accepted_response.json()["decision"]["decision"]["decision"] == "accept"
+    assert deferred_response.status_code == 200
+    assert deferred_response.json()["status"] == "effective"
+    assert deferred_response.json()["decision"]["decision"]["decision"] == "defer"
+    assert none_response.status_code == 200
+    assert none_response.json()["status"] == "none"
+    assert foreign_response.status_code == 404
+    assert foreign_response.json()["error"]["code"] == "verification_not_found"
+    assert missing_response.status_code == 404
+    assert missing_response.json()["error"]["code"] == "tender_not_found"
+
+    with Session(engine) as session, session.begin():
+        session.execute(
+            update(ReviewDecisionRecord)
+            .where(
+                ReviewDecisionRecord.tender_id == tender_id,
+                ReviewDecisionRecord.verification_execution_id == selected.verification_id,
+            )
+            .values(decision_order=None)
+        )
+    with _client(monkeypatch, engine) as client:
+        ambiguous = client.get(path, headers={"host": "localhost:8000"})
+    assert ambiguous.status_code == 200
+    assert ambiguous.json()["status"] == "ambiguous"
+    assert ambiguous.json()["decision"] is None

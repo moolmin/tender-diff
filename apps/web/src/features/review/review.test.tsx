@@ -149,6 +149,154 @@ function withObserver(item: VerificationExecution) {
 afterEach(() => vi.unstubAllGlobals());
 
 describe('original review and baseline acceptance scenarios', () => {
+  it('A6 disables an accepted decision superseded by the effective-decision endpoint', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const path = String(input);
+        if (path.endsWith('/state'))
+          return Response.json(
+            { error: { code: 'baseline_missing', message: 'missing' } },
+            { status: 404 },
+          );
+        if (path.endsWith('/effective-decision'))
+          return Response.json({
+            verification_execution_id: execId,
+            status: 'effective',
+            decision: { ...selectedDecision, id: 'later-decision' },
+          });
+        if (path.endsWith('/decisions')) return Response.json([selectedDecision]);
+        if (path.endsWith('/conflicts') || path.endsWith('/issues')) return Response.json([]);
+        if (path.endsWith('/coverage')) return Response.json([]);
+        throw new Error(`Unexpected ${path}`);
+      }),
+    );
+    harness(
+      <ReviewSections
+        tenderId={tender}
+        document={selectedDoc}
+        run={run}
+        executions={[execution()]}
+      />,
+    );
+    expect(
+      await screen.findByText('Superseded by a later decision — not effective.'),
+    ).toBeInTheDocument();
+    expect(await screen.findByLabelText('Select decision-1')).toBeDisabled();
+  });
+
+  it.each(['ambiguous', 'error', 'loading'] as const)(
+    'A6 leaves accepts selectable with an unknown label for %s effectiveness',
+    async (mode) => {
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async (input: RequestInfo | URL) => {
+          const path = String(input);
+          if (path.endsWith('/state'))
+            return Response.json(
+              { error: { code: 'baseline_missing', message: 'missing' } },
+              { status: 404 },
+            );
+          if (path.endsWith('/effective-decision')) {
+            if (mode === 'loading') return new Promise<Response>(() => {});
+            if (mode === 'error')
+              return Response.json(
+                { error: { code: 'persistence_unavailable', message: 'offline' } },
+                { status: 503 },
+              );
+            return Response.json({
+              verification_execution_id: execId,
+              status: 'ambiguous',
+              decision: null,
+            });
+          }
+          if (path.endsWith('/decisions')) return Response.json([selectedDecision]);
+          if (path.endsWith('/conflicts') || path.endsWith('/issues')) return Response.json([]);
+          if (path.endsWith('/coverage')) return Response.json([]);
+          throw new Error(`Unexpected ${path}`);
+        }),
+      );
+      harness(
+        <ReviewSections
+          tenderId={tender}
+          document={selectedDoc}
+          run={run}
+          executions={[execution()]}
+        />,
+      );
+      expect(
+        await screen.findByText('Effectiveness unknown; the server decides.'),
+      ).toBeInTheDocument();
+      expect(screen.getByLabelText('Select decision-1')).toBeEnabled();
+    },
+  );
+  it('DC1/DC2 sends only an explicit human category decision, never the model suggestion', async () => {
+    const posts: Record<string, unknown>[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (_url: RequestInfo | URL, init?: RequestInit) => {
+        if (init?.method === 'POST') posts.push(JSON.parse(String(init.body)));
+        return Response.json({ id: 'decision-1' }, { status: init?.method === 'POST' ? 201 : 200 });
+      }),
+    );
+    const artifact: ExtractionArtifact = {
+      schema_version: 'v1',
+      normalization: {},
+      output: {
+        document_kind: 'original',
+        requirements: [
+          {
+            category: 'date',
+            name: 'Deadline',
+            status: 'extracted',
+            extracted_value: 'Friday',
+            issue: null,
+            evidence: [],
+          },
+        ],
+      },
+    };
+    const user = userEvent.setup();
+    harness(<DecisionForm tenderId={tender} execution={execution()} artifact={artifact} />);
+    await user.click(screen.getByRole('radio', { name: 'accept' }));
+    expect(screen.getByText('Model-suggested category (unverified): date')).toBeInTheDocument();
+    const category = screen.getByLabelText(/Requirement category/);
+    expect(category).toHaveValue('');
+    await user.type(screen.getByLabelText('Rationale'), 'Accepted value');
+    await user.click(screen.getByRole('button', { name: 'Record decision' }));
+    await waitFor(() => expect(posts).toHaveLength(1));
+    expect(posts[0]).not.toHaveProperty('metadata_approval');
+    await user.click(screen.getByRole('radio', { name: 'accept' }));
+    await user.selectOptions(
+      screen.getByLabelText(/Requirement category/),
+      'mandatory_requirement',
+    );
+    await user.type(screen.getByLabelText('Rationale'), 'Accepted with category');
+    await user.click(screen.getByRole('button', { name: 'Record decision' }));
+    await waitFor(() => expect(posts).toHaveLength(2));
+    expect(posts[1]).toMatchObject({
+      metadata_approval: { category: { action: 'approved', value: 'mandatory_requirement' } },
+    });
+  });
+
+  it.each(['reject', 'defer'] as const)('DC1 omits category approval for %s', async (decision) => {
+    let body: Record<string, unknown> | undefined;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (_url: RequestInfo | URL, init?: RequestInit) => {
+        if (init?.method === 'POST') body = JSON.parse(String(init.body));
+        return Response.json({ id: 'd' }, { status: 201 });
+      }),
+    );
+    const user = userEvent.setup();
+    harness(<DecisionForm tenderId={tender} execution={execution()} />);
+    await user.click(screen.getByRole('radio', { name: decision }));
+    expect(screen.queryByLabelText(/Requirement category/)).not.toBeInTheDocument();
+    await user.type(screen.getByLabelText('Rationale'), 'Reviewed');
+    await user.click(screen.getByRole('button', { name: 'Record decision' }));
+    await waitFor(() => expect(body).toBeDefined());
+    expect(body).not.toHaveProperty('metadata_approval');
+  });
   it('R1 enables eligible accept and posts the trimmed exact decision, then refreshes history', async () => {
     const calls: { url: string; init?: RequestInit }[] = [];
     vi.stubGlobal(
@@ -330,6 +478,24 @@ describe('original review and baseline acceptance scenarios', () => {
       decided_at: expect.stringMatching(/^\d{4}-\d\d-\d\dT.*Z$/),
     });
     expect(reads).toBeGreaterThanOrEqual(2);
+  });
+  it('A4 treats an unreadable original decision response as unknown and refetches history', async () => {
+    let reads = 0;
+    const fetcher = vi.fn(async (_url: RequestInfo | URL, init?: RequestInit) => {
+      if (init?.method === 'POST') return new Response('{', { status: 201 });
+      reads++;
+      return Response.json([]);
+    });
+    vi.stubGlobal('fetch', fetcher);
+    const user = userEvent.setup();
+    harness(withObserver(execution()));
+    await user.type(screen.getByLabelText('Rationale'), 'keep draft');
+    await user.click(screen.getByRole('radio', { name: 'defer' }));
+    await user.click(screen.getByRole('button', { name: 'Record decision' }));
+    expect(await screen.findByText(/decision outcome is unknown/)).toBeInTheDocument();
+    await waitFor(() => expect(reads).toBeGreaterThan(1));
+    expect(screen.getByLabelText('Rationale')).toHaveValue('keep draft');
+    expect(fetcher.mock.calls.filter(([, init]) => init?.method === 'POST')).toHaveLength(1);
   });
   it('R6 hides decision controls for an amendment execution even when a document could be original', () => {
     vi.stubGlobal(
@@ -553,6 +719,104 @@ describe('original review and baseline acceptance scenarios', () => {
     );
     const post = fetcher.mock.calls.find((call) => String(call[0]).endsWith('/baseline'))!;
     expect(JSON.parse(String(post[1]?.body))).toEqual({ request: baselineRequest });
+  });
+  it('G1/G2 refetch effectiveness and omit a newly superseded accept from baseline', async () => {
+    const secondId = '77777777-7777-4777-8777-777777777777';
+    const secondExecution = execution({
+      id: secondId,
+      verification: {
+        ...execution().verification,
+        inputs: {
+          ...execution().verification.inputs,
+          candidate: { collection: 'requirements', candidate_index: 1, evidence_index: 0 },
+        },
+      },
+    });
+    const secondDecision = { ...selectedDecision, id: 'decision-2' };
+    let deferred = false;
+    let postedBaseline: unknown;
+    const fetcher = vi.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
+      const path = String(url);
+      if (path.endsWith('/state'))
+        return Response.json(
+          { error: { code: 'baseline_missing', message: 'missing' } },
+          { status: 404 },
+        );
+      if (path.endsWith('/effective-decision')) {
+        const id = path.includes(secondId)
+          ? secondDecision.id
+          : deferred
+            ? 'decision-defer'
+            : selectedDecision.id;
+        return Response.json({
+          status: 'effective',
+          decision: { ...(id === 'decision-2' ? secondDecision : selectedDecision), id },
+        });
+      }
+      if (path.endsWith('/decisions') && init?.method === 'POST') {
+        deferred = true;
+        return Response.json({ id: 'decision-defer' }, { status: 201 });
+      }
+      if (path.endsWith('/decisions'))
+        return Response.json(
+          path.includes(secondId)
+            ? [secondDecision]
+            : deferred
+              ? [
+                  selectedDecision,
+                  {
+                    ...selectedDecision,
+                    id: 'decision-defer',
+                    decision: { ...selectedDecision.decision, decision: 'defer' },
+                  },
+                ]
+              : [selectedDecision],
+        );
+      if (path.endsWith('/baseline') && init?.method === 'POST') {
+        postedBaseline = JSON.parse(String(init.body));
+        return Response.json(
+          {
+            status: 'initialized',
+            result: { state: { id: 's', version: 1, requirements: [], accepted_facts: [] } },
+          },
+          { status: 201 },
+        );
+      }
+      return Response.json([]);
+    });
+    vi.stubGlobal('fetch', fetcher);
+    const user = userEvent.setup();
+    harness(
+      <>
+        <ReviewSections
+          tenderId={tender}
+          document={selectedDoc}
+          run={run}
+          executions={[execution(), secondExecution]}
+        />
+        <DecisionForm tenderId={tender} execution={execution()} />
+      </>,
+    );
+    await user.click(await screen.findByLabelText('Select decision-1'));
+    await user.click(screen.getByLabelText('Select decision-2'));
+    await user.click(screen.getByRole('radio', { name: 'defer' }));
+    await user.type(screen.getByLabelText('Rationale'), 'Wait for more information');
+    await user.click(screen.getByRole('button', { name: 'Record decision' }));
+    expect(
+      await screen.findByText('Superseded by a later decision — not effective.'),
+    ).toBeInTheDocument();
+    expect(screen.getByLabelText('Select decision-1')).not.toBeChecked();
+    expect(screen.getByLabelText('Select decision-1')).toBeDisabled();
+    expect(
+      screen.getByText('Superseded acceptances were removed from the baseline selection.'),
+    ).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Establish baseline' }));
+    await user.click(screen.getByRole('button', { name: 'Confirm baseline' }));
+    await waitFor(() => expect(postedBaseline).toBeDefined());
+    expect(
+      (postedBaseline as { request: { acceptances: { decision_id: string }[] } }).request
+        .acceptances,
+    ).toEqual([expect.objectContaining({ decision_id: 'decision-2' })]);
   });
   it('G3 disables a second accept decision for the same execution and candidate path', async () => {
     const item = execution();
@@ -1333,7 +1597,7 @@ describe('original review and baseline acceptance scenarios', () => {
         if (path.endsWith('/decisions') && !init?.method) return Response.json([selectedDecision]);
         if (path.endsWith('/baseline')) {
           posts.push({ url: path, body: JSON.parse(String(init?.body)) });
-          return Response.json({}, { status: 201 });
+          return new Response('{', { status: 201 });
         }
         return Response.json([]);
       }),
@@ -1356,7 +1620,7 @@ describe('original review and baseline acceptance scenarios', () => {
     ]);
     expect(screen.queryByText(/Baseline established — state version/)).not.toBeInTheDocument();
   });
-  it('C1 manual conflict-decision retry reuses the identical payload and timestamp after a network error', async () => {
+  it('A4 manual conflict-decision retry reuses the identical payload after invalid_response', async () => {
     let conflictAttempts = 0;
     const payloads: unknown[] = [];
     const user = userEvent.setup();
@@ -1380,7 +1644,7 @@ describe('original review and baseline acceptance scenarios', () => {
         if (path.endsWith(`/conflicts/${conflictId}/decisions`)) {
           payloads.push(JSON.parse(String(init?.body)));
           conflictAttempts++;
-          if (conflictAttempts === 1) throw new TypeError('offline');
+          if (conflictAttempts === 1) return new Response('{', { status: 201 });
           return Response.json({ status: 'already_recorded' });
         }
         return Response.json([]);

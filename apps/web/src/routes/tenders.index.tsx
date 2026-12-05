@@ -11,6 +11,8 @@ import { ApiError } from '@/lib/api/client';
 
 function TendersPage() {
   const tenders = useTenders();
+  const tenderRows = tenders.data?.pages.flat() ?? [];
+  const hasMoreTenders = tenders.hasNextPage;
   return (
     <PageContainer>
       <div className="flex items-start justify-between gap-4">
@@ -46,14 +48,22 @@ function TendersPage() {
             Retry
           </Button>
         </section>
-      ) : tenders.data.length ? (
+      ) : tenderRows.length ? (
         <>
-          {tenders.data.length === 100 && (
-            <p className="mb-3 text-xs text-muted-foreground">
-              Showing the 100 most recently created tenders.
-            </p>
+          {hasMoreTenders && (
+            <p className="mb-3 text-xs text-muted-foreground">More tenders may exist.</p>
           )}
-          <TenderTable tenders={tenders.data} />
+          <TenderTable tenders={tenderRows} />
+          {hasMoreTenders && (
+            <Button
+              className="mt-4"
+              variant="outline"
+              disabled={tenders.isFetchingNextPage}
+              onClick={() => void tenders.fetchNextPage()}
+            >
+              {tenders.isFetchingNextPage ? 'Loading…' : 'Load more'}
+            </Button>
+          )}
         </>
       ) : (
         <section className="flex min-h-72 flex-col items-center justify-center rounded-lg border border-dashed bg-card px-6 py-12 text-center">

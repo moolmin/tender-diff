@@ -1,4 +1,6 @@
 import type { State } from '@/features/review/types';
+import { useInfiniteQuery } from '@tanstack/react-query';
+import { documentKeys, listExtractionRuns } from '@/features/documents/api';
 import { Button } from '@/components/ui/button';
 import type { Analysis } from './types';
 
@@ -16,8 +18,6 @@ export function AnalysisView({
   documents: {
     id: string;
     filename: string;
-    runs: { id: string; outcome: string; artifact_available: boolean }[];
-    error: Error | null | undefined;
   }[];
   selected: string[];
   onProposalsChange: (ids: string[]) => void;
@@ -229,31 +229,12 @@ export function AnalysisView({
           <h3 className="font-semibold">Include unverified proposals (optional)</h3>
           <p>Successful extraction runs are selectable; proposal statuses remain unknown.</p>
           {documents.map((d) => (
-            <div key={d.id}>
-              <p>{d.filename}</p>
-              {d.error ? (
-                <p role="alert">Extraction runs unavailable: {d.error.message}</p>
-              ) : (
-                d.runs
-                  .filter((r) => r.outcome === 'success' && r.artifact_available)
-                  .map((r) => (
-                    <label className="block" key={r.id}>
-                      <input
-                        type="checkbox"
-                        checked={selected.includes(r.id)}
-                        onChange={(e) =>
-                          onProposalsChange(
-                            e.target.checked
-                              ? [...selected, r.id]
-                              : selected.filter((x) => x !== r.id),
-                          )
-                        }
-                      />{' '}
-                      Include successful run <span className="font-mono">{r.id}</span>
-                    </label>
-                  ))
-              )}
-            </div>
+            <ProposalRunSelector
+              key={d.id}
+              document={d}
+              selected={selected}
+              onChange={onProposalsChange}
+            />
           ))}
         </section>
       )}
@@ -287,6 +268,66 @@ export function AnalysisView({
             </article>
           ))}
         </section>
+      )}
+    </div>
+  );
+}
+
+function ProposalRunSelector({
+  document,
+  selected,
+  onChange,
+}: {
+  document: { id: string; filename: string };
+  selected: string[];
+  onChange: (ids: string[]) => void;
+}) {
+  const runs = useInfiniteQuery({
+    queryKey: documentKeys.extractionRuns(document.id),
+    initialPageParam: 0,
+    queryFn: ({ pageParam }) => listExtractionRuns(document.id, pageParam),
+    getNextPageParam: (page, _pages, offset) => (page.length === 100 ? offset + 100 : undefined),
+  });
+  const rows = runs.data?.pages.flat() ?? [];
+  return (
+    <div>
+      <p>{document.filename}</p>
+      {runs.isError ? (
+        <p role="alert">Extraction runs unavailable: {runs.error.message}</p>
+      ) : (
+        <>
+          {rows.length === 0 && runs.isSuccess && <p>No extraction runs in the loaded list.</p>}
+          {rows
+            .filter((run) => run.outcome === 'success' && run.artifact_available)
+            .map((run) => (
+              <label className="block" key={run.id}>
+                <input
+                  type="checkbox"
+                  checked={selected.includes(run.id)}
+                  onChange={(event) =>
+                    onChange(
+                      event.target.checked
+                        ? [...selected, run.id]
+                        : selected.filter((id) => id !== run.id),
+                    )
+                  }
+                />{' '}
+                Include successful run <span className="font-mono">{run.id}</span>
+              </label>
+            ))}
+          {runs.hasNextPage && (
+            <p className="text-xs text-muted-foreground">More extraction runs may exist.</p>
+          )}
+          {runs.hasNextPage && (
+            <Button
+              variant="outline"
+              onClick={() => void runs.fetchNextPage()}
+              disabled={runs.isFetchingNextPage}
+            >
+              Load more runs
+            </Button>
+          )}
+        </>
       )}
     </div>
   );

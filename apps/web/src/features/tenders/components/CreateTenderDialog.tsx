@@ -106,7 +106,11 @@ export function CreateTenderDialog() {
           </div>
           {create.error && (
             <p role="alert" className="text-sm text-destructive">
-              {create.error.message}{' '}
+              {create.error instanceof ApiError &&
+              (['network_error', 'invalid_response'].includes(create.error.code) ||
+                (create.error.status >= 500 && create.error.code === 'http_error'))
+                ? 'The outcome is unknown. The tender may have been created; the tender list was refreshed.'
+                : create.error.message}{' '}
               <span className="font-mono text-xs">
                 ({create.error instanceof ApiError ? create.error.code : 'request_error'})
               </span>

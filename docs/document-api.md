@@ -152,6 +152,7 @@ The server owns every fingerprint. Clients pass the values below verbatim and ne
   - `ambiguous`: `reason_code: "review_history_ambiguous"` and `null` lists; apply fails closed.
 
   The result is informational and can become stale. Apply recomputes the blockers inside its locked transaction, and a changed set returns `review_supersession_mismatch` without changing state.
+- `GET /verification-executions/{execution_id}/effective-decision` returns `verification_execution_id`, `status` (`none`, `effective`, or `ambiguous`), and the effective decision or `null`. It uses the greatest non-null decision order; legacy missing ordering or tied greatest orders are reported as ambiguous. This informational read is stricter than baseline acceptance, which ignores legacy null-order rows. Missing tenders and executions return 404, and persistence outages return 503.
 - `POST /amendments/resolve` additionally returns `preconditions`, which is non-null only when `status` is `resolved`. It holds the `ApplicationPreconditions` built from the validated prior state:
   - the operation ID, version, and fingerprint;
   - the source identity;

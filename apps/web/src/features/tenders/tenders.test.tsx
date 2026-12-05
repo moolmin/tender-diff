@@ -46,7 +46,7 @@ describe('tender list (F1)', () => {
     expect(await screen.findByRole('link', { name: 'Bridge repair' })).toBeInTheDocument();
     expect(screen.getByText('Buyer not recorded')).toBeInTheDocument();
     expect(screen.getByRole('cell', { name: tender.id })).toBeInTheDocument();
-    expect(fetch).toHaveBeenCalledWith('/api/tenders?limit=100', expect.anything());
+    expect(fetch).toHaveBeenCalledWith('/api/tenders?limit=100&offset=0', expect.anything());
   });
 
   it.each([99, 100])('requests 100 tenders and reports the cap for %i results', async (count) => {
@@ -54,10 +54,48 @@ describe('tender list (F1)', () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json(tenders)));
     renderApp();
     expect((await screen.findAllByRole('link', { name: 'Bridge repair' })).length).toBe(count);
-    expect(fetch).toHaveBeenCalledWith('/api/tenders?limit=100', expect.anything());
-    const note = screen.queryByText('Showing the 100 most recently created tenders.');
+    expect(fetch).toHaveBeenCalledWith('/api/tenders?limit=100&offset=0', expect.anything());
+    const note = screen.queryByText('More tenders may exist.');
     if (count === 100) expect(note).toBeInTheDocument();
     else expect(note).not.toBeInTheDocument();
+  });
+
+  it('loads later tenders and hides the incomplete-list note after a short page', async () => {
+    const first = Array.from({ length: 100 }, (_, index) => ({ ...tender, id: `page-1-${index}` }));
+    const second = [{ ...tender, id: 'page-2-1', title: 'Later tender' }];
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(Response.json(first))
+      .mockResolvedValueOnce(Response.json(second));
+    vi.stubGlobal('fetch', fetchMock);
+    const user = userEvent.setup();
+    renderApp();
+    expect(await screen.findAllByRole('link', { name: 'Bridge repair' })).toHaveLength(100);
+    expect(screen.getByText('More tenders may exist.')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Load more' }));
+    expect(await screen.findByRole('link', { name: 'Later tender' })).toBeInTheDocument();
+    expect(screen.queryByText('More tenders may exist.')).not.toBeInTheDocument();
+    expect(fetchMock).toHaveBeenLastCalledWith(
+      '/api/tenders?limit=100&offset=100',
+      expect.anything(),
+    );
+  });
+
+  it('hides the incomplete-list note when the next page is empty', async () => {
+    const first = Array.from({ length: 100 }, (_, index) => ({ ...tender, id: `page-1-${index}` }));
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(Response.json(first))
+      .mockResolvedValueOnce(Response.json([]));
+    vi.stubGlobal('fetch', fetchMock);
+    const user = userEvent.setup();
+    renderApp();
+    expect(await screen.findAllByRole('link', { name: 'Bridge repair' })).toHaveLength(100);
+    await user.click(screen.getByRole('button', { name: 'Load more' }));
+    await waitFor(() => {
+      expect(screen.queryByText('More tenders may exist.')).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Load more' })).not.toBeInTheDocument();
+    });
   });
 
   it('distinguishes empty, disabled API, and retryable errors', async () => {
@@ -85,6 +123,34 @@ describe('tender list (F1)', () => {
 });
 
 describe('create and workspace (F2–F6)', () => {
+  it('A4 treats an unreadable create response as unknown and refreshes tenders without navigating', async () => {
+    const fetchMock = vi.fn((path: string, init?: RequestInit) => {
+      if (path === '/api/tenders' && init?.method === 'POST')
+        return Promise.resolve(new Response('{', { status: 201 }));
+      return Promise.resolve(Response.json([]));
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const user = userEvent.setup();
+    const { router } = renderApp();
+    await screen.findByRole('heading', { name: 'No tenders yet' });
+    await user.click(screen.getAllByRole('button', { name: 'New tender' })[0]);
+    await user.type(screen.getByLabelText('Title'), 'Bridge repair');
+    await user.click(screen.getByRole('button', { name: 'Create tender' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('outcome is unknown');
+    expect(screen.getByRole('alert')).toHaveTextContent('may have been created');
+    expect(router.state.location.pathname).toBe('/tenders');
+    expect(
+      fetchMock.mock.calls.filter(
+        ([path, init]) => path === '/api/tenders' && init?.method === 'POST',
+      ),
+    ).toHaveLength(1);
+    expect(
+      fetchMock.mock.calls.filter(
+        ([path, init]) => path === '/api/tenders?limit=100&offset=0' && !init?.method,
+      ).length,
+    ).toBeGreaterThan(1);
+  });
+
   it('disables repeat submission and shows no optimistic tender row', async () => {
     const user = userEvent.setup();
     let resolveCreate!: (response: Response) => void;

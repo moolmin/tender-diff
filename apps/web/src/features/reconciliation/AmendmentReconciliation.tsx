@@ -5,11 +5,18 @@ import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { getConflicts, decideConflict, getState, reviewKeys } from '@/features/review/api';
+import {
+  getConflicts,
+  decideConflict,
+  getState,
+  recordDecision,
+  reviewKeys,
+} from '@/features/review/api';
 import type { ConflictRecord } from '@/features/review/types';
 import { verificationKeys } from '@/features/verification/api';
 import { analysisKeys } from '@/features/analysis/api';
 import type { VerificationExecution } from '@/features/verification/types';
+import type { ProcurementCategory } from '@/features/documents/types';
 import { ApiError } from '@/lib/api/client';
 import {
   applyAmendment,
@@ -33,6 +40,16 @@ const sameIds = (left: string[] | null, right: string[] | null) =>
   left?.length === right?.length && left?.every((id, index) => id === right?.[index]);
 const pendingBodyKey = (tenderId: string, executionId: string) =>
   `tenderdiff:pending-amendment-apply:${tenderId}:${executionId}`;
+const decisionErrorExplanation = (code: string) =>
+  code === 'metadata_decision_required'
+    ? ' This requirement carries approved metadata, so a category decision is required.'
+    : code === 'category_decision_required'
+      ? ' Choose a category decision before previewing this update.'
+      : code === 'normalization_decision_required'
+        ? ' Record an explicit normalization decision before previewing this update.'
+        : code === 'metadata_not_applicable_to_removal'
+          ? ' Category decisions do not apply to removal proposals.'
+          : '';
 const readPendingBody = (key: string) => {
   try {
     return window.sessionStorage.getItem(key) ?? undefined;
@@ -88,6 +105,7 @@ export function AmendmentReconciliation({
   const [blockerSetChanged, setBlockerSetChanged] = useState(false);
   const [selectedTarget, setSelectedTarget] = useState('');
   const [additionName, setAdditionName] = useState('');
+  const [categoryChoice, setCategoryChoice] = useState('');
   const [rationale, setRationale] = useState('');
   const [discovery, setDiscovery] = useState<string[] | undefined>();
   const [preview, setPreview] = useState<{
@@ -106,6 +124,10 @@ export function AmendmentReconciliation({
   const [storedBody, setStoredBody] = useState<string | undefined>(() => readPendingBody(bodyKey));
   const [conflictsVisible, setConflictsVisible] = useState(false);
   const [conflictIds, setConflictIds] = useState<string[]>([]);
+  const [reviewChoice, setReviewChoice] = useState('');
+  const [reviewRationale, setReviewRationale] = useState('');
+  const [reviewError, setReviewError] = useState('');
+  const [reviewNotice, setReviewNotice] = useState('');
   const opener = useRef<HTMLButtonElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   const lock = useRef(false);
@@ -142,6 +164,39 @@ export function AmendmentReconciliation({
   })();
   const outcomePending = !!storedBody && !pendingDecisionApplied;
   const applicationComplete = outcomeStatus === 'applied' || outcomeStatus === 'already_applied';
+  const reviewMutation = useMutation({
+    mutationFn: (body: { decision: string; rationale: string; decided_at: string }) =>
+      recordDecision(tenderId, execution.id, body),
+    retry: false,
+    onSuccess: async () => {
+      setReviewChoice('');
+      setReviewRationale('');
+      setReviewError('');
+      setReviewNotice('Decision recorded.');
+      await Promise.all([
+        client.invalidateQueries({ queryKey: verificationKeys.decisions(tenderId, execution.id) }),
+        client.invalidateQueries({ queryKey: ['tenders', tenderId, 'executions'] }),
+        client.invalidateQueries({
+          queryKey: reconciliationKeys.application(tenderId, execution.id),
+        }),
+      ]);
+    },
+    onError: async (error) => {
+      if (
+        error instanceof ApiError &&
+        (['network_error', 'invalid_response'].includes(error.code) ||
+          (error.status >= 500 && error.code === 'http_error'))
+      ) {
+        setReviewNotice('The decision outcome is unknown. Decision history is being refreshed.');
+        await client.refetchQueries({
+          queryKey: verificationKeys.decisions(tenderId, execution.id),
+        });
+      } else
+        setReviewError(
+          error instanceof ApiError ? error.message : 'The decision could not be recorded.',
+        );
+    },
+  });
   useEffect(() => {
     if (pendingDecisionApplied) writePendingBody(bodyKey, undefined);
   }, [bodyKey, pendingDecisionApplied]);
@@ -252,7 +307,6 @@ export function AmendmentReconciliation({
       ...(refreshConflicts ? [reviewKeys.conflicts(tenderId), reviewKeys.issues(tenderId)] : []),
       reconciliationKeys.blockers(tenderId, execution.id),
       reconciliationKeys.application(tenderId, execution.id),
-      reviewKeys.decisions(tenderId, execution.id),
       verificationKeys.decisions(tenderId, execution.id),
     ];
     await Promise.all(keys.map((queryKey) => client.invalidateQueries({ queryKey })));
@@ -307,8 +361,17 @@ export function AmendmentReconciliation({
     mutationFn: async () => {
       if (!proposal || !state || !docsQuery.data)
         throw new Error('Reconciliation inputs are unavailable.');
+      const metadata_approval = categoryChoice
+        ? {
+            category:
+              categoryChoice === 'unknown'
+                ? { action: 'unknown' as const }
+                : { action: 'approved' as const, value: categoryChoice },
+            normalized: { action: 'unknown' as const },
+          }
+        : undefined;
       const decision: AmendmentDecision = {
-        version: 'amendment-review-v1',
+        version: metadata_approval ? 'amendment-review-v2' : 'amendment-review-v1',
         id: crypto.randomUUID(),
         decision: 'accept',
         tender_id: tenderId,
@@ -325,6 +388,7 @@ export function AmendmentReconciliation({
         reviewed_at: new Date().toISOString(),
         reviewer: 'local_unattributed',
         ...(confirmedSupersession ? { supersedes_review_decision_ids: confirmedBlockerIds } : {}),
+        ...(metadata_approval ? { metadata_approval } : {}),
       };
       const resolution = await resolveAmendment(tenderId, {
         prior_state: refOf(state),
@@ -363,7 +427,11 @@ export function AmendmentReconciliation({
       setApplyError('');
     },
     onError: (error) =>
-      setApplyError(error instanceof ApiError ? error.message : 'Amendment preview failed.'),
+      setApplyError(
+        error instanceof ApiError
+          ? `${error.code}: ${error.message}${decisionErrorExplanation(error.code)}`
+          : 'Amendment preview failed.',
+      ),
   });
   const applyMutation = useMutation({
     mutationFn: (body: string) => applyAmendment(tenderId, body),
@@ -446,7 +514,9 @@ export function AmendmentReconciliation({
         error.status < 500 &&
         !['network_error', 'http_error', 'invalid_response'].includes(error.code)
       ) {
-        setOutcome(`The amendment was not applied. ${error.code}: ${error.message}`);
+        setOutcome(
+          `The amendment was not applied. ${error.code}: ${error.message}${decisionErrorExplanation(error.code)}`,
+        );
         setOutcomeStatus(error.code);
         setOutcomeReason(error.message);
         setNotApplied(true);
@@ -607,6 +677,84 @@ export function AmendmentReconciliation({
           )}
         </div>
       )}
+      <section className="space-y-2 border-t pt-4" aria-label="Amendment review status">
+        {applicationQuery.isPending ? (
+          <p>Decision form unavailable while application status loads.</p>
+        ) : applicationQuery.isError ? (
+          <p>Decision form unavailable because application status could not be loaded.</p>
+        ) : application?.status === 'ambiguous' ? (
+          <p>Decision form unavailable because application status is ambiguous.</p>
+        ) : application?.status === 'applied' ? (
+          <p>
+            Already applied in state v{application.applications?.[0]?.resulting_state.version};
+            further decisions are not offered because they cannot change the applied state.
+          </p>
+        ) : (
+          <form
+            className="space-y-3"
+            onSubmit={(event) => {
+              event.preventDefault();
+              const rationale = reviewRationale.trim();
+              if (!reviewChoice || !rationale) {
+                setReviewError('Choose Reject or Defer and enter a rationale.');
+                return;
+              }
+              setReviewError('');
+              setReviewNotice('');
+              reviewMutation.mutate({
+                decision: reviewChoice,
+                rationale,
+                decided_at: new Date().toISOString(),
+              });
+            }}
+          >
+            <h4 className="font-medium">Record amendment review decision</h4>
+            <fieldset
+              className="flex gap-4"
+              disabled={reviewMutation.isPending}
+              aria-describedby={reviewError ? `amendment-review-error-${execution.id}` : undefined}
+            >
+              <legend>Decision</legend>
+              {(['reject', 'defer'] as const).map((choice) => (
+                <label key={choice} className="inline-flex items-center gap-2">
+                  <input
+                    type="radio"
+                    name={`amendment-review-${execution.id}`}
+                    value={choice}
+                    checked={reviewChoice === choice}
+                    onChange={() => setReviewChoice(choice)}
+                  />
+                  {choice === 'reject' ? 'Reject' : 'Defer'}
+                </label>
+              ))}
+            </fieldset>
+            <label className="block space-y-1 text-sm">
+              Why reject or defer?
+              <textarea
+                className="min-h-20 w-full rounded-md border bg-background p-2"
+                value={reviewRationale}
+                disabled={reviewMutation.isPending}
+                aria-describedby={
+                  reviewError ? `amendment-review-error-${execution.id}` : undefined
+                }
+                onChange={(event) => setReviewRationale(event.target.value)}
+              />
+            </label>
+            {reviewError && (
+              <p id={`amendment-review-error-${execution.id}`} role="alert">
+                {reviewError}
+              </p>
+            )}
+            {reviewNotice && <p role="status">{reviewNotice}</p>}
+            <Button
+              type="submit"
+              disabled={reviewMutation.isPending || !reviewChoice || !reviewRationale.trim()}
+            >
+              {reviewMutation.isPending ? 'Recording…' : 'Record decision'}
+            </Button>
+          </form>
+        )}
+      </section>
       {stateQuery.isPending && <p role="status">Loading prior state…</p>}
       {stateQuery.isError &&
         (stateQuery.error instanceof ApiError && stateQuery.error.code === 'baseline_missing' ? (
@@ -681,6 +829,46 @@ export function AmendmentReconciliation({
               discardPreview();
             }}
           />
+        </div>
+      )}
+      {['add', 'update'].includes(intent ?? '') && (
+        <div className="space-y-1">
+          <Label htmlFor={`amendment-category-${execution.id}`}>
+            Requirement category — human decision, distinct from accepting the proposed value
+          </Label>
+          <select
+            id={`amendment-category-${execution.id}`}
+            className="block h-9 w-full rounded-md border bg-background px-2"
+            value={categoryChoice}
+            disabled={outcomePending || applicationComplete || !applicationAllowsAction}
+            onChange={(event) => {
+              setCategoryChoice(event.target.value);
+              discardPreview();
+            }}
+          >
+            <option value="">No category decision</option>
+            <option value="unknown">Category unknown</option>
+            {(
+              [
+                'tender_metadata',
+                'date',
+                'eligibility',
+                'mandatory_requirement',
+                'submission_document',
+                'submission_instruction',
+                'evaluation_criterion',
+                'financial_requirement',
+                'insurance_requirement',
+                'bonding_requirement',
+                'amendment_instruction',
+                'other_requirement',
+              ] as ProcurementCategory[]
+            ).map((category) => (
+              <option key={category} value={category}>
+                {category}
+              </option>
+            ))}
+          </select>
         </div>
       )}
       {proposal && ['add', 'update', 'remove'].includes(intent ?? '') && (
@@ -792,7 +980,12 @@ export function AmendmentReconciliation({
         outcome && <p role="status">{outcome}</p>
       )}
       {outcomeStatus && <p>Status: {outcomeStatus}</p>}
-      {outcomeReason && <p>Reason code: {outcomeReason}</p>}
+      {outcomeReason && (
+        <p>
+          Reason code: {outcomeReason}
+          {decisionErrorExplanation(outcomeReason)}
+        </p>
+      )}
       {notApplied && <p>The amendment was not applied.</p>}
       {applicationComplete && (
         <p>This proposal was applied; a new preview would create a different operation.</p>

@@ -35,9 +35,12 @@ def test_reconciliation_routes_are_opt_in_and_registered() -> None:
         blockers = client.get(
             f"/api/tenders/{_TENDER}/verification-executions/{_TENDER}/amendment-blockers"
         )
+        effective = client.get(
+            f"/api/tenders/{_TENDER}/verification-executions/{_TENDER}/effective-decision"
+        )
     assert response.status_code == 404
     assert evidence.status_code == executions.status_code == 404
-    assert proposal.status_code == blockers.status_code == 404
+    assert proposal.status_code == blockers.status_code == effective.status_code == 404
 
     application = create_app(DocumentAPISettings(enabled=True))
     paths = application.openapi()["paths"]
@@ -48,6 +51,10 @@ def test_reconciliation_routes_are_opt_in_and_registered() -> None:
     )
     assert (
         "/api/tenders/{tender_id}/verification-executions/{execution_id}/amendment-blockers"
+        in paths
+    )
+    assert (
+        "/api/tenders/{tender_id}/verification-executions/{execution_id}/effective-decision"
         in paths
     )
     assert "/api/tenders/{tender_id}/evidence" in paths
@@ -264,6 +271,10 @@ def test_reconciliation_routes_use_local_host_and_origin_boundary() -> None:
             f"/api/tenders/{_TENDER}/verification-executions/{_TENDER}/amendment-application",
             headers={"host": "external.example"},
         )
+        bad_effective_host = client.get(
+            f"/api/tenders/{_TENDER}/verification-executions/{_TENDER}/effective-decision",
+            headers={"host": "external.example"},
+        )
         non_loopback = TestClient(
             create_app(DocumentAPISettings(enabled=True)), client=("192.0.2.1", 50000)
         ).get(
@@ -286,6 +297,7 @@ def test_reconciliation_routes_use_local_host_and_origin_boundary() -> None:
     assert bad_blockers_host.status_code == 403
     assert bad_blockers_host.json()["error"]["code"] == "local_access_required"
     assert bad_application_host.status_code == 403
+    assert bad_effective_host.status_code == 403
     assert bad_application_host.json()["error"]["code"] == "local_access_required"
     assert non_loopback.status_code == 403
     assert non_loopback.json()["error"]["code"] == "local_access_required"

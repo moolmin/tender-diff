@@ -1,5 +1,5 @@
 import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ApiError } from '@/lib/api/client';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
@@ -9,12 +9,14 @@ import type {
   ExtractionRunResponse,
 } from '@/features/documents/types';
 import type { VerificationExecution } from '@/features/verification/types';
+import type { ProcurementCategory } from '@/features/documents/types';
 import { verificationKeys } from '@/features/verification/api';
 import {
   decideConflict,
   establishBaseline,
   getConflicts,
   getCoverage,
+  getEffectiveDecision,
   getIssues,
   getReviewDecisions,
   getState,
@@ -28,15 +30,18 @@ import { AmendmentReconciliation } from '@/features/reconciliation/AmendmentReco
 export function DecisionForm({
   tenderId,
   execution,
+  artifact,
 }: {
   tenderId: string;
   execution: VerificationExecution;
+  artifact?: ExtractionArtifact;
 }) {
   const client = useQueryClient();
   const [draftState, setDraftState] = useState({ executionId: execution.id, value: '' });
   const draft = draftState.executionId === execution.id ? draftState.value : '';
   const setDraft = (value: string) => setDraftState({ executionId: execution.id, value });
   const [kind, setKind] = useState('');
+  const [categoryChoice, setCategoryChoice] = useState('');
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const lock = useRef(false);
@@ -50,7 +55,14 @@ export function DecisionForm({
   const mutation = useMutation({
     mutationKey: ['review-decision', tenderId, execution.id],
     retry: false,
-    mutationFn: async (payload: { decision: string; rationale: string; decided_at: string }) => {
+    mutationFn: async (payload: {
+      decision: string;
+      rationale: string;
+      decided_at: string;
+      metadata_approval?: {
+        category: { action: 'unknown' } | { action: 'approved'; value: string };
+      };
+    }) => {
       if (lock.current) throw new Error('Submission in progress');
       lock.current = true;
       try {
@@ -62,6 +74,7 @@ export function DecisionForm({
     onSuccess: async (_result, payload) => {
       setDraft('');
       setKind('');
+      setCategoryChoice('');
       setError('');
       setNotice(
         payload.decision === 'accept'
@@ -74,15 +87,25 @@ export function DecisionForm({
         client.invalidateQueries({ queryKey: verificationKeys.decisions(tenderId, execution.id) }),
         client.invalidateQueries({ queryKey: reviewKeys.decisions(tenderId, execution.id) }),
         client.invalidateQueries({ queryKey: ['baseline-decisions', tenderId] }),
+        client.invalidateQueries({
+          queryKey: reviewKeys.effectiveDecision(tenderId, execution.id),
+        }),
       ]);
     },
     onError: async (cause) => {
-      if (cause instanceof ApiError && cause.code === 'network_error') {
+      if (
+        cause instanceof ApiError &&
+        (['network_error', 'invalid_response'].includes(cause.code) ||
+          (cause.status >= 500 && cause.code === 'http_error'))
+      ) {
         setNotice('The decision outcome is unknown. Decision history is being refreshed.');
         await client.refetchQueries({
           queryKey: verificationKeys.decisions(tenderId, execution.id),
         });
         await client.refetchQueries({ queryKey: reviewKeys.decisions(tenderId, execution.id) });
+        await client.refetchQueries({
+          queryKey: reviewKeys.effectiveDecision(tenderId, execution.id),
+        });
       } else {
         setError(cause instanceof ApiError ? cause.message : 'The decision could not be recorded.');
       }
@@ -117,7 +140,21 @@ export function DecisionForm({
         }
         setError('');
         setNotice('');
-        mutation.mutate({ decision: kind, rationale, decided_at: new Date().toISOString() });
+        const metadata_approval =
+          kind === 'accept' && categoryChoice
+            ? {
+                category:
+                  categoryChoice === 'unknown'
+                    ? { action: 'unknown' as const }
+                    : { action: 'approved' as const, value: categoryChoice },
+              }
+            : undefined;
+        mutation.mutate({
+          decision: kind,
+          rationale,
+          decided_at: new Date().toISOString(),
+          ...(metadata_approval ? { metadata_approval } : {}),
+        });
       }}
     >
       <h3 className="font-medium">Record review decision</h3>
@@ -146,6 +183,60 @@ export function DecisionForm({
           Accept is unavailable because this execution does not meet the human review policy.
         </p>
       )}
+      {kind === 'accept' &&
+        execution.verification.inputs.candidate.collection === 'requirements' && (
+          <div className="space-y-2">
+            <label
+              className="block space-y-1 text-sm"
+              htmlFor={`category-decision-${execution.id}`}
+            >
+              Requirement category — human decision, distinct from accepting the extracted value
+              <select
+                id={`category-decision-${execution.id}`}
+                className="block h-9 w-full rounded-md border bg-background px-2"
+                value={categoryChoice}
+                disabled={mutation.isPending}
+                onChange={(event) => setCategoryChoice(event.target.value)}
+              >
+                <option value="">No category decision</option>
+                <option value="unknown">Category unknown</option>
+                {(
+                  [
+                    'tender_metadata',
+                    'date',
+                    'eligibility',
+                    'mandatory_requirement',
+                    'submission_document',
+                    'submission_instruction',
+                    'evaluation_criterion',
+                    'financial_requirement',
+                    'insurance_requirement',
+                    'bonding_requirement',
+                    'amendment_instruction',
+                    'other_requirement',
+                  ] as ProcurementCategory[]
+                ).map((category) => (
+                  <option key={category} value={category}>
+                    {category}
+                  </option>
+                ))}
+              </select>
+            </label>
+            {artifact &&
+              artifact.output.document_kind === 'original' &&
+              (() => {
+                const input = execution.verification.inputs;
+                const candidate = input.candidate;
+                const list = artifact.output[candidate.collection as keyof typeof artifact.output];
+                const suggested = Array.isArray(list) ? list[candidate.candidate_index] : undefined;
+                return suggested && 'category' in suggested ? (
+                  <p className="text-sm text-muted-foreground">
+                    Model-suggested category (unverified): {suggested.category}
+                  </p>
+                ) : null;
+              })()}
+          </div>
+        )}
       <label className="block space-y-1 text-sm">
         Rationale
         <textarea
@@ -258,6 +349,30 @@ export function ReviewSections({
     queryFn: () => getCoverage(tenderId),
   });
   const decisionQueries = useBaselineDecisionQueries(tenderId, eligibleExecutions);
+  const effectiveQueries = useQueries({
+    queries: eligibleExecutions.map((item) => ({
+      queryKey: reviewKeys.effectiveDecision(tenderId, item.id),
+      queryFn: () => getEffectiveDecision(tenderId, item.id),
+      enabled: !!item.id,
+    })),
+  });
+  const supersededDecisionIds = eligibleExecutions.flatMap((_, index) => {
+    const effective = effectiveQueries[index]?.data;
+    return effective?.status === 'effective'
+      ? (decisionQueries[index]?.data ?? [])
+          .filter(
+            (decision) =>
+              decision.decision.decision === 'accept' && decision.id !== effective.decision?.id,
+          )
+          .map((decision) => decision.id)
+      : [];
+  });
+  useEffect(() => {
+    if (selected.some((id) => supersededDecisionIds.includes(id))) {
+      setSelected((current) => current.filter((id) => !supersededDecisionIds.includes(id)));
+      setBaselineNotice('Superseded acceptances were removed from the baseline selection.');
+    }
+  }, [selected, supersededDecisionIds]);
   const baselineMutation = useMutation({
     retry: false,
     mutationFn: async (args: { request: BaselineRequest; conflictIds?: string[] }) => {
@@ -312,7 +427,9 @@ export function ReviewSections({
         else setBaselineNotice(cause.message);
       } else {
         setBaselineNotice(
-          cause instanceof ApiError && cause.code === 'network_error'
+          cause instanceof ApiError &&
+            (['network_error', 'invalid_response'].includes(cause.code) ||
+              (cause.status >= 500 && cause.code === 'http_error'))
             ? 'The baseline outcome is unknown. Tender state is being refreshed.'
             : cause instanceof Error
               ? cause.message
@@ -325,7 +442,12 @@ export function ReviewSections({
   });
   const selectedDecisions = eligibleExecutions.flatMap((execution, index) =>
     (decisionQueries[index]?.data ?? [])
-      .filter((item) => item.decision.decision === 'accept' && selected.includes(item.id))
+      .filter(
+        (item) =>
+          item.decision.decision === 'accept' &&
+          selected.includes(item.id) &&
+          !supersededDecisionIds.includes(item.id),
+      )
       .map((item) => ({ execution, item })),
   );
   const artifactMatches = (item: VerificationExecution, selectedRun?: ExtractionRunResponse) =>
@@ -401,12 +523,24 @@ export function ReviewSections({
         client.invalidateQueries({ queryKey: reviewKeys.issues(tenderId) }),
       ]);
     } catch (cause) {
+      const unknown =
+        cause instanceof ApiError &&
+        (['network_error', 'invalid_response'].includes(cause.code) ||
+          (cause.status >= 500 && cause.code === 'http_error'));
       setConflictMessages((old) => ({
         ...old,
-        [conflictId]:
-          cause instanceof ApiError ? cause.message : 'Conflict decision could not be recorded.',
+        [conflictId]: unknown
+          ? 'The conflict decision outcome is unknown. Conflicts and issues are being refreshed.'
+          : cause instanceof ApiError
+            ? cause.message
+            : 'Conflict decision could not be recorded.',
       }));
       setConflictMessageKinds((old) => ({ ...old, [conflictId]: 'error' }));
+      if (unknown)
+        await Promise.all([
+          client.refetchQueries({ queryKey: reviewKeys.conflicts(tenderId) }),
+          client.refetchQueries({ queryKey: reviewKeys.issues(tenderId) }),
+        ]);
     } finally {
       conflictLocks.current.delete(conflictId);
       setConflictPending((old) => old.filter((id) => id !== conflictId));
@@ -460,6 +594,13 @@ export function ReviewSections({
                 (decisionQueries[index]?.data ?? [])
                   .filter((item) => item.decision.decision === 'accept')
                   .map((decision) => {
+                    const effective = effectiveQueries[index]?.data;
+                    const superseded =
+                      effective?.status === 'effective' && effective.decision?.id !== decision.id;
+                    const effectivenessUnknown =
+                      !effectiveQueries[index]?.isSuccess ||
+                      effective?.status === 'ambiguous' ||
+                      effective?.status === 'none';
                     const duplicate = selectedDecisions.some(
                       ({ execution: chosen, item: chosenDecision }) =>
                         chosenDecision.id !== decision.id &&
@@ -473,7 +614,7 @@ export function ReviewSections({
                             aria-label={`Select ${decision.id}`}
                             type="checkbox"
                             checked={selected.includes(decision.id)}
-                            disabled={duplicate}
+                            disabled={duplicate || superseded}
                             onChange={(event) => {
                               setPending(undefined);
                               setSelected((old) =>
@@ -497,6 +638,16 @@ export function ReviewSections({
                             · {execution.id} · {decision.id}
                             <br />
                             {decision.decision.rationale}
+                            {superseded && (
+                              <span className="block">
+                                Superseded by a later decision — not effective.
+                              </span>
+                            )}
+                            {effectivenessUnknown && (
+                              <span className="block">
+                                Effectiveness unknown; the server decides.
+                              </span>
+                            )}
                             {duplicate && (
                               <span className="block">
                                 Another decision for this candidate path is selected.

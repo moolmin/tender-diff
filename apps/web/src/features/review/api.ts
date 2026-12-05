@@ -14,12 +14,32 @@ const base = (t: string) => `/api/tenders/${encodeURIComponent(t)}`;
 export const reviewKeys = {
   decisions: (t: string, e: string) =>
     ['tenders', t, 'verification-executions', e, 'decisions'] as const,
+  effectiveDecision: (t: string, e: string) =>
+    ['tenders', t, 'verification-executions', e, 'effective-decision'] as const,
   state: (t: string) => ['tenders', t, 'state'] as const,
   history: (t: string) => ['tenders', t, 'history'] as const,
   conflicts: (t: string) => ['tenders', t, 'conflicts'] as const,
   issues: (t: string) => ['tenders', t, 'issues'] as const,
   coverage: (t: string) => ['tenders', t, 'coverage'] as const,
 };
+export async function getEffectiveDecision(t: string, e: string) {
+  const value: unknown = await apiFetch(
+    `${base(t)}/verification-executions/${encodeURIComponent(e)}/effective-decision`,
+  );
+  if (
+    !value ||
+    typeof value !== 'object' ||
+    !('status' in value) ||
+    !['none', 'effective', 'ambiguous'].includes(String(value.status)) ||
+    !('decision' in value)
+  )
+    throw new ApiError(200, 'invalid_response', 'Effective decision response is invalid.');
+  return value as {
+    verification_execution_id: string;
+    status: 'none' | 'effective' | 'ambiguous';
+    decision: ReviewDecision | null;
+  };
+}
 export const getReviewDecisions = (t: string, e: string) =>
   apiFetch<ReviewDecision[]>(
     `${base(t)}/verification-executions/${encodeURIComponent(e)}/decisions`,
@@ -27,14 +47,21 @@ export const getReviewDecisions = (t: string, e: string) =>
 export const recordDecision = async (
   t: string,
   e: string,
-  body: { decision: string; rationale: string; decided_at: string },
+  body: {
+    decision: string;
+    rationale: string;
+    decided_at: string;
+    metadata_approval?: {
+      category: { action: 'unknown' } | { action: 'approved'; value: string };
+    };
+  },
 ) => {
   const result = await apiFetchWithStatus<ReviewDecision>(
     `${base(t)}/verification-executions/${encodeURIComponent(e)}/decisions`,
     { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) },
   );
   if (!result.data || typeof result.data.id !== 'string')
-    throw new ApiError(result.status, 'network_error', 'The decision response could not be read.');
+    throw new ApiError(result.status, 'invalid_response', 'The response body could not be read.');
   return result.data;
 };
 export const getState = async (t: string) => {

@@ -41,6 +41,8 @@ export async function apiFetchWithStatus<T>(
     }
     throw new ApiError(response.status, 'http_error', 'The request was rejected.', body);
   }
+  if (body === undefined)
+    throw new ApiError(response.status, 'invalid_response', 'The response body could not be read.');
   return { status: response.status, data: body as T };
 }
 

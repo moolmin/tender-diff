@@ -18,17 +18,19 @@ export function documentContentUrl(documentId: string, page?: number) {
   return `/api/documents/${encodeURIComponent(documentId)}/content${page === undefined ? '' : `#page=${page}`}`;
 }
 
-export const listDocuments = (tenderId: string) =>
-  apiFetch<DocumentResponse[]>(`/api/tenders/${encodeURIComponent(tenderId)}/documents?limit=100`);
-
-export const listParseRuns = (documentId: string) =>
-  apiFetch<ParseRunResponse[]>(
-    `/api/documents/${encodeURIComponent(documentId)}/parse-runs?limit=100`,
+export const listDocuments = (tenderId: string, offset = 0) =>
+  apiFetch<DocumentResponse[]>(
+    `/api/tenders/${encodeURIComponent(tenderId)}/documents?limit=100&offset=${offset}`,
   );
 
-export const listExtractionRuns = (documentId: string) =>
+export const listParseRuns = (documentId: string, offset = 0) =>
+  apiFetch<ParseRunResponse[]>(
+    `/api/documents/${encodeURIComponent(documentId)}/parse-runs?limit=100&offset=${offset}`,
+  );
+
+export const listExtractionRuns = (documentId: string, offset = 0) =>
   apiFetch<ExtractionRunResponse[]>(
-    `/api/documents/${encodeURIComponent(documentId)}/extraction-runs?limit=100`,
+    `/api/documents/${encodeURIComponent(documentId)}/extraction-runs?limit=100&offset=${offset}`,
   );
 
 export async function registerDocument(

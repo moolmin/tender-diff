@@ -1,5 +1,5 @@
 import { useMemo, useRef } from 'react';
-import { useQueries, useQuery } from '@tanstack/react-query';
+import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import { Link, useNavigate } from '@tanstack/react-router';
 import { Button } from '@/components/ui/button';
 import {
@@ -10,7 +10,7 @@ import {
   SheetTitle,
 } from '@/components/ui/sheet';
 import { Skeleton } from '@/components/ui/skeleton';
-import { documentKeys, listDocuments, listExtractionRuns } from '@/features/documents/api';
+import { documentKeys, listDocuments } from '@/features/documents/api';
 import { PersistedEvidence } from '@/features/state/PersistedEvidence';
 import { getHistory } from '@/features/state/api';
 import { ApiError } from '@/lib/api/client';
@@ -59,19 +59,15 @@ export function ComparisonWorkspace({
     queryFn: () => analyze(tenderId, from!, to!, ids),
     enabled: pairValid && !!state.data,
   });
-  const docs = useQuery({
+  const docs = useInfiniteQuery({
     queryKey: documentKeys.list(tenderId),
-    queryFn: () => listDocuments(tenderId),
+    initialPageParam: 0,
+    queryFn: ({ pageParam }) => listDocuments(tenderId, pageParam),
+    getNextPageParam: (lastPage, _pages, offset) =>
+      lastPage.length === 100 ? offset + 100 : undefined,
     enabled: view === 'analysis',
   });
-  const amendments = (docs.data ?? []).filter((d) => d.kind === 'amendment');
-  const extractionRuns = useQueries({
-    queries: amendments.map((d) => ({
-      queryKey: documentKeys.extractionRuns(d.id),
-      queryFn: () => listExtractionRuns(d.id),
-      enabled: view === 'analysis',
-    })),
-  });
+  const amendments = (docs.data?.pages.flat() ?? []).filter((d) => d.kind === 'amendment');
   const selected = query.data;
   const inspectionGroups =
     selected && inspect ? evidenceGroups(selected, history.data ?? [], inspect) : null;
@@ -273,11 +269,9 @@ export function ComparisonWorkspace({
                 trigger.current = b;
                 set({ inspect: id });
               }}
-              documents={amendments.map((d, i) => ({
+              documents={amendments.map((d) => ({
                 id: d.id,
                 filename: d.filename,
-                runs: extractionRuns[i]?.data ?? [],
-                error: extractionRuns[i]?.error,
               }))}
               selected={ids}
               onProposalsChange={(v) => set({ proposals: v.length ? v.join(',') : undefined })}
@@ -290,6 +284,20 @@ export function ComparisonWorkspace({
                 Retry
               </Button>
             </div>
+          )}
+          {view === 'analysis' && docs.hasNextPage && (
+            <p className="text-xs text-muted-foreground">
+              More documents may exist in the loaded list.
+            </p>
+          )}
+          {view === 'analysis' && docs.hasNextPage && (
+            <Button
+              variant="outline"
+              onClick={() => void docs.fetchNextPage()}
+              disabled={docs.isFetchingNextPage}
+            >
+              Load more documents
+            </Button>
           )}
           <Sheet
             open={!!inspect}

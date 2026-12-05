@@ -1,4 +1,10 @@
-import { useMutation, useIsMutating, useQuery, useQueryClient } from '@tanstack/react-query';
+import {
+  useInfiniteQuery,
+  useMutation,
+  useIsMutating,
+  useQuery,
+  useQueryClient,
+} from '@tanstack/react-query';
 import { useNavigate } from '@tanstack/react-router';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { AlertCircle, CheckCircle2, CircleHelp, FileText } from 'lucide-react';
@@ -33,14 +39,21 @@ import type {
 const MAX_FILE_BYTES = 25 * 1024 * 1024;
 
 function isInterrupted(error: unknown) {
-  return !(error instanceof ApiError) || error.code === 'network_error';
+  return (
+    !(error instanceof ApiError) ||
+    ['network_error', 'invalid_response'].includes(error.code) ||
+    (error.status >= 500 && error.code === 'http_error')
+  );
 }
 
 function errorMessage(error: unknown, action: string) {
   if (error instanceof ApiError) {
     if (error.code === 'processing_capacity_exhausted')
       return 'The server is busy with another document operation. Try again when it finishes.';
-    if (error.code === 'network_error')
+    if (
+      ['network_error', 'invalid_response'].includes(error.code) ||
+      (error.status >= 500 && error.code === 'http_error')
+    )
       return 'The request was interrupted; the outcome is unknown. The latest server history has been refreshed.';
     if (action === 'register') {
       const messages: Record<string, string> = {
@@ -87,15 +100,19 @@ export function DocumentsWorkspace({
 }) {
   const queryClient = useQueryClient();
   const navigate = useNavigate({ from: '/tenders/$tenderId/documents' });
-  const documents = useQuery({
+  const documents = useInfiniteQuery({
     queryKey: documentKeys.list(tenderId),
-    queryFn: () => listDocuments(tenderId),
+    initialPageParam: 0,
+    queryFn: ({ pageParam }) => listDocuments(tenderId, pageParam),
+    getNextPageParam: (lastPage, _pages, offset) =>
+      lastPage.length === 100 ? offset + 100 : undefined,
   });
   const workspaceBusy = useWorkspaceBusy(tenderId);
   const [notice, setNotice] = useState('');
   const [registerExpanded, setRegisterExpanded] = useState<boolean | null>(null);
   const registerPanelRef = useRef<HTMLDivElement>(null);
-  const isRegisterExpanded = registerExpanded ?? (documents.data?.length ?? 0) === 0;
+  const documentItems = documents.data?.pages.flat() ?? [];
+  const isRegisterExpanded = registerExpanded ?? documentItems.length === 0;
   useEffect(() => {
     if (isRegisterExpanded) registerPanelRef.current?.querySelector('input')?.focus();
   }, [isRegisterExpanded, documents.isSuccess]);
@@ -170,7 +187,7 @@ export function DocumentsWorkspace({
     );
   }
 
-  const items = documents.data ?? [];
+  const items = documentItems;
   const selected = items.find((item) => item.id === documentId);
   return (
     <section className="mt-6 space-y-6">
@@ -208,6 +225,9 @@ export function DocumentsWorkspace({
               }}
             />
           </div>
+        )}
+        {documents.hasNextPage && (
+          <p className="mt-2 text-xs text-muted-foreground">More documents may exist.</p>
         )}
         {items.length === 0 ? (
           <div className="mt-3 rounded-md border p-5">
@@ -264,6 +284,16 @@ export function DocumentsWorkspace({
               </tbody>
             </table>
           </div>
+        )}
+        {documents.hasNextPage && (
+          <Button
+            className="mt-3"
+            variant="outline"
+            onClick={() => void documents.fetchNextPage()}
+            disabled={documents.isFetchingNextPage}
+          >
+            Load more
+          </Button>
         )}
       </div>
       {documentId && !selected && (
@@ -402,13 +432,19 @@ function DocumentDetail({
   const [confirmedOrder, setConfirmedOrder] = useState<number | null>(null);
   const [confirmingOrder, setConfirmingOrder] = useState(false);
   const [selectedRun, setSelectedRun] = useState('');
-  const parseRuns = useQuery({
+  const parseRuns = useInfiniteQuery({
     queryKey: documentKeys.parseRuns(document.id),
-    queryFn: () => listParseRuns(document.id),
+    initialPageParam: 0,
+    queryFn: ({ pageParam }) => listParseRuns(document.id, pageParam),
+    getNextPageParam: (lastPage, _pages, offset) =>
+      lastPage.length === 100 ? offset + 100 : undefined,
   });
-  const extractionRuns = useQuery({
+  const extractionRuns = useInfiniteQuery({
     queryKey: documentKeys.extractionRuns(document.id),
-    queryFn: () => listExtractionRuns(document.id),
+    initialPageParam: 0,
+    queryFn: ({ pageParam }) => listExtractionRuns(document.id, pageParam),
+    getNextPageParam: (lastPage, _pages, offset) =>
+      lastPage.length === 100 ? offset + 100 : undefined,
   });
   const artifact = useQuery<ExtractionArtifact>({
     queryKey: documentKeys.artifact(selectedRun),
@@ -496,10 +532,14 @@ function DocumentDetail({
       setConfirmingOrder(false);
       await queryClient.invalidateQueries({ queryKey: documentKeys.list(tenderId) });
     },
-    onError: (error) => setNotice(errorMessage(error, 'order')),
+    onError: async (error) => {
+      setNotice(errorMessage(error, 'order'));
+      if (isInterrupted(error))
+        await queryClient.refetchQueries({ queryKey: documentKeys.list(tenderId) });
+    },
   });
 
-  const rows = extractionRuns.data ?? [];
+  const rows = extractionRuns.data?.pages.flat() ?? [];
   const selectedExtraction = rows.find((run) => run.id === selectedRun);
   const canViewArtifact =
     selectedExtraction?.outcome === 'success' && selectedExtraction.artifact_available;
@@ -651,7 +691,11 @@ function DocumentDetail({
   );
 }
 
-function ParseHistory({ query }: { query: ReturnType<typeof useQuery<ParseRunResponse[]>> }) {
+function ParseHistory({
+  query,
+}: {
+  query: ReturnType<typeof useInfiniteQuery<ParseRunResponse[]>>;
+}) {
   if (query.isPending)
     return <Skeleton aria-label="Loading parsing history" className="mt-3 h-16 w-full" />;
   if (query.isError)
@@ -663,13 +707,18 @@ function ParseHistory({ query }: { query: ReturnType<typeof useQuery<ParseRunRes
         </Button>
       </div>
     );
-  if (!query.data?.length)
-    return <p className="mt-3 text-sm text-muted-foreground">Parsing has not been started.</p>;
-  const newestFirst = [...query.data].reverse();
+  const rows = query.data?.pages.flat() ?? [];
+  if (!rows.length)
+    return (
+      <p className="mt-3 text-sm text-muted-foreground">
+        Parsing has not been started in the loaded list.
+      </p>
+    );
+  const newestFirst = [...rows].reverse();
   return (
     <div className="mt-3">
-      {newestFirst.length === 100 && (
-        <p className="mb-2 text-xs text-muted-foreground">History may be truncated.</p>
+      {query.hasNextPage && (
+        <p className="mb-2 text-xs text-muted-foreground">More parsing runs may exist.</p>
       )}
       <div className="overflow-x-auto rounded-md border">
         <table className="w-full min-w-175 text-left text-sm">
@@ -703,6 +752,16 @@ function ParseHistory({ query }: { query: ReturnType<typeof useQuery<ParseRunRes
           </tbody>
         </table>
       </div>
+      {query.hasNextPage && (
+        <Button
+          className="mt-3"
+          variant="outline"
+          onClick={() => void query.fetchNextPage()}
+          disabled={query.isFetchingNextPage}
+        >
+          Load more
+        </Button>
+      )}
     </div>
   );
 }
@@ -715,7 +774,7 @@ function ExtractionHistory({
   selectedRun,
   artifactError,
 }: {
-  query: ReturnType<typeof useQuery<ExtractionRunResponse[]>>;
+  query: ReturnType<typeof useInfiniteQuery<ExtractionRunResponse[]>>;
   busy: boolean;
   loadingRun?: string;
   onView: (run: ExtractionRunResponse) => void;
@@ -733,8 +792,13 @@ function ExtractionHistory({
         </Button>
       </div>
     );
-  if (!query.data?.length)
-    return <p className="mt-3 text-sm text-muted-foreground">Extraction has not been started.</p>;
+  const rows = query.data?.pages.flat() ?? [];
+  if (!rows.length)
+    return (
+      <p className="mt-3 text-sm text-muted-foreground">
+        Extraction has not been started in the loaded list.
+      </p>
+    );
   return (
     <div className="mt-3 overflow-x-auto rounded-md border">
       <table className="w-full min-w-210 text-left text-sm">
@@ -750,7 +814,7 @@ function ExtractionHistory({
           </tr>
         </thead>
         <tbody>
-          {query.data.map((run) => (
+          {rows.map((run) => (
             <tr key={run.id} className="h-12 border-b last:border-0">
               <td className="px-3">
                 <Outcome value={run.outcome} />
@@ -796,6 +860,19 @@ function ExtractionHistory({
           ))}
         </tbody>
       </table>
+      {query.hasNextPage && (
+        <p className="p-3 text-xs text-muted-foreground">More extraction runs may exist.</p>
+      )}
+      {query.hasNextPage && (
+        <Button
+          className="m-3"
+          variant="outline"
+          onClick={() => void query.fetchNextPage()}
+          disabled={query.isFetchingNextPage}
+        >
+          Load more
+        </Button>
+      )}
       {Boolean(artifactError) && (
         <p role="alert" className="p-3 text-sm">
           {errorMessage(artifactError, 'artifact')}

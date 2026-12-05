@@ -619,6 +619,47 @@ This is functional validation only; it makes no extraction-accuracy or baseline-
 
 **Commit.** `feat(workspace): complete tender workspace overview`.
 
+**Status: in progress.** The user authorized 8.8 as three staged commits (A: workflow completion and integrity, B: overview and product polish, C: lifecycle validation and phase acceptance), sharing one repair budget. Stage A is high risk because it touches authoritative decisions, accepted metadata, application identity, and mutation-outcome handling.
+
+**Recorded 8.8 decisions.**
+
+- **Global entry point.** No global Overview exists, and D5 stays in force (there is no cross-tender aggregate contract). With the user's agreement, the Tenders list remains the global entry point and is completed in Stage B. No aggregate endpoint, no new navigation item, and no per-tender summary requests.
+- **D-B — implemented (Stage A).** Amendment proposal executions offer only **reject** and **defer** through the existing `POST …/decisions`. There is no accept option: amendment acceptance remains inside reconciliation. No option is preselected, the rationale is required, there is one request per submission, and no retry. The form appears only when `amendment-application` reports `not_applied`. When the status is `applied`, the panel states that further decisions cannot change the applied state. When the status is loading, failed, invalid, or `ambiguous`, the form is unavailable. Decision history is always shown, once. A recorded decision invalidates decisions, blockers, and application status, so the reconciliation panel shows the new effective blocker and requires renewed supersession.
+- **D-C — reassessed and implemented as category approval (Stage A).** Missing metadata approval was the cause of the all-undetermined real findings: materiality-v1 requires a human-authorized `category` (`category_decision_id`) on the relevant revision metadata. The existing contracts already accept `metadata_approval` on original accept decisions (consumed by baseline) and on `amendment-review-v2` decisions, so no backend, migration, extraction, or reconciliation change was needed.
+  - The UI offers an explicit category decision: "No category decision" (the default, which omits `metadata_approval`), "Category unknown", or an approved `ProcurementCategory`. The control appears on original requirement accepts and on amendment add/update previews. A v2 amendment decision always records `normalized: {action: "unknown"}`. Removals have no control. `inherit` is never offered, because `/state` does not expose the prior metadata and the reviewer would be approving something invisible.
+  - The model's category is shown only as "Model-suggested category (unverified)" when the matching artifact is loaded, and is never preselected.
+  - A v1 update of a requirement that already carries approved metadata is refused by apply (`precondition_failed / metadata_decision_required`). The UI explains why and treats it as definitively not applied.
+  - Approving normalized semantics is not offered. Under materiality-v1, category-approved additions and removals in a tabled category are therefore `material`, while updates stay `undetermined / prerequisite_unknown`. Materiality-v1 never produces `non_material`, so no non-material case is demonstrable.
+  - Accepted metadata is not shown in Current State, because `/state` does not expose it; findings expose `category`.
+- **Effective original decision (additive read).** `GET …/verification-executions/{id}/effective-decision` returns `none`, `effective`, or `ambiguous`, using the unique greatest `decision_order`. It is stricter than baseline's `require_effective_acceptance` on legacy null orders. Baseline selection labels a non-effective accept "Superseded by a later decision — not effective", disables it, and removes it from the selection. For an unknown or ambiguous result, the accept stays selectable and the UI states that the server decides. Baseline's 409 remains authoritative.
+- **Application identity digest guard.** `proposal_applications` now returns `ambiguous` (fail closed; apply then returns 409 `application_identity_ambiguous` with no writes) when the request's `source_sha256` differs from a same-source acceptance. It is defense in depth: the composite foreign keys make the mismatch unreachable without corrupt rows. Logical identity, replay, distinct-proposal handling, run-B ambiguity, and locking are unchanged.
+- **Invalid success bodies.** The shared client throws `ApiError(status, "invalid_response")` for an empty or unparseable 2xx body (no route returns an empty 2xx). Every mutation treats `invalid_response`, `network_error`, and un-enveloped 5xx as an unknown outcome and refetches authoritative data. The apply S1 pending body is retained. Queries do not retry `invalid_response`.
+- **Bounded lists.** Tenders, documents, parse runs, and extraction runs are fetched in pages of 100 with "Load more", driven by `hasNextPage`. While another page may exist, "More … may exist" is shown and absence is qualified as "in the loaded list". The following are unchanged by design:
+  - verification executions (already paged);
+  - the reconciliation document fetch (paged to a short page);
+  - `/history` and decision history (unpaged by contract);
+  - evidence lookup (chunks of 100).
+- **Amendment conflict reachability.** A single-proposal UI application can reach `addition_identity_present` (add) and `target_missing`, `target_revision_mismatch`, or `target_value_mismatch` (update/remove). Each is shown with its code and operation identity; recording a conflict decision does not claim to apply anything. `duplicate_add_identity`, `incompatible_operations`, and `competing_values` need several accepted proposals in one request and are not reachable through the supported workflow (D-A). No multi-proposal application was added.
+- **Stage A validation.**
+  - **Automated:** `npm test` 230 passed, plus lint, format, typecheck, and build. `ruff check` and `ruff format --check` clean. `pytest` 502 passed, 128 skipped (integration-marked). `make db-test` 128 passed, including the new digest-guard and effective-decision integration tests.
+  - **Browser:** headless Chrome over DevTools, real mouse and keyboard input except native `<select>` values, which were set by DOM change events. It ran against the real Vite app, API, and PostgreSQL on a new fictional tender. Extraction was the only setup step, using the real service with `FakeExtractionProvider`; there was no provider call.
+  - **Observed in the browser:**
+    - tender creation, original upload, parse, and verification of six candidates;
+    - accept decisions with explicit category approvals (request bodies carried `metadata_approval` only where chosen), and a reject of the ambiguous candidate;
+    - a later defer made the earlier accept "Superseded … not effective", unchecked and disabled; a re-accept was selectable;
+    - baseline v1;
+    - amendment 1: a UI defer became the effective blocker after reload; supersession was confirmed; a v1 update apply was refused with `metadata_decision_required` and an explanation, with no state change; the v2 apply with a category produced v2; the add with an approved category produced v3;
+    - after application, the panel showed "Already applied in state version 2", labelled the defer "Superseded by the applied decision", and withdrew the reject/defer form while history stayed visible;
+    - an analysis request for v1→v3 returned the category-approved add as `material / mandatory_requirement_added` and the update as `undetermined / prerequisite_unknown`;
+    - a decision POST whose committed 201 body was replaced with malformed JSON through DevTools showed "outcome unknown", with one POST and the persisted decision in the refetched history.
+  - **Validation incident:** a validation script was mistakenly re-run once and recorded a second, identical UI defer on the same execution. The later defer was the effective blocker.
+- **Stage A review and repair.**
+  - **Independent review:** a fresh read-only Codex reviewer found no blocking findings. Its one non-blocking finding concerns the pre-existing 8.6 conflict panel: for single-operation precondition conflicts, it offers to accept the lone operation as though that resolved the conflict. It is deferred to Stage B as presentation-only explanation.
+  - **Repair accounting (one budget for all of 8.8):**
+    - Round 1 (supervisor gate): stale effective-decision label (G1), superseded accept kept in the baseline selection (G2), duplicate amendment decision history (G3), and formatting (G4).
+    - Round 2 (browser validation): missing `metadata_decision_required` explanation on the real 409 batch-result path, where the test fixture had used a non-contract shape (G5), and the tender list's "more may exist" heuristic (G7).
+    - Both rounds were revalidated. The normal two-round budget is used; any further round needs a documented reassessment.
+
 ## Deferred scope
 
 - Experiments UI and all comparative evaluation (Phase 9).

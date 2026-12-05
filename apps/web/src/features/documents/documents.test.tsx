@@ -100,7 +100,7 @@ function defaultFetch(options: {
     const custom = options.onRequest?.(path, init);
     if (custom) return Promise.resolve(custom);
     if (path === `/api/tenders/${tenderId}`) return Promise.resolve(Response.json(tender));
-    if (path === `/api/tenders/${tenderId}/documents?limit=100`)
+    if (path.startsWith(`/api/tenders/${tenderId}/documents?limit=100`))
       return Promise.resolve(Response.json(options.documents ?? []));
     if (path.startsWith(`/api/documents/${docA}/parse-runs`))
       return Promise.resolve(Response.json(options.parseRuns?.[docA] ?? []));
@@ -156,11 +156,91 @@ async function openRegistration(user: ReturnType<typeof userEvent.setup>) {
 afterEach(() => vi.unstubAllGlobals());
 
 describe('Documents workspace', () => {
+  it('loads document pages and marks a full page incomplete', async () => {
+    const first = Array.from({ length: 100 }, (_, index) =>
+      document(`doc-${index}`, { filename: `source-${index}.pdf` }),
+    );
+    const second = [document('doc-100', { filename: 'source-100.pdf' })];
+    const fetchMock = vi.fn().mockImplementation((input: RequestInfo | URL) => {
+      const path = String(input);
+      if (path.includes('/documents?limit=100&offset=0'))
+        return Promise.resolve(Response.json(first));
+      if (path.includes('/documents?limit=100&offset=100'))
+        return Promise.resolve(Response.json(second));
+      return Promise.resolve(Response.json([]));
+    });
+    const user = userEvent.setup();
+    renderApp(`/tenders/${tenderId}/documents`, fetchMock);
+    expect(await screen.findByText('More documents may exist.')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Load more' }));
+    expect(await screen.findByText('source-100.pdf')).toBeInTheDocument();
+    expect(screen.queryByText('More documents may exist.')).not.toBeInTheDocument();
+  });
+
+  it('loads later extraction history when the first run page is full', async () => {
+    const first = Array.from({ length: 100 }, (_, index) => extractionRun({ id: `run-${index}` }));
+    const second = [extractionRun({ id: 'run-100' })];
+    const fetchMock = vi.fn((input: RequestInfo | URL) => {
+      const path = String(input);
+      if (path.includes('/documents?limit=100'))
+        return Promise.resolve(Response.json([document()]));
+      if (path.includes('/parse-runs?')) return Promise.resolve(Response.json([]));
+      if (path.includes('/extraction-runs?limit=100&offset=0'))
+        return Promise.resolve(Response.json(first));
+      if (path.includes('/extraction-runs?limit=100&offset=100'))
+        return Promise.resolve(Response.json(second));
+      return Promise.resolve(Response.json({}));
+    });
+    const user = userEvent.setup();
+    renderApp(docsPath(docA), fetchMock);
+    expect(await screen.findByText('More extraction runs may exist.')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Load more' }));
+    await waitFor(() =>
+      expect(fetchMock).toHaveBeenCalledWith(
+        `/api/documents/${docA}/extraction-runs?limit=100&offset=100`,
+        expect.anything(),
+      ),
+    );
+    expect(screen.queryByText('More extraction runs may exist.')).not.toBeInTheDocument();
+  });
+
+  it('loads later parse history when the first run page is full', async () => {
+    const first = Array.from({ length: 100 }, (_, index) =>
+      parseRun(`parse-${index}`, 'success', '2026-01-01T00:00:00Z'),
+    );
+    const second = [parseRun('parse-100', 'success', '2026-01-02T00:00:00Z')];
+    const fetchMock = vi.fn((input: RequestInfo | URL) => {
+      const path = String(input);
+      if (path.includes('/documents?limit=100'))
+        return Promise.resolve(Response.json([document()]));
+      if (path.includes('/parse-runs?limit=100&offset=0'))
+        return Promise.resolve(Response.json(first));
+      if (path.includes('/parse-runs?limit=100&offset=100'))
+        return Promise.resolve(Response.json(second));
+      if (path.includes('/extraction-runs?')) return Promise.resolve(Response.json([]));
+      return Promise.resolve(Response.json({}));
+    });
+    const user = userEvent.setup();
+    renderApp(docsPath(docA), fetchMock);
+    expect(await screen.findByText('More parsing runs may exist.')).toBeInTheDocument();
+    await user.click(
+      screen.getByText('More parsing runs may exist.').parentElement!.querySelector('button')!,
+    );
+    await waitFor(() =>
+      expect(
+        fetchMock.mock.calls.some(([path]) =>
+          String(path).includes('/parse-runs?limit=100&offset=100'),
+        ),
+      ).toBe(true),
+    );
+    expect(screen.queryByText('More parsing runs may exist.')).not.toBeInTheDocument();
+  });
+
   it('F-D1 shows loading, empty state, retryable errors, and API-disabled state', async () => {
     let resolve!: (response: Response) => void;
     const delayed = defaultFetch({
       onRequest: (path) =>
-        path.endsWith('/documents?limit=100')
+        path.includes('/documents?limit=100&offset=0')
           ? new Promise<Response>((done) => {
               resolve = done;
             })
@@ -178,7 +258,7 @@ describe('Documents workspace', () => {
     let documentsCalls = 0;
     const retryFetch = defaultFetch({
       onRequest: (path) => {
-        if (path.endsWith('/documents?limit=100')) {
+        if (path.includes('/documents?limit=100&offset=0')) {
           documentsCalls += 1;
           return documentsCalls === 1 ? Promise.reject(new Error('offline')) : Response.json([]);
         }
@@ -195,7 +275,7 @@ describe('Documents workspace', () => {
     cleanup();
     const disabledFetch = defaultFetch({
       onRequest: (path) =>
-        path.endsWith('/documents?limit=100') ? apiError('http_error', 404) : undefined,
+        path.includes('/documents?limit=100&offset=0') ? apiError('http_error', 404) : undefined,
     });
     renderApp(docsPath(), disabledFetch);
     expect(await screen.findByText('Document API is not enabled')).toBeInTheDocument();
@@ -209,7 +289,7 @@ describe('Documents workspace', () => {
       onRequest: (path, init) => {
         if (path.endsWith('/documents') && init?.method === 'POST')
           return Response.json(uploaded, { status: 201 });
-        if (path.endsWith('/documents?limit=100') && init?.method === undefined)
+        if (path.includes('/documents?limit=100&offset=0') && init?.method === undefined)
           return Response.json([uploaded]);
         return undefined;
       },
@@ -231,6 +311,36 @@ describe('Documents workspace', () => {
     expect(post?.[1]?.headers).toEqual({ Accept: 'application/json' });
   });
 
+  it('A4 treats an unreadable upload response as unknown and refreshes document history', async () => {
+    let listReads = 0;
+    const fetchMock = defaultFetch({
+      onRequest: (path, init) => {
+        if (path.includes('/documents?limit=100')) {
+          listReads++;
+          return Response.json([]);
+        }
+        if (path.endsWith('/documents') && init?.method === 'POST')
+          return new Response('{', { status: 201 });
+        return undefined;
+      },
+    });
+    const user = userEvent.setup();
+    renderApp(docsPath(), fetchMock);
+    await openRegistration(user);
+    await user.upload(
+      await screen.findByLabelText('PDF file'),
+      new File(['%PDF-1.4'], 'original.pdf', { type: 'application/pdf' }),
+    );
+    await user.click(await screen.findByRole('button', { name: 'Register document' }));
+    expect(await screen.findByText(/outcome is unknown/)).toBeInTheDocument();
+    await waitFor(() => expect(listReads).toBeGreaterThan(1));
+    expect(
+      fetchMock.mock.calls.filter(
+        ([path, init]) => String(path).endsWith('/documents') && init?.method === 'POST',
+      ),
+    ).toHaveLength(1);
+  });
+
   it('F-D3 registers an amendment with order and publication date and reports 200 reuse', async () => {
     const user = userEvent.setup();
     const reused = document(docB, {
@@ -242,7 +352,7 @@ describe('Documents workspace', () => {
       onRequest: (path, init) => {
         if (path.endsWith('/documents') && init?.method === 'POST')
           return Response.json(reused, { status: 200 });
-        if (path.endsWith('/documents?limit=100')) return Response.json([reused]);
+        if (path.includes('/documents?limit=100&offset=0')) return Response.json([reused]);
         return undefined;
       },
     });
@@ -283,7 +393,7 @@ describe('Documents workspace', () => {
           posts += 1;
           return Response.json(uploaded, { status: 201 });
         }
-        if (path.endsWith('/documents?limit=100')) return Response.json([uploaded]);
+        if (path.includes('/documents?limit=100&offset=0')) return Response.json([uploaded]);
         return undefined;
       },
     });
@@ -486,6 +596,32 @@ describe('Documents workspace', () => {
     expect(posts).toBe(1);
   });
 
+  it('A4 treats an unreadable extraction response as unknown and refreshes run history', async () => {
+    let historyReads = 0;
+    const fetchMock = defaultFetch({
+      documents: [document()],
+      onRequest: (path, init) => {
+        if (path.includes('/extraction-runs?limit=100')) {
+          historyReads++;
+          return Response.json([]);
+        }
+        if (path.endsWith('/extraction-runs') && init?.method === 'POST')
+          return new Response('{', { status: 201 });
+        return undefined;
+      },
+    });
+    const user = userEvent.setup();
+    renderApp(docsPath(docA), fetchMock);
+    await user.click(await screen.findByRole('button', { name: 'Run extraction' }));
+    expect(await screen.findByText(/outcome is unknown/)).toBeInTheDocument();
+    await waitFor(() => expect(historyReads).toBeGreaterThan(1));
+    expect(
+      fetchMock.mock.calls.filter(
+        ([path, init]) => String(path).endsWith('/extraction-runs') && init?.method === 'POST',
+      ),
+    ).toHaveLength(1);
+  });
+
   it('F-D9 shows capacity messaging without auto-retry and allows a manual retry', async () => {
     const user = userEvent.setup();
     let posts = 0;
@@ -543,6 +679,32 @@ describe('Documents workspace', () => {
     expect(await screen.findByText('parser_error')).toBeInTheDocument();
   });
 
+  it('A4 treats an unreadable parse response as unknown and refreshes parse history', async () => {
+    let historyCalls = 0;
+    const fetchMock = defaultFetch({
+      documents: [document()],
+      onRequest: (path, init) => {
+        if (path.includes('/parse-runs?limit=100')) {
+          historyCalls++;
+          return Response.json([]);
+        }
+        if (path.endsWith('/parse-runs') && init?.method === 'POST')
+          return new Response('{', { status: 201 });
+        return undefined;
+      },
+    });
+    const user = userEvent.setup();
+    renderApp(docsPath(docA), fetchMock);
+    await user.click(await screen.findByRole('button', { name: 'Run parsing' }));
+    expect(await screen.findByRole('status')).toHaveTextContent('outcome is unknown');
+    await waitFor(() => expect(historyCalls).toBeGreaterThan(1));
+    expect(
+      fetchMock.mock.calls.filter(
+        ([path, init]) => String(path).endsWith('/parse-runs') && init?.method === 'POST',
+      ),
+    ).toHaveLength(1);
+  });
+
   it('F-D11 never shows a late document A response in document B details', async () => {
     const user = userEvent.setup();
     let resolveA!: (response: Response) => void;
@@ -553,14 +715,16 @@ describe('Documents workspace', () => {
     const fetchMock = defaultFetch({
       documents: docs,
       onRequest: (path) => {
-        if (path === `/api/documents/${docA}/parse-runs?limit=100`)
+        if (path === `/api/documents/${docA}/parse-runs?limit=100&offset=0`)
           return new Promise<Response>((done) => {
             resolveA = done;
           });
-        if (path === `/api/documents/${docA}/extraction-runs?limit=100`)
+        if (path === `/api/documents/${docA}/extraction-runs?limit=100&offset=0`)
           return new Promise<Response>(() => {});
-        if (path === `/api/documents/${docB}/parse-runs?limit=100`) return Response.json([]);
-        if (path === `/api/documents/${docB}/extraction-runs?limit=100`) return Response.json([]);
+        if (path === `/api/documents/${docB}/parse-runs?limit=100&offset=0`)
+          return Response.json([]);
+        if (path === `/api/documents/${docB}/extraction-runs?limit=100&offset=0`)
+          return Response.json([]);
         return undefined;
       },
     });
@@ -695,6 +859,36 @@ describe('Documents workspace', () => {
     );
     expect(JSON.parse(String(put?.[1]?.body))).toEqual({ amendment_order: 2 });
     expect(invalidate).toHaveBeenCalledWith({ queryKey: documentKeys.list(tenderId) });
+  });
+
+  it('A4 treats an unreadable order response as unknown and refreshes documents', async () => {
+    let listReads = 0;
+    const amendment = document(docB, { kind: 'amendment', amendment_order: null });
+    const fetchMock = defaultFetch({
+      documents: [amendment],
+      onRequest: (path, init) => {
+        if (path.includes('/documents?limit=100')) {
+          listReads++;
+          return Response.json([amendment]);
+        }
+        if (path.endsWith('/amendment-order') && init?.method === 'PUT')
+          return new Response('{', { status: 200 });
+        return undefined;
+      },
+    });
+    const user = userEvent.setup();
+    renderApp(docsPath(docB), fetchMock);
+    await screen.findByRole('heading', { name: 'Confirm amendment order' });
+    await user.type(screen.getByLabelText('Amendment order'), '2');
+    await user.click(screen.getByRole('button', { name: 'Continue' }));
+    await user.click(screen.getByRole('button', { name: 'Confirm permanent order' }));
+    expect(await screen.findByText(/outcome is unknown/)).toBeInTheDocument();
+    await waitFor(() => expect(listReads).toBeGreaterThan(1));
+    expect(
+      fetchMock.mock.calls.filter(
+        ([path, init]) => String(path).endsWith('/amendment-order') && init?.method === 'PUT',
+      ),
+    ).toHaveLength(1);
   });
 
   it.each([

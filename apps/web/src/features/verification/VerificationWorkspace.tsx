@@ -80,6 +80,8 @@ const message = (error: unknown, action: string) =>
             action === 'verify'
               ? 'The verification outcome is unknown. Execution history is being refreshed.'
               : 'The request could not connect to the API.',
+          invalid_response:
+            'The verification outcome is unknown. Execution history is being refreshed.',
           verification_not_found: 'This verification execution was not found in this tender.',
           provenance_mismatch: 'The selected source or artifact no longer matches this candidate.',
           persistence_unavailable: 'Verification data is temporarily unavailable.',
@@ -116,26 +118,35 @@ export function VerificationWorkspace({ tenderId, search }: { tenderId: string; 
   const busy = useIsMutating({ mutationKey: operationKey(tenderId) }) > 0;
   const [actionMessage, setActionMessage] = useState('');
   const [trigger, setTrigger] = useState<HTMLElement | null>(null);
-  const documentsQuery = useQuery({
+  const documentsQuery = useInfiniteQuery({
     queryKey: documentKeys.list(tenderId),
-    queryFn: () => listDocuments(tenderId),
+    initialPageParam: 0,
+    queryFn: ({ pageParam }) => listDocuments(tenderId, pageParam),
+    getNextPageParam: (lastPage, _pages, offset) =>
+      lastPage.length === 100 ? offset + 100 : undefined,
   });
-  const documents = documentsQuery.data ?? [];
+  const documents = documentsQuery.data?.pages.flat() ?? [];
   const document = documents.find((item) => item.id === search.document);
-  const parseQuery = useQuery({
+  const parseQuery = useInfiniteQuery({
     queryKey: documentKeys.parseRuns(document?.id ?? ''),
-    queryFn: () => listParseRuns(document!.id),
+    initialPageParam: 0,
+    queryFn: ({ pageParam }) => listParseRuns(document!.id, pageParam),
+    getNextPageParam: (lastPage, _pages, offset) =>
+      lastPage.length === 100 ? offset + 100 : undefined,
     enabled: !!document,
   });
-  const extractionQuery = useQuery({
+  const extractionQuery = useInfiniteQuery({
     queryKey: documentKeys.extractionRuns(document?.id ?? ''),
-    queryFn: () => listExtractionRuns(document!.id),
+    initialPageParam: 0,
+    queryFn: ({ pageParam }) => listExtractionRuns(document!.id, pageParam),
+    getNextPageParam: (lastPage, _pages, offset) =>
+      lastPage.length === 100 ? offset + 100 : undefined,
     enabled: !!document,
   });
-  const parseRuns = (parseQuery.data ?? []).filter(
+  const parseRuns = (parseQuery.data?.pages.flat() ?? []).filter(
     (item) => item.outcome !== 'failed' && !!item.artifact_sha256,
   );
-  const extractionRuns = (extractionQuery.data ?? []).filter(
+  const extractionRuns = (extractionQuery.data?.pages.flat() ?? []).filter(
     (item) => item.outcome === 'success' && item.artifact_available,
   );
   const selectedRun = extractionRuns.find((item) => item.id === search.run);
@@ -214,7 +225,12 @@ export function VerificationWorkspace({ tenderId, search }: { tenderId: string; 
           ? `${message(error, 'verify')} Retry verification manually.`
           : message(error, 'verify'),
       );
-      if (error instanceof ApiError && error.code === 'network_error' && selectedRun)
+      if (
+        error instanceof ApiError &&
+        (['network_error', 'invalid_response'].includes(error.code) ||
+          (error.status >= 500 && error.code === 'http_error')) &&
+        selectedRun
+      )
         await client.refetchQueries({
           queryKey: verificationKeys.history(tenderId, selectedRun.id),
         });
@@ -365,6 +381,48 @@ export function VerificationWorkspace({ tenderId, search }: { tenderId: string; 
           </select>
         </label>
       </div>
+      {documentsQuery.hasNextPage && (
+        <p className="text-xs text-muted-foreground">
+          More documents may exist in the loaded list.
+        </p>
+      )}
+      {documentsQuery.hasNextPage && (
+        <Button
+          variant="outline"
+          onClick={() => void documentsQuery.fetchNextPage()}
+          disabled={documentsQuery.isFetchingNextPage}
+        >
+          Load more documents
+        </Button>
+      )}
+      {document && parseQuery.hasNextPage && (
+        <p className="text-xs text-muted-foreground">
+          More parse runs may exist in the loaded list.
+        </p>
+      )}
+      {document && parseQuery.hasNextPage && (
+        <Button
+          variant="outline"
+          onClick={() => void parseQuery.fetchNextPage()}
+          disabled={parseQuery.isFetchingNextPage}
+        >
+          Load more parse runs
+        </Button>
+      )}
+      {document && extractionQuery.hasNextPage && (
+        <p className="text-xs text-muted-foreground">
+          More extraction runs may exist in the loaded list.
+        </p>
+      )}
+      {document && extractionQuery.hasNextPage && (
+        <Button
+          variant="outline"
+          onClick={() => void extractionQuery.fetchNextPage()}
+          disabled={extractionQuery.isFetchingNextPage}
+        >
+          Load more extraction runs
+        </Button>
+      )}
       {document && (
         <div className="flex items-center gap-3 rounded-md border p-4">
           <FileText aria-hidden="true" className="size-4" />
@@ -468,7 +526,9 @@ export function VerificationWorkspace({ tenderId, search }: { tenderId: string; 
             </div>
           )}
           {historyRows.length === 0 && history.isSuccess && (
-            <p className="text-sm">No verification executions for this extraction run.</p>
+            <p className="text-sm">
+              No verification executions for this extraction run in the loaded list.
+            </p>
           )}
           {history.hasNextPage && (
             <p className="text-xs text-muted-foreground">More executions may exist.</p>
@@ -636,6 +696,7 @@ export function VerificationWorkspace({ tenderId, search }: { tenderId: string; 
         <ExecutionPanel
           tenderId={tenderId}
           execution={execution}
+          artifact={artifactMatches(execution) ? artifact : undefined}
           decisions={decisions.data ?? []}
           decisionsLoading={decisions.isPending}
           decisionsError={decisions.isError ? message(decisions.error, 'decisions') : ''}
@@ -692,6 +753,7 @@ export function VerificationWorkspace({ tenderId, search }: { tenderId: string; 
 function ExecutionPanel({
   tenderId,
   execution,
+  artifact,
   decisions,
   decisionsLoading,
   decisionsError,
@@ -699,6 +761,7 @@ function ExecutionPanel({
 }: {
   tenderId: string;
   execution: VerificationExecution;
+  artifact?: ExtractionArtifact;
   decisions: ExecutionDecision[];
   decisionsLoading: boolean;
   decisionsError: string;
@@ -761,7 +824,12 @@ function ExecutionPanel({
       <h3 className="font-medium">Recorded review decisions</h3>
       <DecisionHistory decisions={decisions} loading={decisionsLoading} error={decisionsError} />
       {!decisionsLoading && !decisionsError && (
-        <DecisionForm key={execution.id} tenderId={tenderId} execution={execution} />
+        <DecisionForm
+          key={execution.id}
+          tenderId={tenderId}
+          execution={execution}
+          artifact={artifact}
+        />
       )}
     </section>
   );

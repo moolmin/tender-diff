@@ -165,6 +165,12 @@ class ReviewDecisionResponse(BaseModel):
     decision: HumanReviewDecision
 
 
+class EffectiveDecisionResponse(BaseModel):
+    verification_execution_id: UUID
+    status: Literal["none", "effective", "ambiguous"]
+    decision: ReviewDecisionResponse | None
+
+
 class AmendmentBlockersResponse(BaseModel):
     verification_execution_id: UUID
     status: Literal["clear", "blocked", "ambiguous"]
@@ -579,6 +585,49 @@ def create_reconciliation_router(settings) -> APIRouter:
             logger.exception("Amendment blocker retrieval failed")
             raise APIError(
                 503, "persistence_unavailable", "Could not retrieve amendment blockers"
+            ) from exc
+
+    @router.get(
+        "/verification-executions/{execution_id}/effective-decision",
+        response_model=EffectiveDecisionResponse,
+    )
+    def get_effective_decision(tender_id: UUID, execution_id: UUID):
+        try:
+            with factory()() as session:
+                if TenderRepository(session).get(tender_id) is None:
+                    raise APIError(404, "tender_not_found", "Tender does not exist")
+                execution = VerificationExecutionRepository(session).get(tender_id, execution_id)
+                if execution is None:
+                    raise APIError(
+                        404, "verification_not_found", "Verification execution does not exist"
+                    )
+                status, item = ReviewDecisionRepository(session).effective_decision(
+                    tender_id, execution_id
+                )
+                return EffectiveDecisionResponse(
+                    verification_execution_id=execution_id,
+                    status=status,
+                    decision=(
+                        ReviewDecisionResponse(
+                            id=item.id,
+                            tender_id=item.tender_id,
+                            source_document_id=item.source_document_id,
+                            verification_execution_id=item.verification_execution_id,
+                            decision=item.decision,
+                        )
+                        if item
+                        else None
+                    ),
+                )
+        except APIError:
+            raise
+        except PersistedDataIntegrityError:
+            logger.exception("Persisted data integrity failure")
+            raise
+        except SQLAlchemyError as exc:
+            logger.exception("Effective review decision retrieval failed")
+            raise APIError(
+                503, "persistence_unavailable", "Could not retrieve effective review decision"
             ) from exc
 
     @router.post(

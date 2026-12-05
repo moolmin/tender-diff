@@ -748,6 +748,9 @@ class AmendmentRepository:
                 or stored_inputs.source_sha256 != acceptance.source_sha256
             ):
                 raise PersistedDataIntegrityError("Persisted amendment acceptance is inconsistent")
+            # Fail closed if corruption bypasses the composite foreign keys.
+            if inputs.source_sha256 != acceptance.source_sha256:
+                return ProposalApplicationLookup("ambiguous", ())
             same = (
                 stored_inputs.extraction_run_id == inputs.extraction_run_id
                 and stored_inputs.extraction_artifact_sha256 == inputs.extraction_artifact_sha256
@@ -1628,6 +1631,33 @@ class ReviewDecisionRepository:
             .order_by(ReviewDecisionRecord.decision_order.nulls_first(), ReviewDecisionRecord.id)
         )
         return tuple(self._domain(row) for row in rows)
+
+    def effective_decision(
+        self, tender_id: UUID, verification_execution_id: UUID
+    ) -> tuple[str, PersistedReviewDecision | None]:
+        execution = VerificationExecutionRepository(self.session).get(
+            tender_id, verification_execution_id
+        )
+        if execution is None:
+            return "none", None
+        rows = self.session.scalars(
+            select(ReviewDecisionRecord)
+            .where(
+                ReviewDecisionRecord.tender_id == tender_id,
+                ReviewDecisionRecord.verification_execution_id == verification_execution_id,
+            )
+            .order_by(ReviewDecisionRecord.decision_order.desc().nulls_last())
+        ).all()
+        if not rows:
+            return "none", None
+        # This read fails closed on null orders; baseline acceptance ignores legacy nulls.
+        if any(row.decision_order is None for row in rows):
+            return "ambiguous", None
+        greatest = max(row.decision_order for row in rows)
+        selected = [row for row in rows if row.decision_order == greatest]
+        if len(selected) != 1:
+            return "ambiguous", None
+        return "effective", self._domain(selected[0])
 
     def effective_amendment_blockers(
         self, tender_id: UUID, inputs: VerificationInputs

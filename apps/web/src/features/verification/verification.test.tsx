@@ -127,8 +127,9 @@ function setup(
         created_at: '2026-01-01T00:00:00Z',
       });
     if (path.includes('/documents?')) return Response.json([document]);
-    if (path.endsWith('/extraction-runs?limit=100')) return Response.json(options.runs ?? [run]);
-    if (path.endsWith('/parse-runs?limit=100')) return Response.json([parseRun]);
+    if (path.includes('/extraction-runs?limit=100&offset=0'))
+      return Response.json(options.runs ?? [run]);
+    if (path.includes('/parse-runs?limit=100&offset=0')) return Response.json([parseRun]);
     if (/\/extraction-runs\/[^/]+\/artifact$/.test(path))
       if (options.artifactResponse) return options.artifactResponse;
     if (/\/extraction-runs\/[^/]+\/artifact$/.test(path))
@@ -681,6 +682,38 @@ describe('Review verification (V1–V18)', () => {
     expect(await screen.findByText('No review decisions recorded')).toBeInTheDocument();
   });
 
+  it('G3 shows amendment decision history once in the Review workspace', async () => {
+    const amendmentExecution = execution({
+      verification: {
+        ...execution().verification,
+        inputs: {
+          ...execution().verification.inputs,
+          document_kind: 'amendment',
+          candidate: { collection: 'proposals', candidate_index: 0, evidence_index: null },
+        },
+      },
+    });
+    setup(
+      `/tenders/${tenderId}/review?document=${docId}&run=${runId}&execution=${executionId}&inspect=true`,
+      {
+        executions: [amendmentExecution],
+        decisionsResponse: Response.json([
+          {
+            id: 'amendment-decision',
+            decision: {
+              decision: 'defer',
+              rationale: 'Wait for clarification',
+              decided_at: '2026-01-01T00:00:00Z',
+              reviewer: 'reviewer',
+            },
+          },
+        ]),
+      },
+    );
+    await screen.findByRole('heading', { name: 'Evidence inspector' });
+    expect(screen.getAllByRole('heading', { name: 'Recorded review decisions' })).toHaveLength(1);
+  });
+
   it('G6 labels executions outside the selected run', async () => {
     const otherRunId = '99999999-9999-4999-8999-999999999999';
     setup(`/tenders/${tenderId}/review?document=${docId}&run=${runId}&execution=${executionId}`, {
@@ -867,6 +900,27 @@ describe('Review verification (V1–V18)', () => {
     await waitFor(() => expect(historyCalls).toBeGreaterThan(1));
     expect(screen.getByRole('button', { name: 'Verify this clue' })).toBeEnabled();
     expect(calls.some((call) => call.init?.method === 'POST')).toBe(true);
+  });
+
+  it('A4 treats an unreadable verification response as unknown and refreshes execution history', async () => {
+    const user = userEvent.setup();
+    let historyReads = 0;
+    const { calls } = setup(undefined, {
+      post: () => new Response('{', { status: 201 }),
+    });
+    const original = globalThis.fetch;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        if (String(input).includes('/verification-executions?')) historyReads++;
+        return original(input, init);
+      }),
+    );
+    await chooseFlow(user);
+    await user.click(screen.getByRole('button', { name: 'Verify this clue' }));
+    expect(await screen.findByText(/outcome is unknown/)).toBeInTheDocument();
+    await waitFor(() => expect(historyReads).toBeGreaterThan(1));
+    expect(calls.filter((call) => call.init?.method === 'POST')).toHaveLength(1);
   });
 
   it('V13 closes the inspector with Escape and returns focus to its trigger', async () => {
