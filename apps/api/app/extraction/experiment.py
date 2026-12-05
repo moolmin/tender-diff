@@ -181,6 +181,7 @@ def run_experiment(
                 "returned_model": None,
                 "response_id": None,
                 "request_id": None,
+                "provider_calls": 0,
             }
             total_started = time.monotonic()
             preparation_started = time.monotonic()
@@ -215,18 +216,24 @@ def run_experiment(
                 record["parsing"] = parsing
                 record["input_preparation_seconds"] = time.monotonic() - preparation_started
                 if not live:
-                    empty = (
-                        OriginalDocumentExtraction()
-                        if case.document_type == "original"
-                        else AmendmentDocumentExtraction()
-                    )
-                    result = FakeExtractionProvider(empty).extract(
+                    if provider is None:
+                        empty = (
+                            OriginalDocumentExtraction()
+                            if case.document_type == "original"
+                            else AmendmentDocumentExtraction()
+                        )
+                        offline_provider = FakeExtractionProvider(empty)
+                    else:
+                        offline_provider = provider
+                    record["provider_calls"] += 1
+                    result = offline_provider.extract(
                         ExtractionRequest(instructions=prompt(strategy), input=input_value)
                     )
                 else:
                     if provider is None:
                         raise ExtractionConfigurationError("provider_configuration_failed")
                     request_count += 1
+                    record["provider_calls"] += 1
                     result = provider.extract(
                         ExtractionRequest(instructions=prompt(strategy), input=input_value)
                     )
