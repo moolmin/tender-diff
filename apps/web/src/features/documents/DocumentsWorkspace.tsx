@@ -262,10 +262,11 @@ export function DocumentsWorkspace({
           </EmptyState>
         ) : (
           <div className="mt-3 overflow-x-auto rounded-lg border bg-card">
-            <table className="w-full min-w-150 text-left text-sm">
+            <table className="w-full min-w-175 text-left text-sm">
               <thead>
                 <tr>
-                  <th className="pl-5">Document</th>
+                  <th className="w-72 pl-5">Document</th>
+                  <th>File</th>
                   <th className="w-40">Published</th>
                   <th className="w-44 pr-5">SHA-256</th>
                 </tr>
@@ -276,6 +277,13 @@ export function DocumentsWorkspace({
                   const placed = isPlaced(item);
                   const previous = items[index - 1];
                   const next = items[index + 1];
+                  // Amendments sit one level under the original. The tree line joins only
+                  // documents with a recorded position; an unplaced amendment is indented
+                  // but left unconnected so no sequence is implied.
+                  const child = item.kind === 'amendment';
+                  const joinedAbove = child && placed && !!previous && isPlaced(previous);
+                  const joinedBelow =
+                    placed && !!next && next.kind === 'amendment' && isPlaced(next);
                   return (
                     <tr
                       key={item.id}
@@ -284,25 +292,33 @@ export function DocumentsWorkspace({
                         selectedRow ? 'bg-accent/60' : 'hover:bg-surface-hover/60',
                       )}
                     >
-                      <td className="relative py-3 pl-5">
-                        {/* The rail joins documents with a recorded position; an unplaced
-                            amendment is shown on its own, without implying a sequence. */}
-                        {placed && previous && isPlaced(previous) && (
-                          <span
-                            aria-hidden="true"
-                            className="absolute top-0 left-9 h-1/2 w-px -translate-y-px bg-lineage-rail"
-                          />
+                      <td className={cn('relative py-3', child ? 'pl-13' : 'pl-5')}>
+                        {joinedAbove && (
+                          <>
+                            <span
+                              aria-hidden="true"
+                              className="absolute top-0 left-9 h-1/2 w-px -translate-y-px bg-lineage-rail"
+                            />
+                            <span
+                              aria-hidden="true"
+                              className="absolute top-1/2 left-9 h-px w-4 bg-lineage-rail"
+                            />
+                          </>
                         )}
-                        {placed && next && isPlaced(next) && (
+                        {joinedBelow && (
                           <span
                             aria-hidden="true"
-                            className="absolute bottom-0 left-9 h-1/2 w-px bg-lineage-rail"
+                            className={cn(
+                              'absolute left-9 w-px bg-lineage-rail',
+                              child ? 'top-1/2 bottom-0' : 'bottom-0 h-1/2',
+                            )}
                           />
                         )}
                         <div className="relative flex min-w-0 items-center gap-3">
                           <LineageMarker kind={item.kind} order={item.amendment_order} size="lg" />
                           <button
                             type="button"
+                            aria-label={`${documentLabel(item)} ${item.filename}`}
                             aria-current={selectedRow ? 'true' : undefined}
                             className={cn(
                               'min-w-0 rounded-sm text-left focus-visible:outline-none',
@@ -328,14 +344,13 @@ export function DocumentsWorkspace({
                             >
                               {documentLabel(item)}
                             </span>
-                            <span
-                              className="block max-w-80 truncate text-xs text-muted-foreground"
-                              title={item.filename}
-                            >
-                              {item.filename}
-                            </span>
                           </button>
                         </div>
+                      </td>
+                      <td className="max-w-0 font-mono text-xs text-muted-foreground">
+                        <span className="block truncate" title={item.filename}>
+                          {item.filename}
+                        </span>
                       </td>
                       <td
                         className={
@@ -1130,8 +1145,8 @@ function CandidatePanel({
       ? [...(artifact.output.proposals ?? []), ...(artifact.output.instructions ?? [])]
       : [...(artifact.output.metadata ?? []), ...(artifact.output.requirements ?? [])];
   return (
-    <section className="mt-4 rounded-lg border border-dashed">
-      <div className="border-b border-dashed px-4 py-3">
+    <section className="mt-4 rounded-lg border bg-card">
+      <div className="border-b px-4 py-3">
         <h4 className="flex flex-wrap items-center gap-2 font-semibold">
           Extracted candidates — unverified
         </h4>

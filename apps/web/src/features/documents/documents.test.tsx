@@ -474,7 +474,7 @@ describe('Documents workspace', () => {
     const tables = screen.getAllByRole('table');
     expect(tables.map((table) => table.className)).toEqual(
       expect.arrayContaining([
-        expect.stringContaining('min-w-150'),
+        expect.stringContaining('min-w-175'),
         expect.stringContaining('min-w-175'),
         expect.stringContaining('min-w-210'),
       ]),

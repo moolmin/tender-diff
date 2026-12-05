@@ -248,10 +248,7 @@ export function ChangesView({
       </section>
       <aside aria-labelledby="change-summary-heading" className="lg:sticky lg:top-4 lg:self-start">
         <div className="flex items-center justify-between gap-2">
-          <h3
-            id="change-summary-heading"
-            className="text-xs font-semibold tracking-wide text-muted-foreground uppercase"
-          >
+          <h3 id="change-summary-heading" className="text-sm font-semibold">
             Change summary
           </h3>
           <span className="text-xs text-muted-foreground tabular-nums">{rows.length} total</span>
@@ -262,14 +259,15 @@ export function ChangesView({
               <h4 className="mb-1.5 text-xs font-medium text-foreground-secondary">
                 {categoryLabel(category)} ({items.length})
               </h4>
-              <ul className="space-y-1.5">
+              <ul className="-mx-2 space-y-0.5">
                 {items.map((r) => (
                   <li key={r.change_id}>
                     <button
                       type="button"
                       onClick={() => focusCard(r.change_id)}
                       className={cn(
-                        'w-full rounded-md border bg-card px-3 py-2 text-left',
+                        // Plain rows, not cards: the change cards on the left are the boxed units.
+                        'w-full rounded-md px-2 py-1.5 text-left',
                         'transition-colors hover:bg-surface-hover',
                         'focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none',
                       )}
@@ -404,8 +402,8 @@ function Excerpts({
     <div className="space-y-2" aria-label={`${label} source excerpts`} role="group">
       {showLabel && <p className="text-xs font-medium text-muted-foreground">{label}</p>}
       {items.map((item) => (
-        <figure key={item.evidence.id} className="rounded-md border bg-muted/40 text-sm">
-          <figcaption className="flex min-w-0 items-center gap-2 border-b px-3 py-1.5 text-xs text-muted-foreground">
+        <figure key={item.evidence.id} className="rounded-md bg-muted/50 text-sm">
+          <figcaption className="flex min-w-0 items-center gap-2 px-3 pt-2 text-xs text-muted-foreground">
             <LineageMarker kind={item.document_kind} order={item.amendment_order} />
             <span className="min-w-0 truncate">{item.filename}</span>
             <span className="ml-auto shrink-0 tabular-nums">
@@ -417,7 +415,7 @@ function Excerpts({
           {item.excerpt.text !== null &&
           item.excerpt.quote_start !== null &&
           item.excerpt.quote_end !== null ? (
-            <blockquote className="px-3 py-2 leading-6 break-words whitespace-pre-wrap text-foreground-secondary">
+            <blockquote className="px-3 pt-1 pb-2.5 leading-6 break-words whitespace-pre-wrap text-foreground-secondary">
               {item.excerpt.truncated_before && '… '}
               {item.excerpt.text.slice(0, item.excerpt.quote_start)}
               <mark className="rounded-xs bg-accent px-0.5 font-medium text-foreground">
@@ -427,7 +425,7 @@ function Excerpts({
               {item.excerpt.truncated_after && ' …'}
             </blockquote>
           ) : (
-            <div className="space-y-1 px-3 py-2">
+            <div className="space-y-1 px-3 pt-1 pb-2.5">
               <blockquote className="break-words whitespace-pre-wrap">
                 {item.evidence.quote}
               </blockquote>
@@ -483,7 +481,7 @@ function OperationIcon({ operation: op }: { operation: string }) {
 }
 
 // Change type is carried by the label and icon; color only reinforces it.
-function ChangeOperation({ operation: op }: { operation: string }) {
+export function ChangeOperation({ operation: op }: { operation: string }) {
   const item = operation(op);
   const Icon = item.icon;
   return (

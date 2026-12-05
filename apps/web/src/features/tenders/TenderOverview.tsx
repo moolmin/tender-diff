@@ -229,8 +229,17 @@ export function TenderOverview({ tenderId }: { tenderId: string }) {
                       <DocumentRow
                         key={item.id}
                         document={item}
-                        connectDown={
-                          index < shown.length - 1 && isPlaced(item) && isPlaced(shown[index + 1])
+                        joinedAbove={
+                          item.kind === 'amendment' &&
+                          isPlaced(item) &&
+                          index > 0 &&
+                          isPlaced(shown[index - 1])
+                        }
+                        joinedBelow={
+                          isPlaced(item) &&
+                          index < shown.length - 1 &&
+                          shown[index + 1].kind === 'amendment' &&
+                          isPlaced(shown[index + 1])
                         }
                       />
                     ))}
@@ -403,13 +412,18 @@ function isPlaced(document: DocumentResponse) {
   return document.kind === 'original' || document.amendment_order !== null;
 }
 
+// Same tree as the Documents list: amendments one level under the original, joined by an
+// elbow rail only when their position is recorded.
 function DocumentRow({
   document,
-  connectDown,
+  joinedAbove,
+  joinedBelow,
 }: {
   document: DocumentResponse;
-  connectDown: boolean;
+  joinedAbove: boolean;
+  joinedBelow: boolean;
 }) {
+  const child = document.kind === 'amendment';
   const label =
     document.kind === 'original'
       ? 'Original'
@@ -417,18 +431,36 @@ function DocumentRow({
         ? 'Amendment — order not confirmed'
         : `Amendment ${document.amendment_order}`;
   return (
-    <li className="relative flex min-w-0 items-center gap-3 px-4 py-2 text-sm">
-      {connectDown && (
+    <li
+      className={cn(
+        'relative flex min-w-0 items-center gap-3 py-2 pr-4 text-sm',
+        child ? 'pl-11' : 'pl-4',
+      )}
+    >
+      {joinedAbove && (
+        <>
+          <span aria-hidden="true" className="absolute top-0 left-7.5 h-1/2 w-px bg-lineage-rail" />
+          <span
+            aria-hidden="true"
+            className="absolute top-1/2 left-7.5 h-px w-3.5 bg-lineage-rail"
+          />
+        </>
+      )}
+      {joinedBelow && (
         <span
           aria-hidden="true"
-          className="absolute top-1/2 left-7.5 h-full w-px translate-y-2.5 bg-lineage-rail"
+          className={cn(
+            'absolute bottom-0 left-7.5 w-px bg-lineage-rail',
+            child ? 'top-1/2' : 'h-1/2',
+          )}
         />
       )}
       <LineageMarker kind={document.kind} order={document.amendment_order} className="relative" />
       <span className="flex min-w-0 flex-1 flex-col sm:flex-row sm:gap-3">
-        <span className="truncate sm:w-48 sm:shrink-0">{label}</span>
+        {/* The indent comes out of the label width so filenames stay in one column. */}
+        <span className={cn('truncate sm:shrink-0', child ? 'sm:w-41' : 'sm:w-48')}>{label}</span>
         <span
-          className="min-w-0 truncate text-xs text-muted-foreground sm:text-sm"
+          className="min-w-0 truncate font-mono text-xs text-muted-foreground"
           title={document.filename}
         >
           {document.filename}

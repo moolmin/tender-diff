@@ -893,7 +893,8 @@ export function ReviewSections({
           </p>
         </section>
       )}
-      <div className="grid grid-cols-1 gap-x-10 gap-y-8 border-t pt-6 lg:grid-cols-3">
+      {/* Secondary context: columns under one rule, so only actionable units stay boxed. */}
+      <div className="grid grid-cols-1 gap-x-10 gap-y-6 border-t pt-6 lg:grid-cols-3">
         <section className="min-w-0 space-y-2">
           <h2 className="font-semibold">Other baseline conflicts</h2>
           {baselineConflicts.length ? (
@@ -918,9 +919,9 @@ export function ReviewSections({
           ) : (issues.data ?? []).length === 0 ? (
             <p className="text-sm text-muted-foreground">No unresolved review issues recorded</p>
           ) : (
-            <ul className="divide-y divide-border-subtle rounded-lg border bg-card text-sm">
+            <ul className="divide-y divide-border-subtle text-sm">
               {issues.data!.map((item) => (
-                <li key={item.id} className="space-y-0.5 px-3 py-2.5">
+                <li key={item.id} className="space-y-0.5 py-2.5 first:pt-0">
                   <p className="font-mono text-xs text-muted-foreground">{item.kind}</p>
                   <p>{item.description}</p>
                   <p className="text-xs break-all text-muted-foreground">

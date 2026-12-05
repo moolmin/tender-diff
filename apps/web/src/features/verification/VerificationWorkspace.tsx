@@ -588,7 +588,17 @@ export function VerificationWorkspace({ tenderId, search }: { tenderId: string; 
         <section className="space-y-3">
           <div className="flex items-center gap-3">
             <h2 className="font-semibold">Extraction candidates</h2>
-            <Button variant="outline" disabled={busy} onClick={() => void loadArtifact()}>
+            {/* Candidates are model output, not tender state; the tag says so without a dashed frame. */}
+            <span className="rounded-sm bg-muted px-1.5 py-0.5 text-xs font-medium text-muted-foreground">
+              Unverified
+            </span>
+            <Button
+              className="ml-auto"
+              variant="outline"
+              size="sm"
+              disabled={busy}
+              onClick={() => void loadArtifact()}
+            >
               {artifact ? 'Reload extraction artifact' : 'Load candidates'}
             </Button>
           </div>
@@ -610,10 +620,15 @@ export function VerificationWorkspace({ tenderId, search }: { tenderId: string; 
                 );
               if (!visibleRows.length) return null;
               return (
-                <section key={collection} className="space-y-3 rounded-md border bg-card p-4">
-                  <h3 className="font-medium">{collection}</h3>
+                <section key={collection} className="rounded-lg border bg-card">
+                  <div className="flex items-baseline gap-2 px-4 py-2.5">
+                    <h3 className="font-mono text-xs font-medium">{collection}</h3>
+                    <span className="text-xs text-muted-foreground tabular-nums">
+                      {visibleRows.length}
+                    </span>
+                  </div>
                   {visibleRows.map(({ candidate, index }) => (
-                    <div key={index} className="border-t pt-3">
+                    <div key={index} className="border-t border-border-subtle px-4 py-3">
                       <p className="font-medium">
                         {'name' in candidate
                           ? candidate.name
@@ -657,8 +672,10 @@ export function VerificationWorkspace({ tenderId, search }: { tenderId: string; 
                               }
                             : undefined;
                         return (
-                          <div key={evidenceIndex} className="mt-3 rounded-md bg-muted/40 p-3">
-                            <p className="text-xs font-medium">Evidence clue {evidenceIndex}</p>
+                          <div key={evidenceIndex} className="mt-2 border-l-2 border-border pl-3">
+                            <p className="text-xs font-medium text-muted-foreground">
+                              Evidence clue {evidenceIndex}
+                            </p>
                             <p className="mt-1 text-sm">
                               Model-suggested clue (not observed source text):{' '}
                               {evidence.quote ?? 'No quote provided'}
@@ -667,7 +684,8 @@ export function VerificationWorkspace({ tenderId, search }: { tenderId: string; 
                               Model-suggested page {evidence.page_number ?? 'unknown'}
                             </p>
                             <Button
-                              className="mt-3"
+                              className="mt-2"
+                              variant="outline"
                               size="sm"
                               disabled={!inputs || busy || verify.isPending}
                               onClick={() => {
@@ -682,13 +700,16 @@ export function VerificationWorkspace({ tenderId, search }: { tenderId: string; 
                                 Select a parse run before verification.
                               </p>
                             )}
-                            <p className="mt-2 text-xs">
+                            <p className="mt-2 text-xs text-muted-foreground">
                               {matching.length === 0
                                 ? 'Not verified'
                                 : `${matching.length} matching executions`}
                             </p>
                             {matching.map((item) => (
-                              <span key={item.id} className="mr-2 font-mono text-xs">
+                              <span
+                                key={item.id}
+                                className="mr-2 font-mono text-xs text-muted-foreground"
+                              >
                                 {item.id}
                               </span>
                             ))}
