@@ -151,6 +151,8 @@ A visual and usability refinement of the completed Phase 8 workspace before Phas
 
 ### Phase 9 — Evaluation & Reliability
 
+See the [Phase 9 implementation plan](docs/plans/phase-9.md) for the approved evaluation protocol, scoring contract, evaluation conditions, and milestone specifications.
+
 Phase 9 extends the Phase 5B harness into a future Experiments workspace with two distinct modes: **Extraction Strategy** compares native PDF extraction with parsed-document input; **End-to-End Comparison** compares a competitive LLM-only baseline with the complete TenderDiff pipeline. Run both modes through the shared harness and existing application services rather than duplicating extraction, verification, or reconciliation logic. Do not claim an advantage over the baseline before reproducible evaluation supports it.
 
 - [ ] Expand human-annotated expected outputs and datasets to cover sequential amendments and critical failure cases
