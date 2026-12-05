@@ -11,8 +11,10 @@
   --neutral-0: oklch(1 0 0);
   --neutral-50: oklch(0.985 0.003 285);
   --neutral-100: oklch(0.965 0.004 285);
+  --neutral-150: oklch(0.945 0.004 285);
   --neutral-200: oklch(0.92 0.006 285);
   --neutral-600: oklch(0.52 0.015 285);
+  --neutral-700: oklch(0.42 0.012 285);
   --neutral-900: oklch(0.22 0.015 285);
 
   /* Primitive colors: status palette */
@@ -24,6 +26,7 @@
   /* Semantic colors: surfaces */
   --background: var(--neutral-50);
   --foreground: var(--neutral-900);
+  --foreground-secondary: var(--neutral-700);
   --card: var(--neutral-0);
   --card-foreground: var(--neutral-900);
   --popover: var(--neutral-0);
@@ -42,26 +45,31 @@
   /* Semantic colors: muted */
   --muted: var(--neutral-100);
   --muted-foreground: var(--neutral-600);
+  --surface-hover: var(--neutral-150);
 
   /* Semantic colors: borders and focus */
   --border: var(--neutral-200);
   --input: var(--neutral-200);
+  --border-subtle: var(--neutral-150);
   --ring: var(--brand-700);
 
   /* Sidebar colors */
-  --sidebar: var(--neutral-100);
+  --sidebar: var(--neutral-50);
   --sidebar-foreground: var(--foreground);
   --sidebar-primary: var(--primary);
   --sidebar-primary-foreground: var(--primary-foreground);
   --sidebar-accent: var(--accent);
   --sidebar-accent-foreground: var(--accent-foreground);
-  --sidebar-border: var(--border);
+  --sidebar-border: var(--border-subtle);
   --sidebar-ring: var(--ring);
 
   /* Domain and verification status colors */
   --change-added: oklch(0.43 0.11 150);
+  --change-added-surface: oklch(0.97 0.025 150);
   --change-modified: oklch(0.48 0.12 75);
+  --change-modified-surface: oklch(0.975 0.03 80);
   --change-removed: oklch(0.48 0.16 28);
+  --change-removed-surface: oklch(0.97 0.02 28);
   --change-unchanged: var(--neutral-600);
   --verification-verified: var(--status-connected);
   --verification-unverified: var(--neutral-600);
@@ -74,6 +82,11 @@
 
   /* Border radius */
   --radius: 0.5rem;
+
+  /* Elevation */
+  --elevation-control: 0 1px 2px 0 oklch(0.22 0.015 285 / 0.06);
+  --elevation-overlay:
+    0 4px 12px -2px oklch(0.22 0.015 285 / 0.08), 0 12px 32px -8px oklch(0.22 0.015 285 / 0.14);
 
   /* Stacking layers */
   --z-sticky: 10;

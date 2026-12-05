@@ -132,6 +132,18 @@ Build a persistent tender workspace over the trusted-local APIs. The backend rem
 - [x] Handle loading, empty, and error states
 - [x] Validate critical user workflows and responsive layouts in a browser
 
+### Product Experience Refinement
+
+A visual and usability refinement of the completed Phase 8 workspace before Phase 9, following the approved direction recorded in [DESIGN.md](DESIGN.md): a flat shell with a near-white sidebar, neutral surfaces, three text tiers, restrained control and overlay elevation, and purple reserved for brand, primary actions, selection, and focus. It changes presentation only; backend contracts, domain policy, and Phase 8 integrity guarantees are unchanged.
+
+- [x] Refine visual foundations: neutral surfaces, structural dividers, text tiers, elevation tokens, and 14px body text
+- [ ] Adopt a flat workspace shell and refine navigation, breadcrumbs, and tender tabs
+- [ ] Unify shared controls, status badges, identifiers, and data table styling
+- [ ] Clarify tenders, documents, and current-state records
+- [ ] Separate verification, review decisions, and reconciliation outcomes in Review
+- [ ] Present value changes and derived findings clearly in Changes and Analysis
+- [ ] Refine empty, error, and mobile states
+
 ### Phase 9 — Evaluation & Reliability
 
 Phase 9 extends the Phase 5B harness into a future Experiments workspace with two distinct modes: **Extraction Strategy** compares native PDF extraction with parsed-document input; **End-to-End Comparison** compares a competitive LLM-only baseline with the complete TenderDiff pipeline. Run both modes through the shared harness and existing application services rather than duplicating extraction, verification, or reconciliation logic. Do not claim an advantage over the baseline before reproducible evaluation supports it.

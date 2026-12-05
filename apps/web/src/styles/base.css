@@ -19,7 +19,8 @@
     -moz-osx-font-smoothing: grayscale;
     min-width: 320px;
     min-height: 100vh;
-    line-height: 1.5;
+    font-size: 0.875rem;
+    line-height: 1.25rem;
   }
 
   :focus-visible {
