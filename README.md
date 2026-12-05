@@ -6,7 +6,7 @@ TenderDiff aims to maintain an auditable view of a tender as original procuremen
 
 ## Status
 
-Early development. The Phase 7 backend provides deterministic evidence verification, append-only human review decisions, baseline initialization, explicitly ordered amendment reconciliation (including later confirmation of an unknown amendment order), and authoritative state/history reconstruction. Effective review authorization supports explicit inline supersession. Deterministic change analysis classifies materiality and produces evidence-backed summaries and derived action items. Typed APIs support these workflows for trusted local use. They have no authentication or resource authorization; OCR is assessed but not executed; coverage remains unknown without an explicit processing selection; and no real-world accuracy claims have been established. The web app integrates tender management and document registration, source PDF access, and explicit parsing and extraction (Phase 8.1–8.2); verification, review, reconciliation, state, and analysis workflows are still being integrated in Phase 8, and real-world evaluation is planned for Phase 9. See [Local document API](docs/document-api.md) for API behavior and the security boundary.
+Early development. The Phase 7 backend provides deterministic evidence verification, append-only human review decisions, baseline initialization, explicitly ordered amendment reconciliation (including later confirmation of an unknown amendment order), and authoritative state/history reconstruction. Effective review authorization supports explicit inline supersession. Deterministic change analysis classifies materiality and produces evidence-backed summaries and derived action items. Typed APIs support these workflows for trusted local use. They have no authentication or resource authorization; OCR is assessed but not executed; coverage remains unknown without an explicit processing selection; and no real-world accuracy claims have been established. The web app (Phase 8) provides a tender workspace over these APIs: tender management, document registration and processing, source PDF access, verification and evidence inspection, original review and baseline, amendment reconciliation, current state and revision history, changes and derived analysis, and a tender overview. Real-world evaluation is planned for Phase 9. See [Local document API](docs/document-api.md) for API behavior and the security boundary.
 
 ## Getting started
 
@@ -50,6 +50,17 @@ Open [http://localhost:5173](http://localhost:5173). The root route redirects to
 - API docs: [http://127.0.0.1:8000/docs](http://127.0.0.1:8000/docs)
 
 The API exposes health checks by default; trusted-local document endpoints are disabled unless `DOCUMENT_API_ENABLED=true`. The default health endpoint does not require a database or model API key. To override the browser-facing API base URL or configure local PostgreSQL, copy `.env.example` to `.env` at the repository root. Variables prefixed with `VITE_` are public browser configuration; never place secrets in them. The local Vite proxy is not a production deployment configuration.
+
+### Synthetic lifecycle validation
+
+The dev-only lifecycle fixture creates fictional WM-2027 PDFs and can record setup-only extraction through the real extraction service using `FakeExtractionProvider` (deterministic; no LLM calls). From `apps/api`, with the local `.env` configured:
+
+```sh
+cd apps/api && set -a && . ../../.env && set +a && uv run --locked python scripts/lifecycle_fixture.py pdfs /tmp/wm-2027
+cd apps/api && set -a && . ../../.env && set +a && uv run --locked python scripts/lifecycle_fixture.py extract DOCUMENT_ID original
+```
+
+Replace `DOCUMENT_ID` with the registered source document UUID and use `original`, `amendment-1`, or `amendment-2` for the extraction key. Enable `DOCUMENT_API_ENABLED=true` to use the fixture with the UI. The supported walkthrough is: create a tender → register and parse the original → extract (setup command) → verify, decide, and establish the baseline → defer/supersede/apply amendment 1 with a category → apply amendment 2 → inspect Changes and Analysis. The fixture is not exposed through a product API.
 
 ### PostgreSQL (local development)
 

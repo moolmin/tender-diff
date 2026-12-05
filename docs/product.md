@@ -63,7 +63,7 @@ TenderDiff is intended to reduce manual cross-document tracking by combining a r
 ## 8. Information architecture
 
 - **Tenders** — list, create, and open tender workspaces. Each tender opens a persistent workspace whose tab and relevant selections are part of the URL.
-  - **Overview** — tender identity, lifecycle progress derived from existing records, open review items, and the next available action.
+  - **Overview** — tender identity, the authoritative state summary, qualified document and open review item counts, server-reported coverage, and a suggested next step, all derived from existing records. It shows no progress percentages or completion claims.
   - **Documents** — the original document and amendments in their recorded order, processing history, unverified extraction candidates, and native source PDF access.
   - **Review** — verification outcomes, original-document review decisions, conflicts, unresolved issues, one-time baseline establishment, and amendment reconciliation.
   - **Current state** — authoritative current requirements with evidence access.
@@ -71,7 +71,7 @@ TenderDiff is intended to reduce manual cross-document tracking by combining a r
   - **Analysis** — findings for an explicit snapshot range, evidence-backed summaries, and derived action items, labelled as derived outputs.
 - **Experiments (planned for Phase 9)** — internal evaluation workspace for Extraction Strategy and End-to-End Comparison, separate from routine tender review. The current Evaluations route is a placeholder.
 
-There is no cross-tender overview until an aggregate contract exists. Source evidence opens in a contextual inspector from a requirement, change, finding, action item, or review item, and retains the user's place in the workspace. Do not add a separate evidence destination. The approved Phase 8 architecture is in [the Phase 8 plan](plans/phase-8.md).
+There is no cross-tender overview until an aggregate contract exists; the Tenders list is the global entry point. Source evidence opens in a contextual inspector from a requirement, change, finding, action item, or review item, and retains the user's place in the workspace. Do not add a separate evidence destination. The approved Phase 8 architecture is in [the Phase 8 plan](plans/phase-8.md).
 
 ## 9. MVP scope
 

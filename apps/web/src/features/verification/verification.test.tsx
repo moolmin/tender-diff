@@ -587,7 +587,7 @@ describe('Review verification (V1–V18)', () => {
   });
 
   it('V18 fetches the next page after a full G4 page', async () => {
-    const pageIds = Array.from({ length: 300 }, (_, index) => ({
+    const pageIds = Array.from({ length: 101 }, (_, index) => ({
       ...execution(),
       id: `${String(index + 1).padStart(8, '0')}-aaaa-4aaa-8aaa-aaaaaaaaaaaa`,
     }));
@@ -600,15 +600,17 @@ describe('Review verification (V1–V18)', () => {
     const user = userEvent.setup();
     await user.click(await screen.findByRole('button', { name: 'Load candidates' }));
     await screen.findByText(/Ordered by execution ID/);
+    expect(within(screen.getByRole('table')).getAllByRole('row')).toHaveLength(101);
+    expect(screen.getByText(pageIds[99].id, { selector: 'td' })).toBeInTheDocument();
+    expect(screen.getByText('More executions may exist.')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Load more' })).toBeInTheDocument();
     await user.click(await screen.findByRole('button', { name: 'Load more' }));
     await waitFor(() =>
       expect(calls.some((call) => call.path.endsWith('&limit=100&offset=100'))).toBe(true),
     );
-    expect(screen.getByText('More executions may exist.')).toBeInTheDocument();
-    await user.click(await screen.findByRole('button', { name: 'Load more' }));
-    await waitFor(() =>
-      expect(calls.some((call) => call.path.endsWith('&limit=100&offset=200'))).toBe(true),
-    );
+    expect(await screen.findByText(pageIds[100].id, { selector: 'td' })).toBeInTheDocument();
+    expect(screen.queryByText('More executions may exist.')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Load more' })).not.toBeInTheDocument();
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   });
 
