@@ -10,9 +10,16 @@ import { useRef, useState } from 'react';
 import { FileSearch, FileText } from 'lucide-react';
 import { ApiError } from '@/lib/api/client';
 import { Button } from '@/components/ui/button';
+import { Label } from '@/components/ui/label';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Identifier, LineageMarker } from '@/components/workspace';
-import { cn } from '@/lib/utils';
 import {
   Sheet,
   SheetContent,
@@ -106,12 +113,6 @@ const sameInputs = (a: unknown, b: unknown): boolean =>
         sameInputs((a as Record<string, unknown>)[key], (b as Record<string, unknown>)[key]),
     ));
 // Tone colors only the icon; the label carries the meaning in text.
-const nativeSelect = cn(
-  'h-9 w-full rounded-md border border-input bg-card px-2.5',
-  'text-sm font-normal text-foreground shadow-control',
-  'focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none',
-  'disabled:cursor-not-allowed disabled:opacity-50',
-);
 const asPresentation = (item: Presentation) => (
   <span className="inline-flex items-start gap-1.5">
     <span className={`mt-0.5 shrink-0 [&>svg]:size-4 ${item.tone}`}>{item.icon}</span>
@@ -316,17 +317,17 @@ export function VerificationWorkspace({ tenderId, search }: { tenderId: string; 
   return (
     <section className="mt-6 space-y-6">
       <div className="grid gap-3 rounded-lg border bg-card p-3 sm:grid-cols-3">
-        <label className="space-y-1.5 text-xs font-medium text-muted-foreground">
-          Source document
-          <select
-            aria-label="Source document"
-            className={nativeSelect}
+        <div className="space-y-1.5">
+          <Label htmlFor="review-document" className="text-xs text-muted-foreground">
+            Source document
+          </Label>
+          <Select
             value={document?.id ?? ''}
-            onChange={(e) =>
+            onValueChange={(value) =>
               void navigate({
                 search: (old) => ({
                   ...old,
-                  document: e.target.value || undefined,
+                  document: value,
                   run: undefined,
                   parse: undefined,
                   execution: undefined,
@@ -336,26 +337,30 @@ export function VerificationWorkspace({ tenderId, search }: { tenderId: string; 
               })
             }
           >
-            <option value="">Choose a document</option>
-            {documents.map((item) => (
-              <option key={item.id} value={item.id}>
-                {item.filename} · {item.kind}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label className="space-y-1.5 text-xs font-medium text-muted-foreground">
-          Extraction run
-          <select
-            aria-label="Extraction run"
-            className={nativeSelect}
+            <SelectTrigger id="review-document">
+              <SelectValue placeholder="Choose a document" />
+            </SelectTrigger>
+            <SelectContent>
+              {documents.map((item) => (
+                <SelectItem key={item.id} value={item.id}>
+                  {item.filename} · {item.kind}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </div>
+        <div className="space-y-1.5">
+          <Label htmlFor="review-extraction-run" className="text-xs text-muted-foreground">
+            Extraction run
+          </Label>
+          <Select
             value={selectedRun?.id ?? ''}
             disabled={!document}
-            onChange={(e) =>
+            onValueChange={(value) =>
               void navigate({
                 search: (old) => ({
                   ...old,
-                  run: e.target.value || undefined,
+                  run: value,
                   parse: undefined,
                   execution: undefined,
                   inspect: undefined,
@@ -364,31 +369,39 @@ export function VerificationWorkspace({ tenderId, search }: { tenderId: string; 
               })
             }
           >
-            <option value="">Choose a successful run</option>
-            {extractionRuns.map((item) => (
-              <option key={item.id} value={item.id}>
-                {item.id} · {item.started_at}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label className="space-y-1.5 text-xs font-medium text-muted-foreground">
-          Parse run
-          <select
-            aria-label="Parse run"
-            className={nativeSelect}
+            <SelectTrigger id="review-extraction-run">
+              <SelectValue placeholder="Choose a successful run" />
+            </SelectTrigger>
+            <SelectContent>
+              {extractionRuns.map((item) => (
+                <SelectItem key={item.id} value={item.id}>
+                  {item.id} · {item.started_at}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </div>
+        <div className="space-y-1.5">
+          <Label htmlFor="review-parse-run" className="text-xs text-muted-foreground">
+            Parse run
+          </Label>
+          <Select
             value={selectedParse?.id ?? ''}
             disabled={!document}
-            onChange={(e) => void updateSearch({ parse: e.target.value || undefined })}
+            onValueChange={(value) => void updateSearch({ parse: value })}
           >
-            <option value="">Choose a parse artifact</option>
-            {parseRuns.map((item) => (
-              <option key={item.id} value={item.id}>
-                {item.id} · {item.started_at}
-              </option>
-            ))}
-          </select>
-        </label>
+            <SelectTrigger id="review-parse-run">
+              <SelectValue placeholder="Choose a parse artifact" />
+            </SelectTrigger>
+            <SelectContent>
+              {parseRuns.map((item) => (
+                <SelectItem key={item.id} value={item.id}>
+                  {item.id} · {item.started_at}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </div>
       </div>
       {documentsQuery.hasNextPage && (
         <p className="text-xs text-muted-foreground">
