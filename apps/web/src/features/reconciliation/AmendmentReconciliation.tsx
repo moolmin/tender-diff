@@ -8,6 +8,7 @@ import { Label } from '@/components/ui/label';
 import { getConflicts, decideConflict, getState, reviewKeys } from '@/features/review/api';
 import type { ConflictRecord } from '@/features/review/types';
 import { verificationKeys } from '@/features/verification/api';
+import { analysisKeys } from '@/features/analysis/api';
 import type { VerificationExecution } from '@/features/verification/types';
 import { ApiError } from '@/lib/api/client';
 import {
@@ -247,6 +248,7 @@ export function AmendmentReconciliation({
     const keys = [
       reviewKeys.state(tenderId),
       reviewKeys.history(tenderId),
+      analysisKeys.prefix(tenderId),
       ...(refreshConflicts ? [reviewKeys.conflicts(tenderId), reviewKeys.issues(tenderId)] : []),
       reconciliationKeys.blockers(tenderId, execution.id),
       reconciliationKeys.application(tenderId, execution.id),

@@ -1,0 +1,293 @@
+import type { State } from '@/features/review/types';
+import { Button } from '@/components/ui/button';
+import type { Analysis } from './types';
+
+export function AnalysisView({
+  data,
+  snapshots,
+  onInspect,
+  documents,
+  selected,
+  onProposalsChange,
+}: {
+  data: Analysis;
+  snapshots: State[];
+  onInspect: (id: string, b: HTMLButtonElement) => void;
+  documents: {
+    id: string;
+    filename: string;
+    runs: { id: string; outcome: string; artifact_available: boolean }[];
+    error: Error | null | undefined;
+  }[];
+  selected: string[];
+  onProposalsChange: (ids: string[]) => void;
+}) {
+  const descriptions = new Map(data.summary.descriptions.map((x) => [x.finding_id, x.text]));
+  return (
+    <div className="space-y-6">
+      <p className="text-sm">
+        Derived analysis, computed for this pair on request; not saved; not authoritative tender
+        state.
+      </p>
+      <section>
+        <h3 className="font-semibold">Generated summary</h3>
+        <p className="mt-2">{data.summary.text}</p>
+        <p className="mt-2 text-sm">
+          Server counts: {data.summary.finding_count} findings · {data.summary.material_count}{' '}
+          material · {data.summary.non_material_count} non-material ·{' '}
+          {data.summary.undetermined_count} undetermined.
+        </p>
+        <p>
+          Coverage: {data.summary.coverage.status}
+          {data.summary.coverage.reasons.map((x) => (
+            <span key={x}> · {x}</span>
+          ))}
+        </p>
+        {data.summary.coverage.status !== 'complete' && (
+          <p>This does not establish complete coverage.</p>
+        )}
+      </section>
+      <section>
+        <h3 className="font-semibold">Findings</h3>
+        <div className="overflow-x-auto rounded-md border">
+          <table className="w-full min-w-[1000px] text-left text-sm">
+            <thead>
+              <tr>
+                {[
+                  'Requirement',
+                  'Operation',
+                  'Category',
+                  'Materiality',
+                  'Semantic status',
+                  'Application',
+                  'Generated description',
+                  'Evidence',
+                ].map((x) => (
+                  <th className="p-2" key={x}>
+                    {x}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody className="divide-y">
+              {data.findings.map((f) => {
+                const revisionState = snapshots.find(
+                  (snapshot) =>
+                    snapshot.id === (f.operation === 'remove' ? f.from_state_id : f.to_state_id),
+                );
+                const requirement = revisionState?.requirements.find(
+                  (row) => row.id === f.requirement_id,
+                );
+                return (
+                  <tr id={`finding-${f.finding_id}`} key={f.finding_id}>
+                    <th className="p-2">
+                      {requirement?.name ?? 'Unavailable'}
+                      <span className="block font-mono text-xs">Finding ID: {f.finding_id}</span>
+                      <span className="block font-mono text-xs">
+                        Requirement ID: {f.requirement_id}
+                      </span>
+                    </th>
+                    <td className="p-2">{f.operation}</td>
+                    <td className="p-2">{f.category ?? 'Not recorded'}</td>
+                    <td className="p-2">
+                      {f.materiality} · {f.materiality_reason}
+                    </td>
+                    <td className="p-2">
+                      {f.operation === 'add' || f.operation === 'remove'
+                        ? 'Not applicable (requirement added/removed)'
+                        : `${f.semantic_status} · ${f.comparison_reason}`}
+                    </td>
+                    <td className="p-2">{f.application_status}</td>
+                    <td className="p-2">
+                      Generated:{' '}
+                      {descriptions.get(f.finding_id) ?? 'No generated description returned'}
+                    </td>
+                    <td className="p-2">
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        aria-label={`Inspect evidence for ${requirement?.name ?? f.requirement_id} (${f.operation === 'add' ? 'added' : f.operation === 'remove' ? 'removed' : 'updated'}, v${snapshots.find((s) => s.id === f.from_state_id)?.version ?? 'unknown'} → v${snapshots.find((s) => s.id === f.to_state_id)?.version ?? 'unknown'})`}
+                        onClick={(e) => onInspect(f.finding_id, e.currentTarget)}
+                      >
+                        Inspect evidence
+                      </Button>
+                      {f.superseded_by_finding_id && (
+                        <a
+                          className="ml-2 underline"
+                          href={`#finding-${f.superseded_by_finding_id}`}
+                        >
+                          Superseded by
+                        </a>
+                      )}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      </section>
+      <section>
+        <h3 className="font-semibold">Recommended review actions (derived from this analysis)</h3>
+        <p>These are not obligations.</p>
+        {data.actions.map((a) => (
+          <article className="border-t py-3" key={a.reference.action_id}>
+            <p>{a.text}</p>
+            <p className="text-sm">
+              Scope: {a.scope}
+              {a.scope === 'historical' ? ' — describes a past revision' : ''}
+            </p>
+            {a.reference.findings?.finding_ids.map((id) => (
+              <a className="mr-2 underline" key={id} href={`#finding-${id}`}>
+                {(() => {
+                  const finding = data.findings.find((item) => item.finding_id === id);
+                  const snapshot = finding
+                    ? snapshots.find(
+                        (item) =>
+                          item.id ===
+                          (finding.operation === 'remove'
+                            ? finding.from_state_id
+                            : finding.to_state_id),
+                      )
+                    : undefined;
+                  const requirement = snapshot?.requirements.find(
+                    (item) => item.id === finding?.requirement_id,
+                  );
+                  const operation = finding
+                    ? finding.operation === 'add'
+                      ? 'Added'
+                      : finding.operation === 'remove'
+                        ? 'Removed'
+                        : 'Updated'
+                    : '';
+                  return `Finding ${finding ? `${requirement?.name ?? id} (${operation})` : id}${finding ? '' : ' (not in this result)'}`;
+                })()}
+              </a>
+            ))}
+            {a.reference.issue_ids.map((id) => (
+              <a className="mr-2 underline" href={`#issue-${id}`} key={id}>
+                {data.current_issues.some((x) => x.id === id)
+                  ? `Issue ${id}`
+                  : `Issue ${id} (not in this result)`}
+              </a>
+            ))}
+          </article>
+        ))}
+      </section>
+      <section>
+        <h3 className="font-semibold">Current observations (not range-scoped)</h3>
+        <div className="mt-2 space-y-3">
+          <section>
+            <h4 className="font-medium">Unresolved issues</h4>
+            {data.current_issues.length === 0 ? (
+              <p>None returned</p>
+            ) : (
+              data.current_issues.map((x) => (
+                <article id={`issue-${x.id}`} key={x.id}>
+                  <h5>{x.kind}</h5>
+                  <p>{x.description}</p>
+                  <p>Evidence: {x.evidence_ids.join(', ') || 'None recorded'}</p>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    aria-label={`Inspect evidence for issue ${x.kind} ${x.id}`}
+                    onClick={(event) => onInspect(x.id, event.currentTarget)}
+                  >
+                    Inspect issue evidence
+                  </Button>
+                </article>
+              ))
+            )}
+          </section>
+          <section>
+            <h4 className="font-medium">Document coverage</h4>
+            {data.current_coverage.map((x) => (
+              <p key={x.source_document_id}>
+                Document {x.source_document_id} coverage: {x.status}
+                {x.reason ? ` · ${x.reason}` : ''}
+                {x.unresolved_reference_ids.length
+                  ? ` · unresolved references: ${x.unresolved_reference_ids.join(', ')}`
+                  : ''}
+              </p>
+            ))}
+          </section>
+        </div>
+      </section>
+      <section>
+        <h3 className="font-semibold">Historical coverage</h3>
+        <p>
+          Issues: {data.historical_issue_coverage.status} ·{' '}
+          {data.historical_issue_coverage.reasons.join('; ')}
+        </p>
+        <p>
+          Documents: {data.historical_document_coverage.status} ·{' '}
+          {data.historical_document_coverage.reasons.join('; ')}
+        </p>
+      </section>
+      {documents.length > 0 && (
+        <section>
+          <h3 className="font-semibold">Include unverified proposals (optional)</h3>
+          <p>Successful extraction runs are selectable; proposal statuses remain unknown.</p>
+          {documents.map((d) => (
+            <div key={d.id}>
+              <p>{d.filename}</p>
+              {d.error ? (
+                <p role="alert">Extraction runs unavailable: {d.error.message}</p>
+              ) : (
+                d.runs
+                  .filter((r) => r.outcome === 'success' && r.artifact_available)
+                  .map((r) => (
+                    <label className="block" key={r.id}>
+                      <input
+                        type="checkbox"
+                        checked={selected.includes(r.id)}
+                        onChange={(e) =>
+                          onProposalsChange(
+                            e.target.checked
+                              ? [...selected, r.id]
+                              : selected.filter((x) => x !== r.id),
+                          )
+                        }
+                      />{' '}
+                      Include successful run <span className="font-mono">{r.id}</span>
+                    </label>
+                  ))
+              )}
+            </div>
+          ))}
+        </section>
+      )}
+      {data.proposal_selection.items.length > 0 && (
+        <section>
+          <h3 className="font-semibold">Selected proposals (unverified; not applied)</h3>
+          {data.proposal_selection.items.map((p) => (
+            <article className="border-t py-3" key={p.identity}>
+              <p>Proposed — application status unknown, review status unknown; not applied</p>
+              <p>
+                Run ID: <span className="font-mono">{p.run_id}</span>
+              </p>
+              <p>
+                Source document ID: <span className="font-mono">{p.source_document_id}</span>
+              </p>
+              <p>Intent: {p.proposal.intent}</p>
+              <p>Category: {p.proposal.category}</p>
+              <p>Target description: {p.proposal.target_description ?? 'not provided'}</p>
+              <p>Previous value: {p.proposal.previous_value ?? 'not provided'}</p>
+              <p>Proposed value: {p.proposal.proposed_value ?? 'not provided'}</p>
+              <p>Issue: {p.proposal.issue ?? 'not provided'}</p>
+              {p.proposal.target_quote && (
+                <blockquote>Unverified extraction clue: {p.proposal.target_quote}</blockquote>
+              )}
+              {p.proposal.evidence.map((e, index) => (
+                <blockquote key={index}>
+                  Unverified extraction clue · page {e.page_number ?? 'unknown'}:{' '}
+                  {e.quote ?? 'not provided'}
+                </blockquote>
+              ))}
+            </article>
+          ))}
+        </section>
+      )}
+    </div>
+  );
+}

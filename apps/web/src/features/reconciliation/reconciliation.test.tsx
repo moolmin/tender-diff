@@ -4,6 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { DecisionForm } from '@/features/review/ReviewSections';
 import { reviewKeys } from '@/features/review/api';
+import { analysisKeys } from '@/features/analysis/api';
 import { reconciliationKeys } from './api';
 import type { VerificationExecution } from '@/features/verification/types';
 
@@ -194,6 +195,17 @@ function StateWatcher({ tenderId }: { tenderId: string }) {
     queryFn: async () => (await fetch(`/api/tenders/${tenderId}/state`)).json(),
   });
   return <p>Observed state: {stateQuery.data?.id}</p>;
+}
+
+function AnalysisWatcher({ tenderId, onRead }: { tenderId: string; onRead: () => void }) {
+  useQuery({
+    queryKey: [...analysisKeys.prefix(tenderId), 'baseline', 'target', [], 'current'],
+    queryFn: async () => {
+      onRead();
+      return null;
+    },
+  });
+  return null;
 }
 
 describe('amendment reconciliation', () => {
@@ -406,6 +418,7 @@ describe('amendment reconciliation', () => {
 
   it('R5 submits one exact apply body with server preconditions and locks duplicate submits', async () => {
     let resolveCount = 0;
+    let analysisReads = 0;
     let applied = false;
     const resolution = resolvedPreview;
     const calls = standard(resolution);
@@ -433,6 +446,7 @@ describe('amendment reconciliation', () => {
         <>
           <StateWatcher tenderId={tender} />
           <HistoryWatcher tenderId={tender} />
+          <AnalysisWatcher tenderId={tender} onRead={() => analysisReads++} />
           <DecisionForm tenderId={tender} execution={execution()} />
         </>
       </QueryClientProvider>,
@@ -444,6 +458,7 @@ describe('amendment reconciliation', () => {
     await screen.findByRole('button', { name: 'Apply amendment' });
     await client.refetchQueries({ queryKey: reviewKeys.state(tender) });
     await client.refetchQueries({ queryKey: reconciliationKeys.blockers(tender, executionId) });
+    const analysisReadsBeforeApply = analysisReads;
     expect(screen.getByRole('button', { name: 'Apply amendment' })).toBeInTheDocument();
     const stateReadsBeforeApply = calls.mock.calls.filter(([url]) =>
       String(url).endsWith('/state'),
@@ -488,6 +503,7 @@ describe('amendment reconciliation', () => {
         calls.mock.calls.filter(([url]) => String(url).endsWith('/history')).length,
       ).toBeGreaterThan(historyReadsBeforeApply);
       expect(screen.getByText('Observed state: state-2')).toBeInTheDocument();
+      expect(analysisReads).toBeGreaterThan(analysisReadsBeforeApply);
     });
     expect(screen.getByRole('button', { name: 'Preview amendment' })).toBeDisabled();
     expect(screen.getByRole('button', { name: 'Find server-matched targets' })).toBeDisabled();

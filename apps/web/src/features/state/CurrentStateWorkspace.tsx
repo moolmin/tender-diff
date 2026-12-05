@@ -1,4 +1,4 @@
-import { useQueries, useQuery } from '@tanstack/react-query';
+import { useQuery } from '@tanstack/react-query';
 import { Link, useNavigate } from '@tanstack/react-router';
 import { useRef } from 'react';
 import { Button } from '@/components/ui/button';
@@ -10,17 +10,12 @@ import {
   SheetTitle,
 } from '@/components/ui/sheet';
 import { Skeleton } from '@/components/ui/skeleton';
-import { documentContentUrl } from '@/features/documents/api';
 import { ApiError } from '@/lib/api/client';
 import { getState, reviewKeys } from '@/features/review/api';
 import type { State, StateFact, StateRequirement, StateValue } from '@/features/review/types';
-import { getEvidence, getHistory, getSourceDocument } from './api';
-
-const stateKeys = {
-  evidence: (t: string, ids: string[]) => ['tenders', t, 'evidence', ids] as const,
-};
+import { getHistory } from './api';
+import { PersistedEvidence } from './PersistedEvidence';
 const displayValue = (v: StateValue) => String(v.value);
-const unknown = (x: string | number | null) => (x === null ? 'unknown' : String(x));
 
 export function CurrentStateWorkspace({
   tenderId,
@@ -51,21 +46,6 @@ export function CurrentStateWorkspace({
       ? [...selected.accepted_facts, ...selected.requirements].find((x) => x.id === itemId)
       : undefined;
   const evidenceIds = selectedItem?.evidence_ids ?? [];
-  const evidence = useQuery({
-    queryKey: stateKeys.evidence(tenderId, evidenceIds),
-    queryFn: () => getEvidence(tenderId, evidenceIds),
-    enabled: !!selectedItem,
-  });
-  const displayedSpans = (evidence.data?.evidence ?? []).filter(
-    (span) => evidenceIds.includes(span.id) && span.tender_id === tenderId,
-  );
-  const docs = useQueries({
-    queries: displayedSpans.map((span) => ({
-      queryKey: ['documents', span.source_document_id],
-      queryFn: () => getSourceDocument(span.source_document_id),
-    })),
-  });
-  const docById = new Map(displayedSpans.map((span, i) => [span.source_document_id, docs[i]]));
   const setSearch = (nextRevision: string | undefined, nextItem: string | undefined) =>
     navigate({
       to: '.',
@@ -293,71 +273,11 @@ export function CurrentStateWorkspace({
             <div className="overflow-y-auto px-4 pb-6 text-sm">
               {invalidAssociation ? (
                 <p role="status">This item is not in the displayed revision.</p>
-              ) : evidence.isPending ? (
-                <Skeleton className="h-20 w-full" />
-              ) : evidence.isError ? (
-                <div role="alert">
-                  Evidence unavailable: {evidence.error.message}
-                  <Button variant="outline" onClick={() => void evidence.refetch()}>
-                    Retry
-                  </Button>
-                </div>
               ) : (
-                <>
-                  <div className="space-y-4">
-                    {displayedSpans.map((span) => {
-                      const doc = docById.get(span.source_document_id);
-                      const location = span.location;
-                      return (
-                        <article key={span.id} className="border-t pt-3">
-                          <p className="font-medium">Stored evidence quote</p>
-                          <blockquote className="mt-1 whitespace-pre-wrap">{span.quote}</blockquote>
-                          <p className="mt-2">
-                            Evidence ID <span className="font-mono">{span.id}</span>
-                          </p>
-                          <p>
-                            Source document{' '}
-                            <span className="font-mono">{span.source_document_id}</span>
-                          </p>
-                          {doc?.isPending ? (
-                            <p>Loading document details…</p>
-                          ) : doc?.isError ? (
-                            <p>Document details are unavailable.</p>
-                          ) : (
-                            doc?.data && (
-                              <p>
-                                {doc.data.filename} · {doc.data.kind}
-                              </p>
-                            )
-                          )}
-                          <p>
-                            Page {unknown(location.page)} · Section {unknown(location.section)} ·
-                            Paragraph {unknown(location.paragraph)} · Offsets{' '}
-                            {unknown(location.start_offset)}–{unknown(location.end_offset)}
-                          </p>
-                          <a
-                            className="mt-2 inline-block underline"
-                            target="_blank"
-                            rel="noreferrer"
-                            aria-label={`Open source PDF${location.page === null ? '' : `, page ${location.page}`}`}
-                            href={documentContentUrl(
-                              span.source_document_id,
-                              location.page ?? undefined,
-                            )}
-                          >
-                            Open source PDF
-                            {location.page === null ? '' : ` (page ${location.page})`}
-                          </a>
-                        </article>
-                      );
-                    })}
-                  </div>
-                  {evidence.data.missing_ids.map((id) => (
-                    <p className="mt-3" key={id}>
-                      Evidence not found for this tender: <span className="font-mono">{id}</span>
-                    </p>
-                  ))}
-                </>
+                <PersistedEvidence
+                  tenderId={tenderId}
+                  groups={[{ label: 'Recorded evidence', ids: evidenceIds }]}
+                />
               )}
             </div>
           </SheetContent>
