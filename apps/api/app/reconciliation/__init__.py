@@ -7,7 +7,12 @@ from app.domain.metadata import (
     NormalizedSemantics,
     RequirementMetadata,
 )
-from app.reconciliation.application import ApplicationBatchResult, BatchStatus, apply_amendment
+from app.reconciliation.application import (
+    ApplicationBatchResult,
+    BatchStatus,
+    apply_amendment,
+    build_application_preconditions,
+)
 from app.reconciliation.baseline import (
     BaselineConflictError,
     BaselineCoverage,
@@ -86,6 +91,7 @@ __all__ = [
     "ApplicationBatchResult",
     "BatchStatus",
     "apply_amendment",
+    "build_application_preconditions",
     "BaselineCoverage",
     "BaselineError",
     "BaselineLineage",

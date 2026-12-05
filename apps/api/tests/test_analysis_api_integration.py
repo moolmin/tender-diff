@@ -81,7 +81,7 @@ def _client(monkeypatch, engine):
     )
 
 
-def _seed_case(monkeypatch, engine, *, no_op=False):
+def _seed_case(monkeypatch, engine, *, no_op=False, apply_first=True, second_update=False):
     decision, baseline, sources, requirement, run, execution = amendment_case(
         monkeypatch, records=True
     )
@@ -100,13 +100,27 @@ def _seed_case(monkeypatch, engine, *, no_op=False):
                 ),
             }
         )
-    second_proposal = AmendmentProposal(
-        intent=OperationKind.ADD,
-        category=ProcurementCategory.DATE,
-        target_description="Site visit date",
-        previous_value=None,
-        proposed_value="July",
-        evidence=(first_proposal.evidence[0].model_copy(update={"quote": "Site visit is July"}),),
+    second_proposal = (
+        first_proposal.model_copy(
+            update={
+                "previous_value": "June",
+                "proposed_value": "July",
+                "evidence": (
+                    first_proposal.evidence[0].model_copy(update={"quote": "Deadline is July"}),
+                ),
+            }
+        )
+        if second_update
+        else AmendmentProposal(
+            intent=OperationKind.ADD,
+            category=ProcurementCategory.DATE,
+            target_description="Site visit date",
+            previous_value=None,
+            proposed_value="July",
+            evidence=(
+                first_proposal.evidence[0].model_copy(update={"quote": "Site visit is July"}),
+            ),
+        )
     )
     artifact = {
         **run.result_artifact,
@@ -204,17 +218,20 @@ def _seed_case(monkeypatch, engine, *, no_op=False):
         operation_sha256=first.accepted.operation_sha256,
         target=TargetExpectation(requirement_id=requirement.id, revision_id=revision_id),
     )
-    with Session(engine) as session:
-        first_result = apply_amendment(
-            session,
-            tender_id=decision.tender_id,
-            expected=decision_one.prior_state,
-            decisions=(decision_one,),
-            preconditions=(precondition_one,),
-        )
-    assert first_result.status == BatchStatus.APPLIED
-    assert first_result.resulting_state is not None
-    target_two = first_result.resulting_state
+    if apply_first:
+        with Session(engine) as session:
+            first_result = apply_amendment(
+                session,
+                tender_id=decision.tender_id,
+                expected=decision_one.prior_state,
+                decisions=(decision_one,),
+                preconditions=(precondition_one,),
+            )
+        assert first_result.status == BatchStatus.APPLIED
+        assert first_result.resulting_state is not None
+        target_two = first_result.resulting_state
+    else:
+        target_two = baseline
     issue = ReviewIssue(
         tender_id=decision.tender_id,
         kind="ambiguity",
@@ -230,9 +247,9 @@ def _seed_case(monkeypatch, engine, *, no_op=False):
             "verification_execution_id": execution_two.id,
             "verification_inputs": inputs_two,
             "proposal_sha256": proposal_fingerprint(second_proposal),
-            "prior_state": target_two,
-            "selected_target_id": None,
-            "approved_addition_name": "Site visit date",
+            "prior_state": target_two if apply_first else decision_one.prior_state,
+            "selected_target_id": requirement.id if second_update else None,
+            "approved_addition_name": None if second_update else "Site visit date",
             "rationale": "Explicit local review of the second proposal",
         }
     )
@@ -243,6 +260,7 @@ def _seed_case(monkeypatch, engine, *, no_op=False):
         "sources": sources,
         "run": run,
         "execution": execution_one,
+        "decision_one": decision_one,
         "decision_two": decision_two,
         "requirement": requirement,
     }

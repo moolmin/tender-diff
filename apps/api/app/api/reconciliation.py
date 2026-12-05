@@ -2,10 +2,10 @@
 
 import logging
 from datetime import datetime
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 from uuid import UUID, uuid4
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, Query, Request
 from fastapi.exceptions import RequestValidationError
 from pydantic import BaseModel, Field, ValidationError, model_validator
 from sqlalchemy import select
@@ -15,6 +15,7 @@ from app.api.router import APIError, _service_settings, _storage
 from app.api.schemas import ErrorResponse
 from app.db.models import ReconciliationConflictRecord, TenderRecord
 from app.db.repositories import (
+    AmendmentRepository,
     EvidenceRepository,
     PersistedDataIntegrityError,
     PersistedVerificationExecution,
@@ -27,7 +28,8 @@ from app.db.repositories import (
     VerificationExecutionRepository,
 )
 from app.db.session import get_session_factory
-from app.domain.models import ReviewIssue, TenderState
+from app.domain.models import DocumentKind, EvidenceSpan, ReviewIssue, TenderState
+from app.extraction.models import AmendmentProposal
 from app.extraction.service import ProcurementExtractionService
 from app.parsing.service import DocumentParsingService
 from app.reconciliation import (
@@ -46,12 +48,14 @@ from app.reconciliation import (
     OperationResolutionError,
     StateReference,
     apply_amendment,
+    build_application_preconditions,
     build_baseline,
     build_baseline_from_conflicts,
     build_or_record_baseline_conflicts,
     resolve_amendment_operation,
     resolve_conflict,
 )
+from app.reconciliation.operations import load_amendment_proposal, proposal_fingerprint
 from app.verification import (
     HumanDecisionKind,
     VerificationInputs,
@@ -100,6 +104,20 @@ class ResolveOperationRequest(BaseModel):
     decision: AmendmentReviewDecision
 
 
+class AmendmentProposalResponse(BaseModel):
+    verification_execution_id: UUID
+    tender_id: UUID
+    source_document_id: UUID
+    source_sha256: str
+    verification_inputs: VerificationInputs
+    proposal: AmendmentProposal
+    proposal_sha256: str
+
+
+class ResolveOperationResponse(OperationResolution):
+    preconditions: ApplicationPreconditions | None = None
+
+
 class ConflictDecisionRequest(BaseModel):
     review: ConflictReview
 
@@ -134,12 +152,49 @@ class VerificationExecutionResponse(BaseModel):
     policy: AcceptancePolicyResult
 
 
+class EvidenceListResponse(BaseModel):
+    evidence: list[EvidenceSpan]
+    missing_ids: list[UUID]
+
+
 class ReviewDecisionResponse(BaseModel):
     id: UUID
     tender_id: UUID
     source_document_id: UUID
     verification_execution_id: UUID
     decision: HumanReviewDecision
+
+
+class EffectiveDecisionResponse(BaseModel):
+    verification_execution_id: UUID
+    status: Literal["none", "effective", "ambiguous"]
+    decision: ReviewDecisionResponse | None
+
+
+class AmendmentBlockersResponse(BaseModel):
+    verification_execution_id: UUID
+    status: Literal["clear", "blocked", "ambiguous"]
+    blocking_decision_ids: tuple[UUID, ...] | None
+    blocking_decisions: tuple[ReviewDecisionResponse, ...] | None
+    reason_code: Literal["review_history_ambiguous"] | None = None
+
+
+class AppliedAmendmentItem(BaseModel):
+    operation_id: UUID
+    decision_id: UUID
+    verification_execution_id: UUID
+    operation_kind: Literal["add", "update", "remove"]
+    requirement_id: UUID
+    change_id: UUID
+    resulting_state: StateReference
+    superseded_review_decision_ids: tuple[UUID, ...]
+
+
+class AmendmentApplicationResponse(BaseModel):
+    verification_execution_id: UUID
+    status: Literal["not_applied", "applied", "ambiguous"]
+    reason_code: Literal["application_identity_ambiguous"] | None
+    applications: tuple[AppliedAmendmentItem, ...] | None
 
 
 class ConflictResponseItem(BaseModel):
@@ -193,6 +248,54 @@ def create_reconciliation_router(settings) -> APIRouter:
         },
     )
     factory = get_session_factory
+
+    @router.get("/evidence", response_model=EvidenceListResponse)
+    def list_evidence(
+        tender_id: UUID,
+        ids: Annotated[list[UUID], Query(min_length=1, max_length=100)],
+    ):
+        requested_ids = tuple(dict.fromkeys(ids))
+        try:
+            with factory()() as session:
+                if TenderRepository(session).get(tender_id) is None:
+                    raise APIError(404, "tender_not_found", "Tender does not exist")
+                found = EvidenceRepository(session).list_by_ids(tender_id, requested_ids)
+        except APIError:
+            raise
+        except SQLAlchemyError as exc:
+            logger.exception("Evidence retrieval failed")
+            raise APIError(503, "persistence_unavailable", "Could not retrieve evidence") from exc
+        by_id = {item.id: item for item in found}
+        return EvidenceListResponse(
+            evidence=[by_id[item_id] for item_id in requested_ids if item_id in by_id],
+            missing_ids=[item_id for item_id in requested_ids if item_id not in by_id],
+        )
+
+    @router.get("/verification-executions", response_model=list[VerificationExecutionResponse])
+    def list_verifications(
+        tender_id: UUID,
+        extraction_run_id: UUID | None = None,
+        limit: Annotated[int, Query(ge=1, le=100)] = 20,
+        offset: Annotated[int, Query(ge=0)] = 0,
+    ):
+        try:
+            with factory()() as session:
+                if TenderRepository(session).get(tender_id) is None:
+                    raise APIError(404, "tender_not_found", "Tender does not exist")
+                executions = VerificationExecutionRepository(session).list_for_tender(
+                    tender_id,
+                    extraction_run_id=extraction_run_id,
+                    limit=limit,
+                    offset=offset,
+                )
+        except APIError:
+            raise
+        except SQLAlchemyError as exc:
+            logger.exception("Verification history retrieval failed")
+            raise APIError(
+                503, "persistence_unavailable", "Could not retrieve verification history"
+            ) from exc
+        return executions
 
     @router.post(
         "/verification-executions",
@@ -269,6 +372,263 @@ def create_reconciliation_router(settings) -> APIRouter:
         if execution is None:
             raise APIError(404, "verification_not_found", "Verification execution does not exist")
         return execution
+
+    @router.get(
+        "/verification-executions/{execution_id}/amendment-proposal",
+        response_model=AmendmentProposalResponse,
+    )
+    def get_amendment_proposal(tender_id: UUID, execution_id: UUID):
+        try:
+            with factory()() as session:
+                if TenderRepository(session).get(tender_id) is None:
+                    raise APIError(404, "tender_not_found", "Tender does not exist")
+                execution = VerificationExecutionRepository(session).get(tender_id, execution_id)
+                if execution is None:
+                    raise APIError(
+                        404, "verification_not_found", "Verification execution does not exist"
+                    )
+                inputs = execution.verification.inputs
+                if (
+                    inputs.document_kind != DocumentKind.AMENDMENT
+                    or inputs.candidate.collection != "proposals"
+                ):
+                    raise APIError(
+                        409,
+                        "amendment_proposal_required",
+                        "Verification execution is not an amendment proposal",
+                    )
+                source = SourceDocumentRepository(session).get(tender_id, inputs.source_document_id)
+                if (
+                    source is None
+                    or source.kind != DocumentKind.AMENDMENT
+                    or source.content_sha256 != inputs.source_sha256
+                ):
+                    raise APIError(
+                        409,
+                        "amendment_proposal_unavailable",
+                        "Amendment proposal provenance is unavailable",
+                    )
+                proposal = load_amendment_proposal(session, source, inputs)
+                return AmendmentProposalResponse(
+                    verification_execution_id=execution.id,
+                    tender_id=tender_id,
+                    source_document_id=source.id,
+                    source_sha256=source.content_sha256,
+                    verification_inputs=inputs,
+                    proposal=proposal,
+                    proposal_sha256=proposal_fingerprint(proposal),
+                )
+        except APIError:
+            raise
+        except PersistedDataIntegrityError:
+            logger.exception("Persisted data integrity failure")
+            raise
+        except OperationResolutionError as exc:
+            raise APIError(
+                409,
+                "amendment_proposal_unavailable",
+                "Amendment proposal provenance is unavailable",
+            ) from exc
+        except SQLAlchemyError as exc:
+            logger.exception("Amendment proposal retrieval failed")
+            raise APIError(
+                503, "persistence_unavailable", "Could not retrieve amendment proposal"
+            ) from exc
+
+    @router.get(
+        "/verification-executions/{execution_id}/amendment-application",
+        response_model=AmendmentApplicationResponse,
+    )
+    def get_amendment_application(tender_id: UUID, execution_id: UUID):
+        try:
+            with factory()() as session:
+                if TenderRepository(session).get(tender_id) is None:
+                    raise APIError(404, "tender_not_found", "Tender does not exist")
+                execution = VerificationExecutionRepository(session).get(tender_id, execution_id)
+                if execution is None:
+                    raise APIError(
+                        404, "verification_not_found", "Verification execution does not exist"
+                    )
+                inputs = execution.verification.inputs
+                if (
+                    inputs.document_kind != DocumentKind.AMENDMENT
+                    or inputs.candidate.collection != "proposals"
+                ):
+                    raise APIError(
+                        409,
+                        "amendment_proposal_required",
+                        "Verification execution is not an amendment proposal",
+                    )
+                source = SourceDocumentRepository(session).get(tender_id, inputs.source_document_id)
+                if (
+                    source is None
+                    or source.kind != DocumentKind.AMENDMENT
+                    or source.content_sha256 != inputs.source_sha256
+                ):
+                    raise APIError(
+                        409,
+                        "amendment_proposal_unavailable",
+                        "Amendment proposal provenance is unavailable",
+                    )
+                try:
+                    load_amendment_proposal(session, source, inputs)
+                except OperationResolutionError as exc:
+                    raise APIError(
+                        409,
+                        "amendment_proposal_unavailable",
+                        "Amendment proposal provenance is unavailable",
+                    ) from exc
+                lookup = AmendmentRepository(session).proposal_applications(tender_id, inputs)
+                if lookup.status == "ambiguous":
+                    return AmendmentApplicationResponse(
+                        verification_execution_id=execution.id,
+                        status="ambiguous",
+                        reason_code="application_identity_ambiguous",
+                        applications=None,
+                    )
+                return AmendmentApplicationResponse(
+                    verification_execution_id=execution.id,
+                    status=lookup.status,
+                    reason_code=None,
+                    applications=tuple(
+                        AppliedAmendmentItem(
+                            operation_id=item.change.operation_id,
+                            decision_id=item.decision.id,
+                            verification_execution_id=item.decision.verification_execution_id,
+                            operation_kind=item.change.kind,
+                            requirement_id=item.change.requirement_id,
+                            change_id=item.change.id,
+                            resulting_state=StateReference(
+                                id=item.state_id,
+                                version=item.state_version,
+                                as_of_order=item.state_as_of_order,
+                            ),
+                            superseded_review_decision_ids=(
+                                item.decision.supersedes_review_decision_ids
+                            ),
+                        )
+                        for item in lookup.applications
+                    ),
+                )
+        except APIError:
+            raise
+        except PersistedDataIntegrityError:
+            logger.exception("Persisted data integrity failure")
+            raise
+        except SQLAlchemyError as exc:
+            logger.exception("Amendment application retrieval failed")
+            raise APIError(
+                503, "persistence_unavailable", "Could not retrieve amendment application"
+            ) from exc
+
+    @router.get(
+        "/verification-executions/{execution_id}/amendment-blockers",
+        response_model=AmendmentBlockersResponse,
+    )
+    def get_amendment_blockers(tender_id: UUID, execution_id: UUID):
+        try:
+            with factory()() as session:
+                if TenderRepository(session).get(tender_id) is None:
+                    raise APIError(404, "tender_not_found", "Tender does not exist")
+                execution = VerificationExecutionRepository(session).get(tender_id, execution_id)
+                if execution is None:
+                    raise APIError(
+                        404, "verification_not_found", "Verification execution does not exist"
+                    )
+                inputs = execution.verification.inputs
+                if (
+                    inputs.document_kind != DocumentKind.AMENDMENT
+                    or inputs.candidate.collection != "proposals"
+                ):
+                    raise APIError(
+                        409,
+                        "amendment_proposal_required",
+                        "Verification execution is not an amendment proposal",
+                    )
+                decisions = ReviewDecisionRepository(session)
+                try:
+                    blocker_ids = decisions.effective_amendment_blockers(tender_id, inputs)
+                except PersistedDataIntegrityError:
+                    raise
+                except RepositoryIntegrityError:
+                    return AmendmentBlockersResponse(
+                        verification_execution_id=execution_id,
+                        status="ambiguous",
+                        blocking_decision_ids=None,
+                        blocking_decisions=None,
+                        reason_code="review_history_ambiguous",
+                    )
+                hydrated = tuple(decisions.get(tender_id, item) for item in blocker_ids)
+                if any(item is None for item in hydrated):
+                    raise PersistedDataIntegrityError("Blocking review decision is missing")
+                return AmendmentBlockersResponse(
+                    verification_execution_id=execution.id,
+                    status="blocked" if blocker_ids else "clear",
+                    blocking_decision_ids=blocker_ids,
+                    blocking_decisions=tuple(
+                        ReviewDecisionResponse(
+                            id=item.id,
+                            tender_id=item.tender_id,
+                            source_document_id=item.source_document_id,
+                            verification_execution_id=item.verification_execution_id,
+                            decision=item.decision,
+                        )
+                        for item in hydrated
+                    ),
+                )
+        except APIError:
+            raise
+        except PersistedDataIntegrityError:
+            logger.exception("Persisted data integrity failure")
+            raise
+        except SQLAlchemyError as exc:
+            logger.exception("Amendment blocker retrieval failed")
+            raise APIError(
+                503, "persistence_unavailable", "Could not retrieve amendment blockers"
+            ) from exc
+
+    @router.get(
+        "/verification-executions/{execution_id}/effective-decision",
+        response_model=EffectiveDecisionResponse,
+    )
+    def get_effective_decision(tender_id: UUID, execution_id: UUID):
+        try:
+            with factory()() as session:
+                if TenderRepository(session).get(tender_id) is None:
+                    raise APIError(404, "tender_not_found", "Tender does not exist")
+                execution = VerificationExecutionRepository(session).get(tender_id, execution_id)
+                if execution is None:
+                    raise APIError(
+                        404, "verification_not_found", "Verification execution does not exist"
+                    )
+                status, item = ReviewDecisionRepository(session).effective_decision(
+                    tender_id, execution_id
+                )
+                return EffectiveDecisionResponse(
+                    verification_execution_id=execution_id,
+                    status=status,
+                    decision=(
+                        ReviewDecisionResponse(
+                            id=item.id,
+                            tender_id=item.tender_id,
+                            source_document_id=item.source_document_id,
+                            verification_execution_id=item.verification_execution_id,
+                            decision=item.decision,
+                        )
+                        if item
+                        else None
+                    ),
+                )
+        except APIError:
+            raise
+        except PersistedDataIntegrityError:
+            logger.exception("Persisted data integrity failure")
+            raise
+        except SQLAlchemyError as exc:
+            logger.exception("Effective review decision retrieval failed")
+            raise APIError(
+                503, "persistence_unavailable", "Could not retrieve effective review decision"
+            ) from exc
 
     @router.post(
         "/verification-executions/{execution_id}/decisions",
@@ -430,7 +790,7 @@ def create_reconciliation_router(settings) -> APIRouter:
 
     @router.post(
         "/amendments/resolve",
-        response_model=OperationResolution,
+        response_model=ResolveOperationResponse,
         openapi_extra=_request_body_schema(ResolveOperationRequest),
     )
     def resolve_operation(tender_id: UUID, body: ResolveOperationRequest = _RESOLVE_BODY):
@@ -453,11 +813,19 @@ def create_reconciliation_router(settings) -> APIRouter:
                 )
                 if len(sources) != len(body.source_document_ids):
                     raise APIError(404, "source_not_found", "A selected source does not exist")
-                return resolve_amendment_operation(
+                resolution = resolve_amendment_operation(
                     session,
                     decision=body.decision,
                     prior_state=state,
                     sources=sources,
+                )
+                preconditions = (
+                    build_application_preconditions(session, state, resolution.accepted)
+                    if resolution.accepted is not None
+                    else None
+                )
+                return ResolveOperationResponse.model_validate(
+                    resolution.model_dump(mode="python") | {"preconditions": preconditions}
                 )
         except APIError:
             raise

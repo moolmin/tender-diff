@@ -2,6 +2,17 @@
 
 The document API exposes validated PDF ingestion, parsing, history, and verified artifact retrieval. Upload and parsing are separate operations: uploading a document never starts parsing. The API is disabled unless explicitly enabled.
 
+`GET /api/documents/{document_id}/content` returns the registered source as inline
+`application/pdf` only after verifying its stored bytes against `content_sha256`. It is a
+bounded, in-memory read (maximum 25 MiB), with `X-Content-Type-Options: nosniff` and
+`Cache-Control: no-store`; it does not support Range requests or caching. A missing blob returns
+`409 source_unavailable`; altered, truncated, extended, or oversized content returns
+`409 source_integrity_failed`. Unknown documents return `404 document_not_found`, invalid UUIDs
+return `422 validation_error`, and storage failures return sanitized `500 storage_failure`.
+The route uses the same loopback Host/client boundary as other document endpoints and shares
+the process-local capacity gate with upload and processing operations; overload returns
+`503 processing_capacity_exhausted`. `HEAD` is unsupported.
+
 ## Start a local instance
 
 Copy the example environment file if needed, set local PostgreSQL credentials in `.env`, and start the database:
@@ -12,31 +23,32 @@ make db-up
 make db-migrate
 ```
 
-Create or reuse a local test tender:
+Start the API after creating the local database and storage directory:
 
 ```sh
-cd apps/api
-uv run --locked python - <<'PY'
-from datetime import UTC, datetime
-from uuid import UUID
-
-from app.db.repositories import TenderRepository
-from app.db.session import get_session_factory
-from app.domain.models import Tender
-
-tender_id = UUID("00000000-0000-4000-8000-000000000056")
-with get_session_factory().begin() as session:
-    if TenderRepository(session).get(tender_id) is None:
-        TenderRepository(session).add(
-            Tender(id=tender_id, title="Local API test tender", created_at=datetime.now(UTC))
-        )
-print(tender_id)
-PY
-cd ../..
 mkdir -p .local/document-storage
 export DOCUMENT_API_ENABLED=true
 export DOCUMENT_STORAGE_ROOT="$(pwd)/.local/document-storage"
 make dev-api
+```
+
+`POST /api/tenders` accepts strict JSON `{"title":"...","buyer":"..."}` and returns `201`
+with `{id,title,buyer,created_at}`. The server assigns the UUID and UTC timestamp. Title is
+1–500 characters and buyer is optional up to 500 characters; neither may be whitespace-only,
+and accepted strings are stored as submitted. `GET /api/tenders?limit=20&offset=0` returns the
+newest first (timestamp, then UUID), with limit 1–100 and offset ≥0. `GET /api/tenders/{id}`
+returns one tender or `404 tender_not_found`. Invalid bodies and query/path values return
+`422 validation_error`; database failures return `503 persistence_unavailable`.
+
+The local access boundary covers the exact collection path `/api/tenders`, its trailing-slash
+form, and nested tender paths before routing or slash redirects.
+
+After the server is running, create a tender in another terminal and use its returned ID:
+
+```sh
+export TENDER_ID="$(curl --fail-with-body -sS -X POST http://127.0.0.1:8000/api/tenders \
+  -H 'content-type: application/json' -d '{"title":"Local API test tender"}' \
+  | python3 -c 'import json,sys; print(json.load(sys.stdin)["id"])')"
 ```
 
 `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, and `DB_PASSWORD` are read from `.env`. The API activation and storage root are exported for this server process; the storage root must remain under application control. Swagger UI is at [http://127.0.0.1:8000/docs](http://127.0.0.1:8000/docs), and OpenAPI is at [http://127.0.0.1:8000/openapi.json](http://127.0.0.1:8000/openapi.json).
@@ -50,7 +62,7 @@ Upload an original PDF:
 ```sh
 document_id=$(curl --fail-with-body -sS \
   -F 'file=@original.pdf;type=application/pdf' -F 'kind=original' \
-  http://127.0.0.1:8000/api/tenders/00000000-0000-4000-8000-000000000056/documents \
+  "http://127.0.0.1:8000/api/tenders/${TENDER_ID}/documents" \
   | python3 -c 'import json,sys; print(json.load(sys.stdin)["id"])')
 curl --fail-with-body -sS -X POST \
   "http://127.0.0.1:8000/api/documents/${document_id}/parse-runs"
@@ -61,7 +73,7 @@ Upload an amendment with its explicit order:
 ```sh
 curl -F 'file=@amendment-1.pdf;type=application/pdf' -F 'kind=amendment' \
   -F 'amendment_order=1' \
-  http://127.0.0.1:8000/api/tenders/00000000-0000-4000-8000-000000000056/documents
+  "http://127.0.0.1:8000/api/tenders/${TENDER_ID}/documents"
 ```
 
 An amendment may also be registered without an order and confirmed later with
@@ -117,11 +129,89 @@ Local extraction can incur provider charges and sends the procurement PDF to Ope
 
 ## Verification and reconciliation
 
-With `DOCUMENT_API_ENABLED=true`, the API also exposes trusted-local verification and reconciliation under `/api/tenders/{tender_id}`. Verification accepts a complete `VerificationInputs` object naming the exact source digest, extraction run and artifact digest, candidate path, and parse run/artifact digest when source evidence is resolved. The resulting verification and acceptance policy are stored as an immutable execution. A reviewer decision must name that execution and its decision timestamp and rationale; decision history is append-only and its stable retrieval order does not imply chronology. Reconciliation responses are typed in the OpenAPI schema.
+With `DOCUMENT_API_ENABLED=true`, the API also exposes trusted-local verification and reconciliation under `/api/tenders/{tender_id}`. `GET /evidence?ids=<uuid>&ids=<uuid>` requires 1–100 repeated UUID values; duplicates are collapsed at their first position. It returns stored same-tender evidence in first-request order and `missing_ids` for requested IDs not found within the tender; nonexistent and other-tender IDs are indistinguishable. `GET /verification-executions?extraction_run_id=<uuid>&limit=20&offset=0` accepts an optional extraction run UUID, limit 1–100 (default 20), and nonnegative offset (default 0). It returns history ordered by execution ID ascending. This deterministic order is not chronological because execution rows have no creation timestamp. Both endpoints are read-only and are not subject to the processing capacity gate; database failures return sanitized `503 persistence_unavailable` errors. Verification accepts a complete `VerificationInputs` object naming the exact source digest, extraction run and artifact digest, candidate path, and parse run/artifact digest when source evidence is resolved. The resulting verification and acceptance policy are stored as an immutable execution. A reviewer decision must name that execution and its decision timestamp and rationale; decision history is append-only and its stable retrieval order does not imply chronology. Reconciliation responses are typed in the OpenAPI schema.
 
 `POST /baseline` requires a `BaselineRequest` with an explicit original source/artifact and accepted candidate decisions. Conflicting baseline claims are recorded and returned for review with stable conflict identities. Resolve each conflict through `POST /conflicts/{conflict_id}/decisions`; then retry the same baseline request with the exact returned identities in `conflict_ids`. The service accepts only individually reviewed selections and preserves unresolved claims. `POST /amendments/resolve` requires the exact prior state, selected source IDs, and a review decision snapshot; it returns a deterministic resolution without applying it. `POST /amendments/apply` requires the exact prior state reference, amendment review decision snapshots, and operation preconditions; it uses the locked, atomic application service. `GET /state`, `/history`, `/conflicts`, `/issues`, and `/coverage` expose tender-scoped state and review information. Coverage currently reports `unknown` with `explicit_processing_selection_required` because no persisted source-processing selection can prove completeness. No latest run, amendment order, current state for a write, or conflict winner is inferred. An amendment registered without an order can be assigned one later with [`PUT /api/tenders/{tender_id}/documents/{document_id}/amendment-order`](#upload-and-process).
 
 An effective stored `reject` or `defer` for the same tender and exact verification inputs blocks inline acceptance. A reviewer may explicitly supersede the effective blocking decision IDs by supplying the `supersedes_review_decision_ids` field, sorted by UUID value, on each accepted decision in `/amendments/apply`; `/amendments/resolve` never fills this field. Missing or stale IDs return HTTP 409 with `review_decision_blocks_acceptance` or `review_supersession_mismatch`; references with no local blocker return `review_supersession_unnecessary`. Ambiguous legacy histories return `review_history_ambiguous`; corrupt stored decisions return HTTP 500. Supersession applies only to that application and leaves append-only review history intact.
+
+### Amendment proposal, blockers, and server-built preconditions
+
+The server owns every fingerprint. Clients pass the values below verbatim and never compute them.
+
+- `GET /verification-executions/{execution_id}/amendment-proposal` returns, for an amendment proposal execution:
+  - `verification_execution_id`, `tender_id`, `source_document_id`, `source_sha256`;
+  - the execution's exact `verification_inputs`;
+  - the stored `proposal`;
+  - `proposal_sha256`, computed by the canonical `proposal_fingerprint`.
+
+  The proposal is loaded through the same digest-checked path that resolve uses. A review decision submits `proposal_sha256` unchanged. It is fixed for an execution, because extraction artifacts are immutable.
+- `GET /verification-executions/{execution_id}/amendment-blockers` returns the effective blockers that `/amendments/apply` would currently enforce for that execution's exact verification inputs, across every execution of the same tender that shares them:
+  - `clear`: an empty `blocking_decision_ids` list.
+  - `blocked`: decision IDs sorted by UUID, with the stored decisions in `blocking_decisions` in the same order.
+  - `ambiguous`: `reason_code: "review_history_ambiguous"` and `null` lists; apply fails closed.
+
+  The result is informational and can become stale. Apply recomputes the blockers inside its locked transaction, and a changed set returns `review_supersession_mismatch` without changing state.
+- `GET /verification-executions/{execution_id}/effective-decision` returns `verification_execution_id`, `status` (`none`, `effective`, or `ambiguous`), and the effective decision or `null`. It uses the greatest non-null decision order; legacy missing ordering or tied greatest orders are reported as ambiguous. This informational read is stricter than baseline acceptance, which ignores legacy null-order rows. Missing tenders and executions return 404, and persistence outages return 503.
+- `POST /amendments/resolve` additionally returns `preconditions`, which is non-null only when `status` is `resolved`. It holds the `ApplicationPreconditions` built from the validated prior state:
+  - the operation ID, version, and fingerprint;
+  - the source identity;
+  - for an update or removal, the target's persisted `revision_id` and `current_value_sha256`;
+  - for an addition, a `null` target.
+
+  Preconditions belong to that exact decision and prior state. Any state change or decision edit requires a new resolve. A decision that supersedes blockers resolves to operation version `3`, so supersession must be included before resolving.
+
+None of these values authorize anything. Apply-time validation against authoritative state is unchanged. Resending an identical apply body for a decision that was already applied returns `already_applied` without a `resulting_state`.
+
+### Proposal application identity and status
+
+A new decision ID mints a new operation ID, so decision replay alone cannot stop a second application of the same proposal. `/amendments/apply` therefore also checks the **logical proposal identity**:
+
+- tender;
+- amendment `source_document_id` and `source_sha256`;
+- `extraction_run_id` and `extraction_artifact_sha256`;
+- the `proposals` candidate index.
+
+Every field comes from the persisted acceptance decision snapshot, so no migration is needed. The identity deliberately excludes:
+
+- the decision ID;
+- the verification execution;
+- the evidence index;
+- the parse run;
+- state, values, and text.
+
+So another execution of the same proposal, for example one with identical inputs or one re-verified against a different parse run, maps to the same identity. A different proposal index in the same run, or another amendment, remains a distinct operation even when the text is identical.
+
+Inside its tender lock, before resolving or recording anything, apply returns HTTP 409 `ApplicationBatchResult` with `status: "conflict"` and no `operation_ids` when:
+
+- `proposal_already_applied`: the same identity was already applied by another decision. The response does not present the new decision as the one that succeeded.
+- `application_identity_ambiguous`: an operation from the same amendment source was applied from a *different* extraction run. No content matching decides whether a re-extracted proposal is the same one, so the request fails closed. Proposals of the run that was already used remain applicable.
+
+Exact replay of an applied decision keeps returning `already_applied`. A blocked request writes nothing.
+
+`GET /verification-executions/{execution_id}/amendment-application` reports the persisted status for an amendment proposal execution:
+
+- `not_applied`: `applications: []`.
+- `applied`: one entry per persisted application of that identity, ordered by resulting state version. Each entry has:
+  - `operation_id`, `decision_id`, the applying `verification_execution_id`, `operation_kind`, `requirement_id`, and `change_id`;
+  - `resulting_state`;
+  - `superseded_review_decision_ids`.
+
+  Applications recorded before this check existed are listed as they are, not deduplicated.
+- `ambiguous`: `reason_code: "application_identity_ambiguous"` and `applications: null`.
+
+The endpoint is informational and read-only. It records no decision, runs no provider, is outside the capacity gate, and uses the same tender isolation, trusted-local boundary, and error codes as the endpoints above. A malformed or inconsistent stored acceptance returns a sanitized HTTP 500. Apply enforces the identity independently under its lock; a prior read is never required for correctness.
+
+The proposal, blockers, application-status, and resolve endpoints are read-only and outside the processing capacity gate. Their errors are:
+
+| Status | Code | When |
+|---|---|---|
+| 404 | `tender_not_found` | The tender does not exist. |
+| 404 | `verification_not_found` | The execution does not exist, including another tender's execution. |
+| 409 | `amendment_proposal_required` | The execution is not an amendment `proposals` candidate. |
+| 409 | `amendment_proposal_unavailable` | The proposal's source, run, or artifact checks fail. |
+| 503 | `persistence_unavailable` | A database failure occurred. |
+| 500 | (sanitized) | Persisted integrity failures, such as tampered stored provenance. |
 
 ## Tender analysis
 

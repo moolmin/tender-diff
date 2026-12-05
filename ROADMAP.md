@@ -34,7 +34,7 @@ TenderDiff is developed incrementally, with an emphasis on reliable procurement 
 - [x] Implement application shell
 - [x] Establish reusable UI patterns
 - [x] Refine the inset shell hierarchy and codify responsive design rules
-- [ ] Validate the shell in a browser at desktop and mobile viewports
+- [x] Validate the shell in a browser at desktop and mobile viewports
 
 ### Phase 4 — Domain & Persistence
 
@@ -117,16 +117,20 @@ Derive change intelligence from authoritative tender state, accepted amendment o
 
 ### Phase 8 — Product Experience
 
-- [ ] Implement tender workspace
-- [ ] Integrate backend APIs
-- [ ] Display current tender state
-- [ ] Implement amendment timeline
-- [ ] Implement evidence inspector
-- [ ] Display verification outcomes, unresolved changes, and document coverage limitations
-- [ ] Implement human review and conflict resolution workflows
-- [ ] Display evidence-backed change summaries and action items
-- [ ] Handle loading, empty, and error states
-- [ ] Validate critical user workflows and responsive layouts in a browser
+See the [Phase 8 implementation plan](docs/plans/phase-8.md) for the approved architecture, integration gaps, and milestone specifications.
+
+Build a persistent tender workspace over the trusted-local APIs. The backend remains authoritative for verification, reconciliation, tender state, fingerprints, and analysis; the frontend presents extraction candidates, verification outcomes, review decisions, proposed and applied changes, and derived analysis as distinct concepts and never reconstructs state. Milestones: 8.1 tender management and workspace shell; 8.2 document registration and processing; 8.3 verification outcomes and evidence inspector; 8.4 original review, conflicts, and baseline; 8.5 current state and revision history; 8.6 amendment reconciliation; 8.7 changes and analysis; 8.8 workspace overview and product validation. Accepted milestones: 8.1, 8.2 (the source PDF contract, G3, shipped), 8.3 (evidence lookup, G2, and verification execution listing, G4, shipped), 8.4 (original-document review decisions, baseline conflicts, unresolved issues, unknown coverage, and one-shot baseline establishment over the existing contracts), 8.5 (current state, read-only revision history, and persisted evidence inspection through G2), and 8.6 (amendment reconciliation with explicit supersession and application; server-owned fingerprints, G5, and the amendment-blockers read shipped. A blocking duplicate-application defect after uncertain outcomes, found after the first 8.6 commit, was fixed in a human-authorized fifth repair round. A separately authorized integrity follow-up closed the remaining gap where a new decision ID could apply an already-applied proposal again: apply now enforces a logical proposal identity under its lock, refuses a different extraction run of an amendment with applications as ambiguous, and a read-only application-status endpoint drives the reconciliation UI), and 8.7 (applied changes and derived analysis for an explicit, URL-owned snapshot pair over the existing read-only analysis contract, with evidence-linked findings, labelled derived summaries and actions, and shared persisted-evidence inspection). 8.8 (accepted in three authorized stages: Stage A completed amendment reject/defer (D-B), explicit category approval over the existing metadata contracts (D-C), an effective-decision read, the application-identity digest guard, invalid-response handling, and paged lists (see the plan). Stage B completed the Tenders list as the global entry point, the Tender Overview over existing reads, shadcn Select and Checkbox replacements, and accessibility, applied-panel, and 375px responsive fixes; Stage C added the dev-only D4 lifecycle fixture, fixed the V18 test flake, and validated the full lifecycle in a browser). Phase 8 is complete.
+
+- [x] Implement tender workspace
+- [x] Integrate backend APIs, adding only the minimal tender, source document, evidence, verification listing, and server-owned fingerprint contracts the workspace requires
+- [x] Display current tender state
+- [x] Implement amendment timeline
+- [x] Implement evidence inspector
+- [x] Display verification outcomes, unresolved changes, and document coverage limitations
+- [x] Implement human review and conflict resolution workflows
+- [x] Display evidence-backed change summaries and action items
+- [x] Handle loading, empty, and error states
+- [x] Validate critical user workflows and responsive layouts in a browser
 
 ### Phase 9 — Evaluation & Reliability
 

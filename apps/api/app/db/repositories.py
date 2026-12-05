@@ -92,6 +92,21 @@ class MissingTenderError(ValueError):
     """A source document references a tender that does not exist."""
 
 
+@dataclass(frozen=True)
+class ProposalApplication:
+    decision: Any
+    change: ChangeRecordORM
+    state_id: UUID
+    state_version: int
+    state_as_of_order: int
+
+
+@dataclass(frozen=True)
+class ProposalApplicationLookup:
+    status: str
+    applications: tuple[ProposalApplication, ...]
+
+
 def _value_json(value: ProcurementValue) -> dict[str, Any]:
     return value.model_dump(mode="json")
 
@@ -153,6 +168,15 @@ class TenderRepository:
     def get(self, tender_id: UUID) -> Tender | None:
         row = self.session.get(TenderRecord, tender_id)
         return _tender_domain(row) if row else None
+
+    def list(self, limit: int, offset: int) -> list[Tender]:
+        rows = self.session.scalars(
+            select(TenderRecord)
+            .order_by(TenderRecord.created_at.desc(), TenderRecord.id.desc())
+            .limit(limit)
+            .offset(offset)
+        ).all()
+        return [_tender_domain(row) for row in rows]
 
 
 class SourceDocumentRepository:
@@ -679,6 +703,75 @@ class AmendmentRepository:
         if record is None or record.decision_snapshot != decision.model_dump(mode="json"):
             return None
         return record.operation_id
+
+    def proposal_applications(self, tender_id: UUID, inputs: Any) -> ProposalApplicationLookup:
+        from app.reconciliation.operations import AmendmentReviewDecision
+
+        rows = self.session.execute(
+            select(AmendmentAcceptanceRecord, ChangeRecordORM, TenderStateRecord)
+            .outerjoin(
+                ChangeRecordORM,
+                (ChangeRecordORM.operation_id == AmendmentAcceptanceRecord.operation_id)
+                & (ChangeRecordORM.tender_id == AmendmentAcceptanceRecord.tender_id),
+            )
+            .outerjoin(
+                TenderStateRecord,
+                (TenderStateRecord.id == ChangeRecordORM.to_state_id)
+                & (TenderStateRecord.tender_id == ChangeRecordORM.tender_id),
+            )
+            .where(
+                AmendmentAcceptanceRecord.tender_id == tender_id,
+                AmendmentAcceptanceRecord.source_document_id == inputs.source_document_id,
+            )
+            .order_by(TenderStateRecord.version, TenderStateRecord.as_of_order)
+        ).all()
+        applied = []
+        ambiguous = False
+        for acceptance, change, state in rows:
+            if change is None or state is None:
+                raise PersistedDataIntegrityError("Applied amendment has no resulting change")
+            try:
+                decision = AmendmentReviewDecision.model_validate_json(
+                    json.dumps(acceptance.decision_snapshot)
+                )
+            except ValidationError as exc:
+                raise PersistedDataIntegrityError(
+                    "Persisted amendment acceptance is invalid"
+                ) from exc
+            stored_inputs = decision.verification_inputs
+            if (
+                decision.id != acceptance.decision_id
+                or decision.verification_execution_id != acceptance.verification_execution_id
+                or decision.source_document_id != acceptance.source_document_id
+                or decision.source_sha256 != acceptance.source_sha256
+                or stored_inputs.source_document_id != acceptance.source_document_id
+                or stored_inputs.source_sha256 != acceptance.source_sha256
+            ):
+                raise PersistedDataIntegrityError("Persisted amendment acceptance is inconsistent")
+            # Fail closed if corruption bypasses the composite foreign keys.
+            if inputs.source_sha256 != acceptance.source_sha256:
+                return ProposalApplicationLookup("ambiguous", ())
+            same = (
+                stored_inputs.extraction_run_id == inputs.extraction_run_id
+                and stored_inputs.extraction_artifact_sha256 == inputs.extraction_artifact_sha256
+                and stored_inputs.candidate.collection == "proposals"
+                and inputs.candidate.collection == "proposals"
+                and stored_inputs.candidate.candidate_index == inputs.candidate.candidate_index
+            )
+            if same:
+                applied.append(
+                    ProposalApplication(
+                        decision, change, state.id, state.version, state.as_of_order
+                    )
+                )
+            elif (
+                stored_inputs.extraction_run_id != inputs.extraction_run_id
+                or stored_inputs.extraction_artifact_sha256 != inputs.extraction_artifact_sha256
+            ):
+                ambiguous = True
+        if applied:
+            return ProposalApplicationLookup("applied", tuple(applied))
+        return ProposalApplicationLookup("ambiguous" if ambiguous else "not_applied", ())
 
     def add_acceptance(
         self, operation_id: UUID, tender_id: UUID, decision: Any, operation_sha256: str
@@ -1354,6 +1447,23 @@ class VerificationExecutionRepository:
         )
         return self._domain(row) if row else None
 
+    def list_for_tender(
+        self,
+        tender_id: UUID,
+        *,
+        extraction_run_id: UUID | None = None,
+        limit: int,
+        offset: int,
+    ) -> tuple[PersistedVerificationExecution, ...]:
+        query = select(VerificationExecutionRecord).where(
+            VerificationExecutionRecord.tender_id == tender_id
+        )
+        if extraction_run_id is not None:
+            query = query.where(VerificationExecutionRecord.extraction_run_id == extraction_run_id)
+        # Execution rows have no timestamp, so IDs provide deterministic, not chronological, order.
+        query = query.order_by(VerificationExecutionRecord.id).limit(limit).offset(offset)
+        return tuple(self._domain(row) for row in self.session.scalars(query))
+
     def list_for_inputs(
         self, tender_id: UUID, inputs: VerificationInputs
     ) -> tuple[PersistedVerificationExecution, ...]:
@@ -1521,6 +1631,33 @@ class ReviewDecisionRepository:
             .order_by(ReviewDecisionRecord.decision_order.nulls_first(), ReviewDecisionRecord.id)
         )
         return tuple(self._domain(row) for row in rows)
+
+    def effective_decision(
+        self, tender_id: UUID, verification_execution_id: UUID
+    ) -> tuple[str, PersistedReviewDecision | None]:
+        execution = VerificationExecutionRepository(self.session).get(
+            tender_id, verification_execution_id
+        )
+        if execution is None:
+            return "none", None
+        rows = self.session.scalars(
+            select(ReviewDecisionRecord)
+            .where(
+                ReviewDecisionRecord.tender_id == tender_id,
+                ReviewDecisionRecord.verification_execution_id == verification_execution_id,
+            )
+            .order_by(ReviewDecisionRecord.decision_order.desc().nulls_last())
+        ).all()
+        if not rows:
+            return "none", None
+        # This read fails closed on null orders; baseline acceptance ignores legacy nulls.
+        if any(row.decision_order is None for row in rows):
+            return "ambiguous", None
+        greatest = max(row.decision_order for row in rows)
+        selected = [row for row in rows if row.decision_order == greatest]
+        if len(selected) != 1:
+            return "ambiguous", None
+        return "effective", self._domain(selected[0])
 
     def effective_amendment_blockers(
         self, tender_id: UUID, inputs: VerificationInputs

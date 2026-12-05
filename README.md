@@ -6,7 +6,7 @@ TenderDiff aims to maintain an auditable view of a tender as original procuremen
 
 ## Status
 
-Early development. The Phase 7 backend provides deterministic evidence verification, append-only human review decisions, baseline initialization, explicitly ordered amendment reconciliation (including later confirmation of an unknown amendment order), and authoritative state/history reconstruction. Effective review authorization supports explicit inline supersession. Deterministic change analysis classifies materiality and produces evidence-backed summaries and derived action items. Typed APIs support these workflows for trusted local use. They have no authentication or resource authorization; OCR is assessed but not executed; coverage remains unknown without an explicit processing selection; and no real-world accuracy claims have been established. The web app does not yet integrate these APIs (Phase 8), and real-world evaluation is planned for Phase 9. See [Local document API](docs/document-api.md) for API behavior and the security boundary.
+Early development. The Phase 7 backend provides deterministic evidence verification, append-only human review decisions, baseline initialization, explicitly ordered amendment reconciliation (including later confirmation of an unknown amendment order), and authoritative state/history reconstruction. Effective review authorization supports explicit inline supersession. Deterministic change analysis classifies materiality and produces evidence-backed summaries and derived action items. Typed APIs support these workflows for trusted local use. They have no authentication or resource authorization; OCR is assessed but not executed; coverage remains unknown without an explicit processing selection; and no real-world accuracy claims have been established. The web app (Phase 8) provides a tender workspace over these APIs: tender management, document registration and processing, source PDF access, verification and evidence inspection, original review and baseline, amendment reconciliation, current state and revision history, changes and derived analysis, and a tender overview. Real-world evaluation is planned for Phase 9. See [Local document API](docs/document-api.md) for API behavior and the security boundary.
 
 ## Getting started
 
@@ -51,6 +51,17 @@ Open [http://localhost:5173](http://localhost:5173). The root route redirects to
 
 The API exposes health checks by default; trusted-local document endpoints are disabled unless `DOCUMENT_API_ENABLED=true`. The default health endpoint does not require a database or model API key. To override the browser-facing API base URL or configure local PostgreSQL, copy `.env.example` to `.env` at the repository root. Variables prefixed with `VITE_` are public browser configuration; never place secrets in them. The local Vite proxy is not a production deployment configuration.
 
+### Synthetic lifecycle validation
+
+The dev-only lifecycle fixture creates fictional WM-2027 PDFs and can record setup-only extraction through the real extraction service using `FakeExtractionProvider` (deterministic; no LLM calls). From `apps/api`, with the local `.env` configured:
+
+```sh
+cd apps/api && set -a && . ../../.env && set +a && uv run --locked python scripts/lifecycle_fixture.py pdfs /tmp/wm-2027
+cd apps/api && set -a && . ../../.env && set +a && uv run --locked python scripts/lifecycle_fixture.py extract DOCUMENT_ID original
+```
+
+Replace `DOCUMENT_ID` with the registered source document UUID and use `original`, `amendment-1`, or `amendment-2` for the extraction key. Enable `DOCUMENT_API_ENABLED=true` to use the fixture with the UI. The supported walkthrough is: create a tender → register and parse the original → extract (setup command) → verify, decide, and establish the baseline → defer/supersede/apply amendment 1 with a category → apply amendment 2 → inspect Changes and Analysis. The fixture is not exposed through a product API.
+
 ### PostgreSQL (local development)
 
 Copy `.env.example` to `.env`; its database credentials are for local development only. Start PostgreSQL with `make db-up`, check readiness with `make db-status`, and stop it with `make db-down`. PostgreSQL 18.7 uses the persistent `postgres_data` named volume. Stopping the service preserves data. `docker compose down -v` deletes the local volume and all database data.
@@ -67,14 +78,14 @@ The extraction provider is optional and is not initialized during application st
 | `make format` | Format both apps |
 | `make format-check` | Check formatting |
 | `make typecheck` | Type-check the web app |
-| `make test` | Run backend tests |
+| `make test` | Run frontend (Vitest) and backend (pytest) tests |
 | `make db-up` / `make db-down` / `make db-status` | Start, stop, or inspect local PostgreSQL |
 | `make db-migrate` | Apply reviewed Alembic migrations |
 | `make db-test-prepare` / `make db-test` | Create the isolated local test database and run PostgreSQL integration tests |
 | `make build` | Build the web app |
 | `make check` | Run all validation checks |
 
-Make is a convenience layer. The native commands remain available in each app: `npm run lint`, `npm run format:check`, `npm run typecheck`, and `npm run build` in `apps/web`; `uv run --locked ruff check .`, `uv run --locked ruff format --check .`, and `uv run --locked pytest` in `apps/api`.
+Make is a convenience layer. The native commands remain available in each app: `npm run lint`, `npm run format:check`, `npm run typecheck`, `npm test`, and `npm run build` in `apps/web`; `uv run --locked ruff check .`, `uv run --locked ruff format --check .`, and `uv run --locked pytest` in `apps/api`.
 
 For phase planning and authorized milestone execution, use the [milestone development skill](.agents/skills/milestone-development/SKILL.md) with `ROADMAP.md` and the relevant plan in `docs/plans/`. Optional project-scoped planner, implementer, and reviewer role instructions live in `.codex/agents/`; the supervisor (agent session or human) owns validation, roadmap updates, and explicitly authorized Git checkpoints.
 

@@ -2,15 +2,14 @@
 
 import json
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import replace
 from datetime import UTC, datetime
-from hashlib import sha256
-from threading import Event
+from threading import Barrier, Event
 from time import monotonic
 from uuid import uuid4
 
 import pytest
 from fastapi.encoders import jsonable_encoder
+from fastapi.testclient import TestClient
 from sqlalchemy import func, select, text, update
 from sqlalchemy.orm import Session, sessionmaker
 from test_amendment_ordering_integration import (
@@ -22,6 +21,8 @@ from test_amendment_ordering_integration import (
 from test_analysis_api_integration import _seed_case
 from test_reconciliation_workflow_integration import _tender_write_inventory
 
+from app.api import reconciliation as reconciliation_api
+from app.api.config import DocumentAPISettings
 from app.db.models import (
     AmendmentAcceptanceRecord,
     ReconciliationConflictRecord,
@@ -29,7 +30,6 @@ from app.db.models import (
     ReviewDecisionRecord,
 )
 from app.db.repositories import (
-    ExtractionRunRepository,
     PersistedDataIntegrityError,
     PersistedVerificationExecution,
     ReviewDecisionRepository,
@@ -37,13 +37,11 @@ from app.db.repositories import (
     TenderStateRepository,
     VerificationExecutionRepository,
 )
-from app.extraction.artifacts import canonical_artifact_bytes
-from app.extraction.models import AmendmentDocumentExtraction
+from app.main import create_app
 from app.reconciliation.application import BatchStatus, apply_amendment
 from app.reconciliation.models import ApplicationPreconditions, superseded_operation_fingerprint
 from app.reconciliation.operations import (
     AmendmentReviewDecision,
-    proposal_fingerprint,
     resolve_amendment_operation,
 )
 from app.verification.policy import HumanDecisionKind, HumanReviewDecision
@@ -216,7 +214,10 @@ def test_resolve_endpoint_preserves_empty_and_superseding_authorization_json(
             expected = resolve_amendment_operation(
                 session, decision=decision, prior_state=prior_state, sources=tuple(sources)
             )
-        assert ordinary.json() == jsonable_encoder(expected)
+        assert {
+            key: value for key, value in ordinary.json().items() if key != "preconditions"
+        } == jsonable_encoder(expected)
+        assert ordinary.json()["preconditions"] is not None
         authorization = ordinary.json()["accepted"]["authorization"]
         assert "superseded_review_decision_ids" not in authorization
 
@@ -234,7 +235,10 @@ def test_resolve_endpoint_preserves_empty_and_superseding_authorization_json(
                 prior_state=prior_state,
                 sources=tuple(sources),
             )
-        assert response.json() == jsonable_encoder(expected_superseding)
+        assert {
+            key: value for key, value in response.json().items() if key != "preconditions"
+        } == jsonable_encoder(expected_superseding)
+        assert response.json()["preconditions"]["operation_version"] == "3"
         auth_ids = response.json()["accepted"]["authorization"]["superseded_review_decision_ids"]
         assert auth_ids == [str(blocker_id)]
 
@@ -247,6 +251,12 @@ def test_stale_supersession_fails_but_current_effective_blocker_applies(
     tender, _, _, _, decision, _, execution = _seed_unapplied_amendment(
         monkeypatch, engine, order=1
     )
+    with _client(monkeypatch, engine) as client:
+        initial_blockers = client.get(
+            f"/api/tenders/{tender.id}/verification-executions/{execution.id}/amendment-blockers",
+            headers={"host": "localhost:8000"},
+        )
+    assert initial_blockers.json()["status"] == "clear"
     with Session(engine) as session, session.begin():
         first = _stored_decision(session, tender.id, execution, HumanDecisionKind.REJECT)
         second = _stored_decision(session, tender.id, execution, HumanDecisionKind.DEFER)
@@ -264,6 +274,12 @@ def test_stale_supersession_fails_but_current_effective_blocker_applies(
             preconditions=(precondition,),
         )
     assert mismatch.reason_code == "review_supersession_mismatch"
+    with _client(monkeypatch, engine) as client:
+        refreshed_blockers = client.get(
+            f"/api/tenders/{tender.id}/verification-executions/{execution.id}/amendment-blockers",
+            headers={"host": "localhost:8000"},
+        )
+    assert refreshed_blockers.json()["blocking_decision_ids"] == [str(second)]
     with Session(engine) as session:
         assert _counts(session, tender.id) == before
     current = AmendmentReviewDecision.model_validate_json(
@@ -348,6 +364,27 @@ def test_other_candidate_decision_is_unnecessary_when_accept_has_no_local_blocke
         other_candidate_id = _stored_decision(
             session, data["tender_id"], data["execution"], HumanDecisionKind.REJECT
         )
+    with _client(monkeypatch, engine) as client:
+        blockers = client.get(
+            f"/api/tenders/{data['tender_id']}/verification-executions/"
+            f"{data['decision_two'].verification_execution_id}/amendment-blockers",
+            headers={"host": "localhost:8000"},
+        )
+        decision = data["decision_two"]
+        preview = client.post(
+            f"/api/tenders/{data['tender_id']}/amendments/resolve",
+            headers={"host": "localhost:8000"},
+            json={
+                "prior_state": data["target_two"].model_dump(mode="json"),
+                "source_document_ids": [str(source.id) for source in data["sources"]],
+                "decision": decision.model_dump(mode="json"),
+            },
+        )
+    assert blockers.status_code == 200
+    assert blockers.json()["status"] == "clear"
+    assert preview.status_code == 200
+    assert preview.json()["status"] == "resolved"
+    assert preview.json()["preconditions"]["target"] is None
     decision = _superseding(data["decision_two"], other_candidate_id)
     with Session(engine) as session:
         result = apply_amendment(
@@ -430,6 +467,20 @@ def test_identical_verification_inputs_share_blocker_across_executions(
     with Session(engine) as session, session.begin():
         VerificationExecutionRepository(session).add(second_execution)
         blocker_id = _stored_decision(session, tender.id, execution, HumanDecisionKind.REJECT)
+        second_blocker_id = _stored_decision(
+            session, tender.id, second_execution, HumanDecisionKind.DEFER
+        )
+    with _client(monkeypatch, engine) as client:
+        response = client.get(
+            f"/api/tenders/{tender.id}/verification-executions/{second_execution.id}/"
+            "amendment-blockers",
+            headers={"host": "localhost:8000"},
+        )
+    assert response.status_code == 200
+    assert response.json()["status"] == "blocked"
+    expected_blockers = [str(item) for item in sorted((blocker_id, second_blocker_id))]
+    assert response.json()["blocking_decision_ids"] == expected_blockers
+    assert [item["id"] for item in response.json()["blocking_decisions"]] == expected_blockers
     bound_to_second = AmendmentReviewDecision.model_validate_json(
         json.dumps(
             decision.model_dump(mode="json")
@@ -447,7 +498,7 @@ def test_identical_verification_inputs_share_blocker_across_executions(
             preconditions=(precondition,),
         )
     assert blocked.reason_code == "review_decision_blocks_acceptance"
-    decision = _superseding(bound_to_second, blocker_id)
+    decision = _superseding(bound_to_second, blocker_id, second_blocker_id)
     with Session(engine) as session:
         _, precondition = _ready(session, tender.id, decision)
     with Session(engine) as session:
@@ -459,6 +510,14 @@ def test_identical_verification_inputs_share_blocker_across_executions(
             preconditions=(precondition,),
         )
     assert applied.status == BatchStatus.APPLIED
+    with _client(monkeypatch, engine) as client:
+        historical = client.get(
+            f"/api/tenders/{tender.id}/verification-executions/{second_execution.id}/"
+            "amendment-blockers",
+            headers={"host": "localhost:8000"},
+        )
+    assert historical.status_code == 200
+    assert historical.json()["blocking_decision_ids"] == expected_blockers
 
 
 @pytest.mark.integration
@@ -477,6 +536,19 @@ def test_legacy_unordered_history_is_ambiguous_until_new_ordered_decision(
             .where(ReviewDecisionRecord.id == legacy_id)
             .values(decision_order=None)
         )
+    with _client(monkeypatch, engine) as client:
+        ambiguous = client.get(
+            f"/api/tenders/{tender.id}/verification-executions/{execution.id}/amendment-blockers",
+            headers={"host": "localhost:8000"},
+        )
+    assert ambiguous.status_code == 200
+    assert ambiguous.json() == {
+        "verification_execution_id": str(execution.id),
+        "status": "ambiguous",
+        "reason_code": "review_history_ambiguous",
+        "blocking_decision_ids": None,
+        "blocking_decisions": None,
+    }
     for candidate in (decision, _superseding(decision, legacy_id)):
         with Session(engine) as session:
             _, precondition = _ready(session, tender.id, candidate)
@@ -519,6 +591,19 @@ def test_corrupt_stored_review_decision_surfaces_as_integrity_failure(monkeypatc
             .where(ReviewDecisionRecord.id == stored_id)
             .values(decision={"decision": "not-a-decision"})
         )
+    factory = sessionmaker(engine, class_=Session, expire_on_commit=False)
+    monkeypatch.setattr(reconciliation_api, "get_session_factory", lambda: factory)
+    with TestClient(
+        create_app(DocumentAPISettings(enabled=True)),
+        client=("127.0.0.1", 50000),
+        raise_server_exceptions=False,
+    ) as client:
+        corrupted = client.get(
+            f"/api/tenders/{tender.id}/verification-executions/{execution.id}/amendment-blockers",
+            headers={"host": "localhost:8000"},
+        )
+    assert corrupted.status_code == 500
+    assert corrupted.json() == {"error": {"code": "internal_error", "message": "Request failed"}}
     candidate = _superseding(decision, stored_id)
     with Session(engine) as session:
         _, precondition = _ready(session, tender.id, candidate)
@@ -594,6 +679,37 @@ def test_reapplication_stays_idempotent_after_later_review_decision(monkeypatch,
 
 
 @pytest.mark.integration
+def test_concurrent_identical_amendment_applications_append_one_version(
+    monkeypatch, migrated_schema
+):
+    engine, _ = migrated_schema
+    tender, _, _, _, decision, _, _ = _seed_unapplied_amendment(monkeypatch, engine, order=1)
+    with Session(engine) as session:
+        _, precondition = _ready(session, tender.id, decision)
+    barrier = Barrier(2)
+
+    def apply_once():
+        barrier.wait(timeout=10)
+        with Session(engine) as session:
+            return apply_amendment(
+                session,
+                tender_id=tender.id,
+                expected=decision.prior_state,
+                decisions=(decision,),
+                preconditions=(precondition,),
+            )
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = [pool.submit(apply_once), pool.submit(apply_once)]
+        outcomes = [item.result(timeout=20) for item in results]
+    assert sorted(item.status for item in outcomes) == sorted(
+        (BatchStatus.APPLIED, BatchStatus.ALREADY_APPLIED)
+    )
+    with Session(engine) as session:
+        assert TenderStateRepository(session).get(tender.id).version == 2
+
+
+@pytest.mark.integration
 def test_historical_analysis_is_unchanged_by_later_review_decision(monkeypatch, migrated_schema):
     engine, _ = migrated_schema
     tender, _, baseline, _, decision, run, execution = _seed_unapplied_amendment(
@@ -639,11 +755,13 @@ def test_superseding_metadata_operation_preserves_metadata_and_still_requires_it
     monkeypatch, migrated_schema
 ):
     engine, _ = migrated_schema
-    tender, _, _, requirement, decision, run, execution = _seed_unapplied_amendment(
-        monkeypatch, engine, order=1
-    )
+    data = _seed_case(monkeypatch, engine, apply_first=False, second_update=True)
+    tender_id = data["tender_id"]
+    requirement = data["requirement"]
+    decision = data["decision_one"]
+    execution = data["execution"]
     with Session(engine) as session, session.begin():
-        blocker_id = _stored_decision(session, tender.id, execution, HumanDecisionKind.REJECT)
+        blocker_id = _stored_decision(session, tender_id, execution, HumanDecisionKind.REJECT)
     metadata_decision = AmendmentReviewDecision.model_validate_json(
         json.dumps(
             decision.model_dump(mode="json")
@@ -658,14 +776,14 @@ def test_superseding_metadata_operation_preserves_metadata_and_still_requires_it
         )
     )
     with Session(engine) as session:
-        resolution, precondition = _ready(session, tender.id, metadata_decision)
+        resolution, precondition = _ready(session, tender_id, metadata_decision)
     assert resolution.accepted is not None
     assert resolution.accepted.operation_version == "3"
     assert resolution.accepted.metadata is not None
     with Session(engine) as session:
         applied = apply_amendment(
             session,
-            tender_id=tender.id,
+            tender_id=tender_id,
             expected=metadata_decision.prior_state,
             decisions=(metadata_decision,),
             preconditions=(precondition,),
@@ -673,55 +791,24 @@ def test_superseding_metadata_operation_preserves_metadata_and_still_requires_it
     assert applied.status == BatchStatus.APPLIED
     with Session(engine) as session:
         revisions = TenderStateRepository(session).revision_map(
-            tender.id, applied.resulting_state.id
+            tender_id, applied.resulting_state.id
         )
         revision = session.get(RequirementRevision, revisions[requirement.id])
         assert revision is not None and revision.approved_metadata is not None
-        current = TenderStateRepository(session).get(tender.id)
+        current = TenderStateRepository(session).get(tender_id)
         assert current is not None
-    proposal = AmendmentDocumentExtraction.model_validate_json(
-        canonical_artifact_bytes(run.result_artifact["output"])
-    ).proposals[0]
-    next_proposal = proposal.model_copy(
-        update={
-            "previous_value": "June",
-            "proposed_value": "July",
-        }
-    )
-    artifact = {
-        **run.result_artifact,
-        "output": AmendmentDocumentExtraction(proposals=(next_proposal,)).model_dump(mode="json"),
-    }
-    artifact_bytes = canonical_artifact_bytes(artifact)
-    digest = sha256(artifact_bytes).hexdigest()
-    next_run = replace(
-        run,
-        id=uuid4(),
-        result_artifact=artifact,
-        configuration={
-            **run.configuration,
-            "artifact_sha256": digest,
-            "artifact_size_bytes": len(artifact_bytes),
-        },
-    )
-    next_inputs = execution.verification.inputs.model_copy(
-        update={"extraction_run_id": next_run.id, "extraction_artifact_sha256": digest}
-    )
-    next_execution = PersistedVerificationExecution(
-        id=uuid4(),
-        tender_id=tender.id,
-        verification=execution.verification.model_copy(update={"inputs": next_inputs}),
-        policy=execution.policy.model_copy(update={"inputs": next_inputs}),
-    )
+    with Session(engine) as session:
+        next_execution = VerificationExecutionRepository(session).get(
+            tender_id, data["decision_two"].verification_execution_id
+        )
+        assert next_execution is not None
     with Session(engine) as session, session.begin():
-        ExtractionRunRepository(session).add(next_run)
-        VerificationExecutionRepository(session).add(next_execution)
         second_blocker = _stored_decision(
-            session, tender.id, next_execution, HumanDecisionKind.REJECT
+            session, tender_id, next_execution, HumanDecisionKind.REJECT
         )
     missing_metadata = AmendmentReviewDecision.model_validate_json(
         json.dumps(
-            decision.model_dump(mode="json")
+            data["decision_two"].model_dump(mode="json")
             | {
                 "id": str(uuid4()),
                 "prior_state": {
@@ -729,19 +816,16 @@ def test_superseding_metadata_operation_preserves_metadata_and_still_requires_it
                     "version": current.version,
                     "as_of_order": current.as_of_order,
                 },
-                "verification_execution_id": str(next_execution.id),
-                "verification_inputs": next_inputs.model_dump(mode="json"),
-                "proposal_sha256": proposal_fingerprint(next_proposal),
                 "supersedes_review_decision_ids": [str(second_blocker)],
             }
         )
     )
     with Session(engine) as session:
-        _, missing_metadata_precondition = _ready(session, tender.id, missing_metadata)
+        _, missing_metadata_precondition = _ready(session, tender_id, missing_metadata)
     with Session(engine) as session:
         result = apply_amendment(
             session,
-            tender_id=tender.id,
+            tender_id=tender_id,
             expected=missing_metadata.prior_state,
             decisions=(missing_metadata,),
             preconditions=(missing_metadata_precondition,),
@@ -787,78 +871,27 @@ def test_mixed_authorization_batch_writes_nothing_when_one_item_is_blocked(
     monkeypatch, migrated_schema
 ):
     engine, _ = migrated_schema
-    data = _seed_case(monkeypatch, engine)
-    first_proposal, second_proposal = AmendmentDocumentExtraction.model_validate_json(
-        canonical_artifact_bytes(data["run"].result_artifact["output"])
-    ).proposals
-    first_proposal = first_proposal.model_copy(
-        update={
-            "previous_value": "June",
-            "proposed_value": "July",
-        }
-    )
-    artifact = {
-        **data["run"].result_artifact,
-        "output": AmendmentDocumentExtraction(
-            proposals=(first_proposal, second_proposal)
-        ).model_dump(mode="json"),
-    }
-    artifact_bytes = canonical_artifact_bytes(artifact)
-    artifact_digest = sha256(artifact_bytes).hexdigest()
-    changed_run = replace(
-        data["run"],
-        id=uuid4(),
-        result_artifact=artifact,
-        configuration={
-            **data["run"].configuration,
-            "artifact_sha256": artifact_digest,
-            "artifact_size_bytes": len(artifact_bytes),
-        },
-    )
-    inputs = data["execution"].verification.inputs.model_copy(
-        update={
-            "extraction_run_id": changed_run.id,
-            "extraction_artifact_sha256": artifact_digest,
-        }
-    )
-    changed_execution = PersistedVerificationExecution(
-        id=uuid4(),
-        tender_id=data["tender_id"],
-        verification=data["execution"].verification.model_copy(update={"inputs": inputs}),
-        policy=data["execution"].policy.model_copy(update={"inputs": inputs}),
-    )
+    data = _seed_case(monkeypatch, engine, apply_first=False)
     with Session(engine) as session, session.begin():
-        ExtractionRunRepository(session).add(changed_run)
-        VerificationExecutionRepository(session).add(changed_execution)
-        blocked_execution = VerificationExecutionRepository(session).get(
-            data["tender_id"], data["decision_two"].verification_execution_id
+        _stored_decision(
+            session,
+            data["tender_id"],
+            VerificationExecutionRepository(session).get(
+                data["tender_id"], data["decision_two"].verification_execution_id
+            ),
+            HumanDecisionKind.REJECT,
         )
-        assert blocked_execution is not None
-        _stored_decision(session, data["tender_id"], blocked_execution, HumanDecisionKind.REJECT)
-    decision_one = AmendmentReviewDecision.model_validate_json(
-        json.dumps(
-            data["decision_two"].model_dump(mode="json")
-            | {
-                "id": str(uuid4()),
-                "verification_execution_id": str(changed_execution.id),
-                "verification_inputs": inputs.model_dump(mode="json"),
-                "proposal_sha256": proposal_fingerprint(first_proposal),
-                "selected_target_id": str(data["requirement"].id),
-                "approved_addition_name": None,
-            }
-        )
-    )
     with Session(engine) as session:
         before = _tender_write_inventory(session, data["tender_id"])
     with Session(engine) as session:
         result = apply_amendment(
             session,
             tender_id=data["tender_id"],
-            expected=data["target_two"],
-            decisions=(decision_one, data["decision_two"]),
+            expected=data["decision_one"].prior_state,
+            decisions=(data["decision_one"], data["decision_two"]),
             preconditions=(),
         )
-    assert result.status == BatchStatus.CONFLICT
+    assert result.status == BatchStatus.CONFLICT, result.reason_code
     assert result.reason_code == "review_decision_blocks_acceptance"
     with Session(engine) as session:
         assert _tender_write_inventory(session, data["tender_id"]) == before

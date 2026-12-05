@@ -11,7 +11,14 @@
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as EvaluationsRouteImport } from './routes/evaluations'
-import { Route as TendersRouteImport } from './routes/tenders'
+import { Route as TendersIndexRouteImport } from './routes/tenders.index'
+import { Route as TendersTenderIdRouteImport } from './routes/tenders.$tenderId'
+import { Route as TendersTenderIdIndexRouteImport } from './routes/tenders.$tenderId.index'
+import { Route as TendersTenderIdAnalysisRouteImport } from './routes/tenders.$tenderId.analysis'
+import { Route as TendersTenderIdChangesRouteImport } from './routes/tenders.$tenderId.changes'
+import { Route as TendersTenderIdCurrentStateRouteImport } from './routes/tenders.$tenderId.current-state'
+import { Route as TendersTenderIdDocumentsRouteImport } from './routes/tenders.$tenderId.documents'
+import { Route as TendersTenderIdReviewRouteImport } from './routes/tenders.$tenderId.review'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
@@ -23,40 +30,128 @@ const EvaluationsRoute = EvaluationsRouteImport.update({
   path: '/evaluations',
   getParentRoute: () => rootRouteImport,
 } as any)
-const TendersRoute = TendersRouteImport.update({
-  id: '/tenders',
-  path: '/tenders',
+const TendersIndexRoute = TendersIndexRouteImport.update({
+  id: '/tenders/',
+  path: '/tenders/',
   getParentRoute: () => rootRouteImport,
+} as any)
+const TendersTenderIdRoute = TendersTenderIdRouteImport.update({
+  id: '/tenders/$tenderId',
+  path: '/tenders/$tenderId',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const TendersTenderIdIndexRoute = TendersTenderIdIndexRouteImport.update({
+  id: '/',
+  path: '/',
+  getParentRoute: () => TendersTenderIdRoute,
+} as any)
+const TendersTenderIdAnalysisRoute = TendersTenderIdAnalysisRouteImport.update({
+  id: '/analysis',
+  path: '/analysis',
+  getParentRoute: () => TendersTenderIdRoute,
+} as any)
+const TendersTenderIdChangesRoute = TendersTenderIdChangesRouteImport.update({
+  id: '/changes',
+  path: '/changes',
+  getParentRoute: () => TendersTenderIdRoute,
+} as any)
+const TendersTenderIdCurrentStateRoute =
+  TendersTenderIdCurrentStateRouteImport.update({
+    id: '/current-state',
+    path: '/current-state',
+    getParentRoute: () => TendersTenderIdRoute,
+  } as any)
+const TendersTenderIdDocumentsRoute =
+  TendersTenderIdDocumentsRouteImport.update({
+    id: '/documents',
+    path: '/documents',
+    getParentRoute: () => TendersTenderIdRoute,
+  } as any)
+const TendersTenderIdReviewRoute = TendersTenderIdReviewRouteImport.update({
+  id: '/review',
+  path: '/review',
+  getParentRoute: () => TendersTenderIdRoute,
 } as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/evaluations': typeof EvaluationsRoute
-  '/tenders': typeof TendersRoute
+  '/tenders/$tenderId': typeof TendersTenderIdRouteWithChildren
+  '/tenders/': typeof TendersIndexRoute
+  '/tenders/$tenderId/analysis': typeof TendersTenderIdAnalysisRoute
+  '/tenders/$tenderId/changes': typeof TendersTenderIdChangesRoute
+  '/tenders/$tenderId/current-state': typeof TendersTenderIdCurrentStateRoute
+  '/tenders/$tenderId/documents': typeof TendersTenderIdDocumentsRoute
+  '/tenders/$tenderId/review': typeof TendersTenderIdReviewRoute
+  '/tenders/$tenderId/': typeof TendersTenderIdIndexRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/evaluations': typeof EvaluationsRoute
-  '/tenders': typeof TendersRoute
+  '/tenders': typeof TendersIndexRoute
+  '/tenders/$tenderId/analysis': typeof TendersTenderIdAnalysisRoute
+  '/tenders/$tenderId/changes': typeof TendersTenderIdChangesRoute
+  '/tenders/$tenderId/current-state': typeof TendersTenderIdCurrentStateRoute
+  '/tenders/$tenderId/documents': typeof TendersTenderIdDocumentsRoute
+  '/tenders/$tenderId/review': typeof TendersTenderIdReviewRoute
+  '/tenders/$tenderId': typeof TendersTenderIdIndexRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
   '/evaluations': typeof EvaluationsRoute
-  '/tenders': typeof TendersRoute
+  '/tenders/$tenderId': typeof TendersTenderIdRouteWithChildren
+  '/tenders/': typeof TendersIndexRoute
+  '/tenders/$tenderId/analysis': typeof TendersTenderIdAnalysisRoute
+  '/tenders/$tenderId/changes': typeof TendersTenderIdChangesRoute
+  '/tenders/$tenderId/current-state': typeof TendersTenderIdCurrentStateRoute
+  '/tenders/$tenderId/documents': typeof TendersTenderIdDocumentsRoute
+  '/tenders/$tenderId/review': typeof TendersTenderIdReviewRoute
+  '/tenders/$tenderId/': typeof TendersTenderIdIndexRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
-  fullPaths: '/' | '/evaluations' | '/tenders'
+  fullPaths:
+    | '/'
+    | '/evaluations'
+    | '/tenders/$tenderId'
+    | '/tenders/'
+    | '/tenders/$tenderId/analysis'
+    | '/tenders/$tenderId/changes'
+    | '/tenders/$tenderId/current-state'
+    | '/tenders/$tenderId/documents'
+    | '/tenders/$tenderId/review'
+    | '/tenders/$tenderId/'
   fileRoutesByTo: FileRoutesByTo
-  to: '/' | '/evaluations' | '/tenders'
-  id: '__root__' | '/' | '/evaluations' | '/tenders'
+  to:
+    | '/'
+    | '/evaluations'
+    | '/tenders'
+    | '/tenders/$tenderId/analysis'
+    | '/tenders/$tenderId/changes'
+    | '/tenders/$tenderId/current-state'
+    | '/tenders/$tenderId/documents'
+    | '/tenders/$tenderId/review'
+    | '/tenders/$tenderId'
+  id:
+    | '__root__'
+    | '/'
+    | '/evaluations'
+    | '/tenders/$tenderId'
+    | '/tenders/'
+    | '/tenders/$tenderId/analysis'
+    | '/tenders/$tenderId/changes'
+    | '/tenders/$tenderId/current-state'
+    | '/tenders/$tenderId/documents'
+    | '/tenders/$tenderId/review'
+    | '/tenders/$tenderId/'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
   EvaluationsRoute: typeof EvaluationsRoute
-  TendersRoute: typeof TendersRoute
+  TendersTenderIdRoute: typeof TendersTenderIdRouteWithChildren
+  TendersIndexRoute: typeof TendersIndexRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -75,20 +170,92 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof EvaluationsRouteImport
       parentRoute: typeof rootRouteImport
     }
-    '/tenders': {
-      id: '/tenders'
+    '/tenders/': {
+      id: '/tenders/'
       path: '/tenders'
-      fullPath: '/tenders'
-      preLoaderRoute: typeof TendersRouteImport
+      fullPath: '/tenders/'
+      preLoaderRoute: typeof TendersIndexRouteImport
       parentRoute: typeof rootRouteImport
+    }
+    '/tenders/$tenderId': {
+      id: '/tenders/$tenderId'
+      path: '/tenders/$tenderId'
+      fullPath: '/tenders/$tenderId'
+      preLoaderRoute: typeof TendersTenderIdRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/tenders/$tenderId/': {
+      id: '/tenders/$tenderId/'
+      path: '/'
+      fullPath: '/tenders/$tenderId/'
+      preLoaderRoute: typeof TendersTenderIdIndexRouteImport
+      parentRoute: typeof TendersTenderIdRoute
+    }
+    '/tenders/$tenderId/analysis': {
+      id: '/tenders/$tenderId/analysis'
+      path: '/analysis'
+      fullPath: '/tenders/$tenderId/analysis'
+      preLoaderRoute: typeof TendersTenderIdAnalysisRouteImport
+      parentRoute: typeof TendersTenderIdRoute
+    }
+    '/tenders/$tenderId/changes': {
+      id: '/tenders/$tenderId/changes'
+      path: '/changes'
+      fullPath: '/tenders/$tenderId/changes'
+      preLoaderRoute: typeof TendersTenderIdChangesRouteImport
+      parentRoute: typeof TendersTenderIdRoute
+    }
+    '/tenders/$tenderId/current-state': {
+      id: '/tenders/$tenderId/current-state'
+      path: '/current-state'
+      fullPath: '/tenders/$tenderId/current-state'
+      preLoaderRoute: typeof TendersTenderIdCurrentStateRouteImport
+      parentRoute: typeof TendersTenderIdRoute
+    }
+    '/tenders/$tenderId/documents': {
+      id: '/tenders/$tenderId/documents'
+      path: '/documents'
+      fullPath: '/tenders/$tenderId/documents'
+      preLoaderRoute: typeof TendersTenderIdDocumentsRouteImport
+      parentRoute: typeof TendersTenderIdRoute
+    }
+    '/tenders/$tenderId/review': {
+      id: '/tenders/$tenderId/review'
+      path: '/review'
+      fullPath: '/tenders/$tenderId/review'
+      preLoaderRoute: typeof TendersTenderIdReviewRouteImport
+      parentRoute: typeof TendersTenderIdRoute
     }
   }
 }
 
+interface TendersTenderIdRouteChildren {
+  TendersTenderIdAnalysisRoute: typeof TendersTenderIdAnalysisRoute
+  TendersTenderIdChangesRoute: typeof TendersTenderIdChangesRoute
+  TendersTenderIdCurrentStateRoute: typeof TendersTenderIdCurrentStateRoute
+  TendersTenderIdDocumentsRoute: typeof TendersTenderIdDocumentsRoute
+  TendersTenderIdReviewRoute: typeof TendersTenderIdReviewRoute
+  TendersTenderIdIndexRoute: typeof TendersTenderIdIndexRoute
+}
+
+const TendersTenderIdRouteChildren: TendersTenderIdRouteChildren = {
+  TendersTenderIdAnalysisRoute: TendersTenderIdAnalysisRoute,
+  TendersTenderIdChangesRoute: TendersTenderIdChangesRoute,
+  TendersTenderIdCurrentStateRoute: TendersTenderIdCurrentStateRoute,
+  TendersTenderIdDocumentsRoute: TendersTenderIdDocumentsRoute,
+  TendersTenderIdReviewRoute: TendersTenderIdReviewRoute,
+  TendersTenderIdIndexRoute: TendersTenderIdIndexRoute,
+}
+
+const TendersTenderIdRouteWithChildren = TendersTenderIdRoute._addFileChildren(
+  TendersTenderIdRouteChildren,
+)
+
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   EvaluationsRoute: EvaluationsRoute,
-  TendersRoute: TendersRoute,
+  TendersTenderIdRoute: TendersTenderIdRouteWithChildren,
+  TendersIndexRoute: TendersIndexRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

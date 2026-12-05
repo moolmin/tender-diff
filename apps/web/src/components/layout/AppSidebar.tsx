@@ -46,14 +46,18 @@ export function AppSidebar() {
                 <SidebarMenuItem key={to}>
                   <SidebarMenuButton
                     asChild
-                    isActive={pathname === to}
+                    isActive={to === '/tenders' ? pathname.startsWith('/tenders') : pathname === to}
                     tooltip={label}
                     className="px-3 hover:bg-muted hover:text-sidebar-foreground data-[active=true]:bg-sidebar-accent"
                   >
                     <Link
                       to={to}
                       activeOptions={{ exact: true }}
-                      aria-current={pathname === to ? 'page' : undefined}
+                      aria-current={
+                        (to === '/tenders' ? pathname.startsWith('/tenders') : pathname === to)
+                          ? 'page'
+                          : undefined
+                      }
                       onClick={() => {
                         if (isMobile) setOpenMobile(false);
                       }}

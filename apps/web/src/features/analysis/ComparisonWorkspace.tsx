@@ -1,0 +1,400 @@
+import { useMemo, useRef, useState } from 'react';
+import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
+import { Link, useNavigate } from '@tanstack/react-router';
+import { Button } from '@/components/ui/button';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
+import {
+  Sheet,
+  SheetContent,
+  SheetDescription,
+  SheetHeader,
+  SheetTitle,
+} from '@/components/ui/sheet';
+import { Skeleton } from '@/components/ui/skeleton';
+import { documentKeys, listDocuments } from '@/features/documents/api';
+import { PersistedEvidence } from '@/features/state/PersistedEvidence';
+import { getHistory } from '@/features/state/api';
+import { ApiError } from '@/lib/api/client';
+import { getState, reviewKeys } from '@/features/review/api';
+import type { State } from '@/features/review/types';
+import type { Analysis } from './types';
+import { analysisKeys, analyze } from './api';
+import { ChangesView } from './ChangesView';
+import { AnalysisView } from './AnalysisView';
+
+export function ComparisonWorkspace({
+  tenderId,
+  from,
+  to,
+  inspect,
+  proposals,
+  view,
+}: {
+  tenderId: string;
+  from?: string;
+  to?: string;
+  inspect?: string;
+  proposals?: string;
+  view: 'changes' | 'analysis';
+}) {
+  const nav = useNavigate();
+  const trigger = useRef<HTMLButtonElement | null>(null);
+  const heading = useRef<HTMLHeadingElement>(null);
+  const [draft, setDraft] = useState<{
+    urlPair: string;
+    from: string;
+    to: string;
+  } | null>(null);
+  const urlPair = `${from ?? ''}\u0000${to ?? ''}`;
+  const draftFrom = draft?.urlPair === urlPair ? draft.from : (from ?? '');
+  const draftTo = draft?.urlPair === urlPair ? draft.to : (to ?? '');
+  const state = useQuery({
+    queryKey: reviewKeys.state(tenderId),
+    queryFn: () => getState(tenderId),
+  });
+  const history = useQuery({
+    queryKey: reviewKeys.history(tenderId),
+    queryFn: () => getHistory(tenderId),
+  });
+  const ids = useMemo(() => (proposals ?? '').split(',').filter(Boolean).sort(), [proposals]);
+  const pairValid =
+    !!from &&
+    !!to &&
+    from !== to &&
+    !!history.data?.some((x) => x.id === from) &&
+    !!history.data?.some((x) => x.id === to);
+  const query = useQuery({
+    queryKey: [...analysisKeys.prefix(tenderId), from, to, ids, state.data?.id],
+    queryFn: () => analyze(tenderId, from!, to!, ids),
+    enabled: pairValid && !!state.data,
+  });
+  const docs = useInfiniteQuery({
+    queryKey: documentKeys.list(tenderId),
+    initialPageParam: 0,
+    queryFn: ({ pageParam }) => listDocuments(tenderId, pageParam),
+    getNextPageParam: (lastPage, _pages, offset) =>
+      lastPage.length === 100 ? offset + 100 : undefined,
+    enabled: view === 'analysis',
+  });
+  const amendments = (docs.data?.pages.flat() ?? []).filter((d) => d.kind === 'amendment');
+  const selected = query.data;
+  const inspectionGroups =
+    selected && inspect ? evidenceGroups(selected, history.data ?? [], inspect) : null;
+  const set = (patch: Record<string, string | undefined>) =>
+    void nav({ search: (old: Record<string, unknown>) => ({ ...old, ...patch }) as never });
+  if (state.isPending || history.isPending)
+    return (
+      <div className="space-y-3 py-6">
+        <Skeleton className="h-8 w-64" />
+        <Skeleton className="h-32 w-full" />
+      </div>
+    );
+  if (state.isError) {
+    const missing = state.error instanceof ApiError && state.error.code === 'baseline_missing';
+    const disabled =
+      state.error instanceof ApiError &&
+      state.error.status === 404 &&
+      state.error.code === 'http_error';
+    return (
+      <section role="alert" className="py-8">
+        <h2 className="font-semibold">
+          {missing
+            ? 'No baseline established'
+            : disabled
+              ? 'API unavailable'
+              : 'Comparison unavailable'}
+        </h2>
+        <p>
+          {missing
+            ? 'Establish a baseline in Review before comparing revisions.'
+            : disabled
+              ? 'The current state API is not enabled.'
+              : state.error.message}
+        </p>
+        {missing ? (
+          <Link
+            to="/tenders/$tenderId/review"
+            params={{ tenderId }}
+            search={{
+              document: undefined,
+              run: undefined,
+              parse: undefined,
+              execution: undefined,
+              location: undefined,
+              inspect: undefined,
+            }}
+            className="underline"
+          >
+            Go to Review
+          </Link>
+        ) : (
+          <Button variant="outline" onClick={() => void state.refetch()}>
+            Retry
+          </Button>
+        )}
+      </section>
+    );
+  }
+  if (history.isError)
+    return (
+      <section role="alert">
+        Revision history unavailable: {history.error.message}
+        <Button onClick={() => void history.refetch()}>Retry</Button>
+      </section>
+    );
+  const snapshots = history.data ?? [];
+  if (snapshots.length < 2)
+    return (
+      <p role="status" className="py-8">
+        Only one authoritative revision; comparison needs two.
+      </p>
+    );
+  const label = (s: State) =>
+    `v${s.version} · as-of ${s.as_of_order}${s.id === state.data?.id ? ' · Current' : ''} · ${s.id}`;
+  const compare = () => {
+    set({ from: draftFrom || undefined, to: draftTo || undefined, inspect: undefined });
+  };
+  const validPair =
+    !!from &&
+    !!to &&
+    from !== to &&
+    snapshots.some((s) => s.id === from) &&
+    snapshots.some((s) => s.id === to);
+  const linkSearch = { from, to, inspect: undefined, proposals };
+  return (
+    <div className="space-y-6 py-6">
+      <header>
+        <h2 ref={heading} tabIndex={-1} className="text-lg font-semibold">
+          {view === 'changes' ? 'Changes' : 'Analysis'}
+        </h2>
+        <p className="mt-1 text-sm text-muted-foreground">
+          Compare explicit authoritative revisions. No pair is selected automatically.
+        </p>
+      </header>
+      <section className="flex flex-wrap items-end gap-3" aria-label="Comparison selection">
+        <label className="grid w-full min-w-0 gap-1 text-sm sm:w-auto sm:max-w-md">
+          Earlier revision
+          <Select
+            value={draftFrom || 'none'}
+            onValueChange={(value) =>
+              setDraft({ urlPair, from: value === 'none' ? '' : value, to: draftTo })
+            }
+          >
+            <SelectTrigger id="from-state" aria-label="Earlier revision" className="min-w-0">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="none">Choose earlier revision</SelectItem>
+              {snapshots.map((s) => (
+                <SelectItem key={s.id} value={s.id}>
+                  {label(s)}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </label>
+        <label className="grid w-full min-w-0 gap-1 text-sm sm:w-auto sm:max-w-md">
+          Later revision
+          <Select
+            value={draftTo || 'none'}
+            onValueChange={(value) =>
+              setDraft({ urlPair, from: draftFrom, to: value === 'none' ? '' : value })
+            }
+          >
+            <SelectTrigger id="to-state" aria-label="Later revision" className="min-w-0">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="none">Choose later revision</SelectItem>
+              {snapshots.map((s) => (
+                <SelectItem key={s.id} value={s.id}>
+                  {label(s)}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </label>
+        <Button onClick={compare}>Compare</Button>
+      </section>
+      {!from && !to && <p role="status">Choose an earlier and later revision to compare.</p>}
+      {!!from !== !!to && <p role="status">Choose both revisions.</p>}
+      {from && to && from === to && <p role="status">Choose two distinct revisions.</p>}
+      {(from && to && !snapshots.some((s) => s.id === from)) ||
+      (from && to && !snapshots.some((s) => s.id === to)) ? (
+        <p role="status">A selected revision is not in this tender&apos;s history.</p>
+      ) : null}
+      {validPair && query.isPending && <Skeleton className="h-24 w-full" />}
+      {validPair && (
+        <p className="min-w-0 text-sm break-words">
+          Comparing v{selected?.baseline_version ?? snapshots.find((s) => s.id === from)?.version}{' '}
+          <span className="font-mono break-all">{from}</span> → v
+          {selected?.target_version ?? snapshots.find((s) => s.id === to)?.version}{' '}
+          <span className="font-mono break-all">{to}</span>
+        </p>
+      )}
+      {validPair && query.isError && (
+        <div role="alert">
+          <p>
+            {query.error instanceof ApiError
+              ? `${query.error.code}: ${query.error.message}`
+              : query.error.message}
+          </p>
+          {query.error instanceof ApiError && query.error.code === 'invalid_snapshot_range' ? (
+            <p>This comparison direction is unsupported.</p>
+          ) : (
+            <Button variant="outline" onClick={() => void query.refetch()}>
+              Retry
+            </Button>
+          )}
+        </div>
+      )}
+      {selected && (
+        <>
+          {selected.finding_scope === 'historical' ? (
+            <p role="status">
+              Historical comparison — v{selected.target_version} is not the current state.
+            </p>
+          ) : selected.target_state_id !== state.data.id ? (
+            <p role="status">Current status could not be confirmed.</p>
+          ) : null}
+          <nav className="flex gap-4 text-sm">
+            <Link
+              to={view === 'changes' ? '/tenders/$tenderId/analysis' : '/tenders/$tenderId/changes'}
+              params={{ tenderId }}
+              search={linkSearch}
+              className="underline"
+            >
+              View {view === 'changes' ? 'analysis' : 'changes'}
+            </Link>
+          </nav>
+          {view === 'changes' ? (
+            <ChangesView
+              data={selected}
+              snapshots={snapshots}
+              onInspect={(id, b) => {
+                trigger.current = b;
+                set({ inspect: id });
+              }}
+            />
+          ) : (
+            <AnalysisView
+              data={selected}
+              snapshots={snapshots}
+              onInspect={(id, b) => {
+                trigger.current = b;
+                set({ inspect: id });
+              }}
+              documents={amendments.map((d) => ({
+                id: d.id,
+                filename: d.filename,
+              }))}
+              selected={ids}
+              onProposalsChange={(v) => set({ proposals: v.length ? v.join(',') : undefined })}
+            />
+          )}
+          {view === 'analysis' && docs.isError && (
+            <div role="alert">
+              Proposal documents unavailable: {docs.error.message}
+              <Button variant="outline" onClick={() => void docs.refetch()}>
+                Retry
+              </Button>
+            </div>
+          )}
+          {view === 'analysis' && docs.hasNextPage && (
+            <p className="text-xs text-muted-foreground">
+              More documents may exist in the loaded list.
+            </p>
+          )}
+          {view === 'analysis' && docs.hasNextPage && (
+            <Button
+              variant="outline"
+              onClick={() => void docs.fetchNextPage()}
+              disabled={docs.isFetchingNextPage}
+            >
+              Load more documents
+            </Button>
+          )}
+          <Sheet
+            open={!!inspect}
+            onOpenChange={(open) => {
+              if (!open) set({ inspect: undefined });
+            }}
+          >
+            <SheetContent
+              onCloseAutoFocus={(e) => {
+                e.preventDefault();
+                (trigger.current?.isConnected ? trigger.current : heading.current)?.focus();
+              }}
+            >
+              <SheetHeader>
+                <SheetTitle>Evidence inspection</SheetTitle>
+                <SheetDescription>
+                  Persisted evidence references; source match and semantic support are not
+                  re-checked here.
+                </SheetDescription>
+              </SheetHeader>
+              <div className="space-y-4 overflow-y-auto px-4 pb-6 text-sm">
+                {!inspectionGroups ? (
+                  <p role="status">This item is not in the displayed comparison.</p>
+                ) : (
+                  <PersistedEvidence tenderId={tenderId} groups={inspectionGroups} />
+                )}
+              </div>
+            </SheetContent>
+          </Sheet>
+        </>
+      )}
+    </div>
+  );
+}
+
+function evidenceGroups(
+  data: Analysis,
+  snapshots: State[],
+  id: string,
+): { label: string; ids: string[]; message?: string }[] | null {
+  const issue = data.current_issues.find((item) => item.id === id);
+  if (issue) return [{ label: 'Issue evidence', ids: issue.evidence_ids }];
+  const event = data.applied_revision_events.find((item) => item.change_id === id);
+  const finding = data.findings.find((item) => item.finding_id === id);
+  const item = event ?? finding;
+  if (!item) return null;
+  const fromState = snapshots.find((state) => state.id === item.from_state_id);
+  const toState = snapshots.find((state) => state.id === item.to_state_id);
+  const from = fromState?.requirements.find((row) => row.id === item.requirement_id);
+  const to = toState?.requirements.find((row) => row.id === item.requirement_id);
+  const valueGroup = (
+    side: 'earlier' | 'later',
+    state: State | undefined,
+    requirement: State['requirements'][number] | undefined,
+  ) => {
+    const label = `${side === 'earlier' ? 'Earlier' : 'Later'} value evidence`;
+    if (side === 'earlier' && item.operation === 'add')
+      return { label, ids: [], message: 'Not applicable: requirement added' };
+    if (side === 'later' && item.operation === 'remove')
+      return { label, ids: [], message: 'Not applicable: requirement removed' };
+    if (!state || !requirement)
+      return {
+        label,
+        ids: [],
+        message: state
+          ? `Unavailable: v${state.version} snapshot does not contain this requirement`
+          : `Unavailable: unknown-version snapshot does not contain this requirement`,
+      };
+    return {
+      label: `${side === 'earlier' ? 'Earlier' : 'Later'} value evidence (v${state.version})`,
+      ids: requirement.evidence_ids,
+    };
+  };
+  return [
+    { label: 'Recorded change evidence', ids: item.evidence_ids },
+    valueGroup('earlier', fromState, from),
+    valueGroup('later', toState, to),
+  ];
+}

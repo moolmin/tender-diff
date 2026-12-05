@@ -38,6 +38,12 @@ from app.documents.ingestion import (
     LogicalDocumentConflictError,
     TenderNotFoundError,
 )
+from app.documents.storage import (
+    BlobIntegrityError,
+    BlobNotFoundError,
+    BlobSizeLimitError,
+    BlobStorageError,
+)
 from app.documents.validation import (
     DocumentSizeLimitError,
     DocumentValidationError,
@@ -307,6 +313,66 @@ def create_document_router(settings: DocumentAPISettings) -> APIRouter:
         if document is None:
             raise APIError(404, "document_not_found", "Document does not exist")
         return document_response(document)
+
+    @router.get(
+        "/documents/{document_id}/content",
+        response_class=Response,
+        responses={
+            200: {
+                "content": {"application/pdf": {"schema": {"type": "string", "format": "binary"}}}
+            },
+            404: {"model": ErrorResponse},
+            409: {"model": ErrorResponse},
+            422: {"model": ErrorResponse},
+            500: {"model": ErrorResponse},
+            503: {"model": ErrorResponse},
+        },
+        summary="Read verified source PDF bytes",
+    )
+    def get_document_content(document_id: UUID) -> Response:
+        try:
+            with get_session_factory()() as session:
+                document = SourceDocumentRepository(session).get_by_id(document_id)
+        except SQLAlchemyError as exc:
+            logger.exception("Source document lookup failed")
+            raise APIError(503, "persistence_unavailable", "Could not read document") from exc
+        if document is None:
+            raise APIError(404, "document_not_found", "Document does not exist")
+        try:
+            content = _storage().read_verified(
+                document.content_sha256,
+                max_bytes=DocumentStorageSettings().max_file_size_bytes,
+            )
+        except BlobNotFoundError as exc:
+            raise APIError(
+                409, "source_unavailable", "Source document content is unavailable"
+            ) from exc
+        except (BlobIntegrityError, BlobSizeLimitError) as exc:
+            logger.warning("Source document integrity verification failed for %s", document_id)
+            raise APIError(
+                409,
+                "source_integrity_failed",
+                "Source document content failed integrity verification",
+            ) from exc
+        except (BlobStorageError, OSError) as exc:
+            logger.exception("Source document storage read failed")
+            raise APIError(
+                500, "storage_failure", "Could not read source document content"
+            ) from exc
+        except Exception as exc:
+            logger.exception("Unexpected source document read failure")
+            raise APIError(
+                500, "storage_failure", "Could not read source document content"
+            ) from exc
+        return Response(
+            content,
+            media_type="application/pdf",
+            headers={
+                "Content-Disposition": "inline",
+                "X-Content-Type-Options": "nosniff",
+                "Cache-Control": "no-store",
+            },
+        )
 
     @router.post(
         "/documents/{document_id}/parse-runs",

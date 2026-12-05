@@ -50,6 +50,7 @@ The repository is currently a minimal foundation. Do not assume planned features
 - Compose conditional classes with the existing `cn()` helper. Keep short class lists inline; for longer lists, group `cn()` arguments by responsibility (layout, sizing, surfaces, typography, interaction, motion, responsive, conditional, then consumer overrides). Preserve CVA variants and class conflict precedence.
 - Use Tailwind CSS v4 CSS-first configuration and the official Vite plugin. Keep semantic values in stylesheet tokens and map them through `@theme inline`; don't add legacy config files or runtime-generated utility names.
 - Use semantic z-index tokens from `tokens.css` for shared stacking layers. Avoid undocumented arbitrary z-index values; keep local stacking values only when they serve a component-specific purpose.
+- Use TanStack Query for server state and the shared API client in `apps/web/src/lib/api/` for backend calls. Do not duplicate authoritative server state in a global client store, use optimistic updates for authoritative transitions, or retry mutations automatically.
 - Use canonical Tailwind utility forms when equivalent (for example, `w-0.5` instead of `w-[2px]`). Keep short class lists inline and group longer `cn()` calls by responsibility.
 
 ## Development commands
@@ -69,6 +70,7 @@ Use `.local/` for private documents, credentials, and local experiment output. K
 
 - Add or update relevant tests alongside behavioral changes.
 - Keep deterministic tests independent of external LLM APIs.
+- Test frontend behavior with Vitest and Testing Library (`npm test` in `apps/web`); assert user-visible behavior rather than implementation details.
 - Keep live model evaluations separate from routine checks.
 - Run relevant checks and inspect the diff before handing off work.
 - Report actual results, limitations, and checks that could not be run. Never invent metrics or test results.

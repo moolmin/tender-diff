@@ -52,6 +52,7 @@ typecheck:
 	cd apps/web && npm run typecheck
 
 test:
+	cd apps/web && npm test
 	cd apps/api && uv run --locked pytest
 
 build:

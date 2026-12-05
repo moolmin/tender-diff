@@ -176,3 +176,21 @@ class LocalBlobStorage:
         except BaseException:
             content.close()
             raise
+
+    def read_verified(self, digest: str, *, max_bytes: int) -> bytes:
+        """Return one bounded read only after verifying its content address."""
+        digest = self._validate_digest(digest)
+        if isinstance(max_bytes, bool) or not isinstance(max_bytes, int) or max_bytes <= 0:
+            raise ValueError("max_bytes must be a positive integer")
+        try:
+            with self._path_for(digest).open("rb") as content:
+                data = content.read(max_bytes + 1)
+        except FileNotFoundError as exc:
+            raise BlobNotFoundError(f"No blob exists for digest {digest}") from exc
+        except OSError as exc:
+            raise BlobStorageError("Blob storage filesystem operation failed") from exc
+        if len(data) > max_bytes:
+            raise BlobSizeLimitError(f"Blob exceeds the {max_bytes}-byte limit")
+        if hashlib.sha256(data).hexdigest() != digest:
+            raise BlobIntegrityError("Blob failed SHA-256 verification")
+        return data
