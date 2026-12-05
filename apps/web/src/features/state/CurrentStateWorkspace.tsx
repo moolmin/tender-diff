@@ -1,9 +1,10 @@
 import { useQuery } from '@tanstack/react-query';
 import { Link, useNavigate } from '@tanstack/react-router';
 import { useRef } from 'react';
-import { FileSearch, History } from 'lucide-react';
+import { FileSearch, History, Layers } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import { CopyButton, Identifier, Note } from '@/components/workspace';
+import { ReviewLink } from '@/features/review/presentation';
+import { CopyButton, EmptyState, Identifier, Note } from '@/components/workspace';
 import { cn } from '@/lib/utils';
 import {
   Sheet,
@@ -80,44 +81,30 @@ export function CurrentStateWorkspace({
     currentError instanceof ApiError &&
     currentError.status === 404 &&
     currentError.code === 'http_error';
+  if (!revision && currentMissing)
+    return (
+      <EmptyState
+        icon={Layers}
+        title="No baseline yet"
+        className="my-6"
+        action={<ReviewLink tenderId={tenderId} />}
+      >
+        The current state starts from a baseline: facts accepted from the original document. Accept
+        them in Review to establish it.
+      </EmptyState>
+    );
   if (!revision && current.isError)
     return (
       <section className="py-8" role="alert">
         <h2 className="font-semibold">
-          {currentMissing
-            ? 'No baseline established'
-            : apiDisabled
-              ? 'Current state API unavailable'
-              : 'Current state unavailable'}
+          {apiDisabled ? 'Current state API unavailable' : 'Current state unavailable'}
         </h2>
         <p className="mt-2 text-sm text-muted-foreground">
-          {currentMissing
-            ? 'Establish a baseline in Review before a current state can be shown.'
-            : apiDisabled
-              ? 'The current state endpoint is not enabled.'
-              : current.error.message}
+          {apiDisabled ? 'The current state endpoint is not enabled.' : current.error.message}
         </p>
-        {currentMissing ? (
-          <Link
-            className="mt-3 inline-block underline"
-            to="/tenders/$tenderId/review"
-            params={{ tenderId }}
-            search={{
-              document: undefined,
-              run: undefined,
-              parse: undefined,
-              execution: undefined,
-              location: undefined,
-              inspect: undefined,
-            }}
-          >
-            Go to Review
-          </Link>
-        ) : (
-          <Button className="mt-3" variant="outline" onClick={retry}>
-            Retry
-          </Button>
-        )}
+        <Button className="mt-3" variant="outline" onClick={retry}>
+          Retry
+        </Button>
       </section>
     );
   if (revision && history.isError)

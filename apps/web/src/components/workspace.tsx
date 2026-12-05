@@ -185,6 +185,46 @@ export function SectionHeader({
   );
 }
 
+/**
+ * An empty region: what belongs here, why it is empty, and the next action when one exists.
+ * Empty is not an error; failures keep their own alert treatment.
+ */
+export function EmptyState({
+  icon: Icon,
+  title,
+  children,
+  action,
+  level = 2,
+  className,
+}: {
+  icon?: LucideIcon;
+  title: ReactNode;
+  children?: ReactNode;
+  action?: ReactNode;
+  level?: 2 | 3;
+  className?: string;
+}) {
+  const Heading = level === 2 ? 'h2' : 'h3';
+  return (
+    <section
+      className={cn(
+        'flex min-h-56 flex-col items-center justify-center',
+        'rounded-lg border border-dashed px-6 py-10 text-center',
+        className,
+      )}
+    >
+      {Icon && (
+        <Icon aria-hidden="true" strokeWidth={1.75} className="mb-3 size-5 text-muted-foreground" />
+      )}
+      <Heading className="font-medium">{title}</Heading>
+      {children && (
+        <p className="mt-1 max-w-sm text-sm break-words text-muted-foreground">{children}</p>
+      )}
+      {action && <div className="mt-4">{action}</div>}
+    </section>
+  );
+}
+
 /** A quiet integrity statement: coverage limits, unverified status, derived output. */
 export function Note({ children, className }: { children: ReactNode; className?: string }) {
   return (

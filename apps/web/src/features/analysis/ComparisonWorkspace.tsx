@@ -1,6 +1,6 @@
 import { Fragment, useMemo, useRef, useState } from 'react';
-import { ArrowRight } from 'lucide-react';
-import { Identifier } from '@/components/workspace';
+import { ArrowRight, GitCompareArrows } from 'lucide-react';
+import { EmptyState, Identifier } from '@/components/workspace';
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import { Link, useNavigate } from '@tanstack/react-router';
 import { Button } from '@/components/ui/button';
@@ -24,6 +24,7 @@ import { PersistedEvidence } from '@/features/state/PersistedEvidence';
 import { getHistory } from '@/features/state/api';
 import { ApiError } from '@/lib/api/client';
 import { getState, reviewKeys } from '@/features/review/api';
+import { ReviewLink } from '@/features/review/presentation';
 import type { State } from '@/features/review/types';
 import type { Analysis } from './types';
 import { analysisKeys, analyze } from './api';
@@ -98,48 +99,31 @@ export function ComparisonWorkspace({
       </div>
     );
   if (state.isError) {
-    const missing = state.error instanceof ApiError && state.error.code === 'baseline_missing';
+    if (state.error instanceof ApiError && state.error.code === 'baseline_missing')
+      return (
+        <EmptyState
+          icon={GitCompareArrows}
+          title="No baseline yet"
+          className="my-6"
+          action={<ReviewLink tenderId={tenderId} />}
+        >
+          Comparisons start from a baseline: facts accepted from the original document. Establish it
+          in Review, then reconcile an amendment to create a revision to compare.
+        </EmptyState>
+      );
     const disabled =
       state.error instanceof ApiError &&
       state.error.status === 404 &&
       state.error.code === 'http_error';
     return (
       <section role="alert" className="py-8">
-        <h2 className="font-semibold">
-          {missing
-            ? 'No baseline established'
-            : disabled
-              ? 'API unavailable'
-              : 'Comparison unavailable'}
-        </h2>
-        <p>
-          {missing
-            ? 'Establish a baseline in Review before comparing revisions.'
-            : disabled
-              ? 'The current state API is not enabled.'
-              : state.error.message}
+        <h2 className="font-semibold">{disabled ? 'API unavailable' : 'Comparison unavailable'}</h2>
+        <p className="mt-2 text-sm text-muted-foreground">
+          {disabled ? 'The current state API is not enabled.' : state.error.message}
         </p>
-        {missing ? (
-          <Link
-            to="/tenders/$tenderId/review"
-            params={{ tenderId }}
-            search={{
-              document: undefined,
-              run: undefined,
-              parse: undefined,
-              execution: undefined,
-              location: undefined,
-              inspect: undefined,
-            }}
-            className="underline"
-          >
-            Go to Review
-          </Link>
-        ) : (
-          <Button variant="outline" onClick={() => void state.refetch()}>
-            Retry
-          </Button>
-        )}
+        <Button className="mt-3" variant="outline" onClick={() => void state.refetch()}>
+          Retry
+        </Button>
       </section>
     );
   }
@@ -153,9 +137,15 @@ export function ComparisonWorkspace({
   const snapshots = history.data ?? [];
   if (snapshots.length < 2)
     return (
-      <p role="status" className="py-8">
-        Only one authoritative revision; comparison needs two.
-      </p>
+      <EmptyState
+        icon={GitCompareArrows}
+        title="Nothing to compare yet"
+        className="my-6"
+        action={<ReviewLink tenderId={tenderId} />}
+      >
+        Only one authoritative revision exists; comparison needs two. Reconcile an amendment in
+        Review to create the next revision.
+      </EmptyState>
     );
   // as-of order 0 is the original; n means amendments through order n are applied.
   const stage = (s: State) => (s.as_of_order === 0 ? 'Original' : `Amendment ${s.as_of_order}`);

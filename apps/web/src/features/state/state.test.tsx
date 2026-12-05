@@ -99,7 +99,7 @@ describe('current state and revision history', () => {
       {
         body: { error: { code: 'baseline_missing', message: 'missing' } },
         status: 404,
-        text: 'No baseline established',
+        text: 'No baseline yet',
       },
       {
         body: { error: { code: 'http_error', message: 'not found' } },

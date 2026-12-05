@@ -10,6 +10,7 @@ import { documentKeys, listDocuments } from '@/features/documents/api';
 import type { DocumentResponse } from '@/features/documents/types';
 import { getHistory } from '@/features/state/api';
 import { getCoverage, getIssues, getState, reviewKeys } from '@/features/review/api';
+import { reviewSearch } from '@/features/review/presentation';
 import { ApiError } from '@/lib/api/client';
 import { useTender } from './api';
 
@@ -322,15 +323,6 @@ export function TenderOverview({ tenderId }: { tenderId: string }) {
     </div>
   );
 }
-
-const reviewSearch = {
-  document: undefined,
-  run: undefined,
-  parse: undefined,
-  execution: undefined,
-  location: undefined,
-  inspect: undefined,
-};
 
 function Property({ label, children }: { label: string; children: ReactNode }) {
   return (

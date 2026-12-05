@@ -1,4 +1,29 @@
+import { Link } from '@tanstack/react-router';
 import { Check, CircleDashed, TriangleAlert, X } from 'lucide-react';
+import { buttonVariants } from '@/components/ui/button';
+
+/** Opens Review with no document, run, or inspection preselected. */
+export const reviewSearch = {
+  document: undefined,
+  run: undefined,
+  parse: undefined,
+  execution: undefined,
+  location: undefined,
+  inspect: undefined,
+};
+
+export function ReviewLink({ tenderId }: { tenderId: string }) {
+  return (
+    <Link
+      className={buttonVariants({ size: 'sm' })}
+      to="/tenders/$tenderId/review"
+      params={{ tenderId }}
+      search={reviewSearch}
+    >
+      Open Review
+    </Link>
+  );
+}
 
 export function DecisionLabel({ kind }: { kind: string }) {
   const Icon = kind === 'accept' ? Check : kind === 'reject' ? X : CircleDashed;

@@ -25,7 +25,7 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
-import { formatDate } from '@/components/workspace';
+import { EmptyState, formatDate } from '@/components/workspace';
 import { cn } from '@/lib/utils';
 import type { TenderListItem, TenderStage } from '../types';
 
@@ -273,32 +273,32 @@ export function TenderList({
           </ul>
         </>
       ) : (
-        <section className="flex min-h-56 flex-col items-center justify-center rounded-lg border border-dashed px-6 py-10 text-center">
-          <Search aria-hidden="true" className="mb-3 size-5 text-muted-foreground" />
-          <h2 className="font-medium">No matching tenders</h2>
-          <p className="mt-1 max-w-sm text-sm break-words text-muted-foreground">
-            No {partial ? 'loaded ' : ''}tender
-            {statuses.length > 0 && <> with status {statusNames}</>}
-            {query.trim() && (
-              <>
-                {statuses.length ? ' and a' : ''} title, buyer, or solicitation number containing “
-                {query.trim()}”
-              </>
-            )}
-            .
-          </p>
-          <Button
-            className="mt-4"
-            variant="outline"
-            size="sm"
-            onClick={() => {
-              onQueryChange('');
-              onStatusesChange([]);
-            }}
-          >
-            Clear filters
-          </Button>
-        </section>
+        <EmptyState
+          icon={Search}
+          title="No matching tenders"
+          action={
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                onQueryChange('');
+                onStatusesChange([]);
+              }}
+            >
+              Clear filters
+            </Button>
+          }
+        >
+          No {partial ? 'loaded ' : ''}tender
+          {statuses.length > 0 && <> with status {statusNames}</>}
+          {query.trim() && (
+            <>
+              {statuses.length ? ' and a' : ''} title, buyer, or solicitation number containing “
+              {query.trim()}”
+            </>
+          )}
+          .
+        </EmptyState>
       )}
     </>
   );

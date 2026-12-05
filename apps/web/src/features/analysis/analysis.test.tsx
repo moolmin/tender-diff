@@ -434,7 +434,8 @@ describe('analysis and changes workspace', () => {
           )
         : defaults(url),
     );
-    expect(await screen.findByText('No baseline established')).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'No baseline yet' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Open Review' })).toBeInTheDocument();
     expect(calls.some((c) => c.url.endsWith('/analysis'))).toBe(false);
   });
   it('T2 shows an explicit unavailable API state for the disabled endpoint', async () => {

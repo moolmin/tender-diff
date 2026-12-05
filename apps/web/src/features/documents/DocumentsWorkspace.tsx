@@ -21,7 +21,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Skeleton } from '@/components/ui/skeleton';
-import { CopyButton, LineageMarker, Note, SectionHeader } from '@/components/workspace';
+import { CopyButton, EmptyState, LineageMarker, Note, SectionHeader } from '@/components/workspace';
 import { cn } from '@/lib/utils';
 import {
   acquireWorkspaceOperation,
@@ -247,13 +247,9 @@ export function DocumentsWorkspace({
         )}
         {documents.hasNextPage && <Note className="mt-2">More documents may exist.</Note>}
         {items.length === 0 ? (
-          <div className="mt-3 flex flex-col items-center rounded-lg border border-dashed px-6 py-10 text-center">
-            <FileText aria-hidden="true" className="mb-3 size-5 text-muted-foreground" />
-            <h3 className="font-medium">No documents registered</h3>
-            <p className="mt-1 max-w-sm text-sm text-muted-foreground">
-              Register an original PDF or an amendment to begin this tender’s document history.
-            </p>
-          </div>
+          <EmptyState icon={FileText} title="No documents registered" level={3} className="mt-3">
+            Register an original PDF or an amendment to begin this tender’s document history.
+          </EmptyState>
         ) : (
           <div className="mt-3 overflow-x-auto rounded-lg border bg-card">
             <table className="w-full min-w-150 text-left text-sm">
