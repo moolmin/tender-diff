@@ -2,6 +2,13 @@ import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/rea
 import { useEffect, useRef, useState } from 'react';
 import { ApiError } from '@/lib/api/client';
 import { Button } from '@/components/ui/button';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
 import type {
   DocumentResponse,
@@ -44,6 +51,7 @@ export function DecisionForm({
   const [categoryChoice, setCategoryChoice] = useState('');
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
+  const [submitting, setSubmitting] = useState(false);
   const lock = useRef(false);
   const eligible =
     execution.policy.status === 'eligible_for_human_decision' &&
@@ -55,21 +63,17 @@ export function DecisionForm({
   const mutation = useMutation({
     mutationKey: ['review-decision', tenderId, execution.id],
     retry: false,
-    mutationFn: async (payload: {
+    mutationFn: (payload: {
       decision: string;
       rationale: string;
       decided_at: string;
       metadata_approval?: {
         category: { action: 'unknown' } | { action: 'approved'; value: string };
       };
-    }) => {
-      if (lock.current) throw new Error('Submission in progress');
-      lock.current = true;
-      try {
-        return await recordDecision(tenderId, execution.id, payload);
-      } finally {
-        lock.current = false;
-      }
+    }) => recordDecision(tenderId, execution.id, payload),
+    onSettled: () => {
+      lock.current = false;
+      setSubmitting(false);
     },
     onSuccess: async (_result, payload) => {
       setDraft('');
@@ -129,6 +133,7 @@ export function DecisionForm({
       className="space-y-3 border-t pt-4"
       onSubmit={(event) => {
         event.preventDefault();
+        if (lock.current) return;
         const rationale = draft.trim();
         if (!rationale) {
           setError('Enter a rationale.');
@@ -149,6 +154,8 @@ export function DecisionForm({
                     : { action: 'approved' as const, value: categoryChoice },
               }
             : undefined;
+        lock.current = true;
+        setSubmitting(true);
         mutation.mutate({
           decision: kind,
           rationale,
@@ -160,7 +167,7 @@ export function DecisionForm({
       <h3 className="font-medium">Record review decision</h3>
       <fieldset
         className="flex flex-wrap gap-4"
-        disabled={mutation.isPending}
+        disabled={submitting || mutation.isPending}
         aria-describedby={error ? `rationale-error-${execution.id}` : undefined}
       >
         <legend className="sr-only">Decision</legend>
@@ -186,42 +193,47 @@ export function DecisionForm({
       {kind === 'accept' &&
         execution.verification.inputs.candidate.collection === 'requirements' && (
           <div className="space-y-2">
-            <label
-              className="block space-y-1 text-sm"
-              htmlFor={`category-decision-${execution.id}`}
-            >
-              Requirement category — human decision, distinct from accepting the extracted value
-              <select
-                id={`category-decision-${execution.id}`}
-                className="block h-9 w-full rounded-md border bg-background px-2"
-                value={categoryChoice}
-                disabled={mutation.isPending}
-                onChange={(event) => setCategoryChoice(event.target.value)}
+            <div className="space-y-1 text-sm">
+              <span id={`category-decision-label-${execution.id}`}>
+                Requirement category — human decision, distinct from accepting the extracted value
+              </span>
+              <Select
+                value={categoryChoice || 'omit'}
+                onValueChange={(value) => setCategoryChoice(value === 'omit' ? '' : value)}
+                disabled={submitting || mutation.isPending}
               >
-                <option value="">No category decision</option>
-                <option value="unknown">Category unknown</option>
-                {(
-                  [
-                    'tender_metadata',
-                    'date',
-                    'eligibility',
-                    'mandatory_requirement',
-                    'submission_document',
-                    'submission_instruction',
-                    'evaluation_criterion',
-                    'financial_requirement',
-                    'insurance_requirement',
-                    'bonding_requirement',
-                    'amendment_instruction',
-                    'other_requirement',
-                  ] as ProcurementCategory[]
-                ).map((category) => (
-                  <option key={category} value={category}>
-                    {category}
-                  </option>
-                ))}
-              </select>
-            </label>
+                <SelectTrigger
+                  id={`category-decision-${execution.id}`}
+                  aria-labelledby={`category-decision-label-${execution.id}`}
+                >
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="omit">No category decision</SelectItem>
+                  <SelectItem value="unknown">Category unknown</SelectItem>
+                  {(
+                    [
+                      'tender_metadata',
+                      'date',
+                      'eligibility',
+                      'mandatory_requirement',
+                      'submission_document',
+                      'submission_instruction',
+                      'evaluation_criterion',
+                      'financial_requirement',
+                      'insurance_requirement',
+                      'bonding_requirement',
+                      'amendment_instruction',
+                      'other_requirement',
+                    ] as ProcurementCategory[]
+                  ).map((category) => (
+                    <SelectItem key={category} value={category}>
+                      {category}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
             {artifact &&
               artifact.output.document_kind === 'original' &&
               (() => {
@@ -243,7 +255,7 @@ export function DecisionForm({
           className="min-h-20 w-full rounded-md border bg-background p-2"
           aria-describedby={error ? `rationale-error-${execution.id}` : undefined}
           value={draft}
-          disabled={mutation.isPending}
+          disabled={submitting || mutation.isPending}
           onChange={(event) => setDraft(event.target.value)}
         />
       </label>
@@ -253,8 +265,8 @@ export function DecisionForm({
         </p>
       )}
       {notice && <p role="status">{notice}</p>}
-      <Button type="submit" disabled={mutation.isPending}>
-        {mutation.isPending ? 'Recording…' : 'Record decision'}
+      <Button type="submit" disabled={submitting || mutation.isPending}>
+        {submitting || mutation.isPending ? 'Recording…' : 'Record decision'}
       </Button>
     </form>
   );
@@ -387,7 +399,9 @@ export function ReviewSections({
     onSuccess: async ({ data }, variables) => {
       if (data.status === 'initialized' && data.result) {
         setPending(undefined);
-        setBaselineNotice(`Baseline established — state version ${data.result.state.version}`);
+        setBaselineNotice(
+          `Baseline established. Current state version ${data.result.state.version}.`,
+        );
         await Promise.all([
           client.invalidateQueries({ queryKey: reviewKeys.state(tenderId) }),
           client.invalidateQueries({ queryKey: reviewKeys.history(tenderId) }),
@@ -571,7 +585,7 @@ export function ReviewSections({
         )}
         {state.data && (
           <p role="status">
-            Baseline established — state version {state.data.version}.{' '}
+            Baseline established. Current state version {state.data.version}.{' '}
             {state.data.requirements.length} requirements; {state.data.accepted_facts.length}{' '}
             accepted facts. State ID: <span className="font-mono">{state.data.id}</span>
           </p>

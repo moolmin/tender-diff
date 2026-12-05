@@ -11,6 +11,44 @@ const tender = {
   buyer: null,
   created_at: '2026-01-02T03:04:05Z',
 };
+const state = {
+  id: 'state-value-verbatim',
+  tender_id: tender.id,
+  version: 17,
+  as_of_order: 42,
+  requirements: [],
+  accepted_facts: [],
+  applied_change_ids: [],
+};
+
+function overviewFetch({
+  documents = [],
+  stateResponse = Response.json(state),
+  history = [],
+  issues = [],
+  coverage = [],
+}: {
+  documents?: unknown[];
+  stateResponse?: Response;
+  history?: unknown[];
+  issues?: unknown[] | Response;
+  coverage?: unknown[] | Response;
+} = {}) {
+  return vi.fn((input: RequestInfo | URL) => {
+    const path = String(input);
+    if (path === `/api/tenders/${tender.id}`) return Promise.resolve(Response.json(tender));
+    if (path.endsWith('/state')) return Promise.resolve(stateResponse.clone());
+    if (path.endsWith('/history')) return Promise.resolve(Response.json(history));
+    if (path.endsWith('/issues'))
+      return Promise.resolve(issues instanceof Response ? issues.clone() : Response.json(issues));
+    if (path.endsWith('/coverage'))
+      return Promise.resolve(
+        coverage instanceof Response ? coverage.clone() : Response.json(coverage),
+      );
+    if (path.includes('/documents?')) return Promise.resolve(Response.json(documents));
+    return Promise.resolve(Response.json([]));
+  });
+}
 
 function renderApp(path = '/tenders') {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -44,6 +82,7 @@ describe('tender list (F1)', () => {
     expect(await screen.findByLabelText('Loading tenders')).toBeInTheDocument();
     resolve(Response.json([tender]));
     expect(await screen.findByRole('link', { name: 'Bridge repair' })).toBeInTheDocument();
+    expect(screen.getByText('1 tender loaded')).toBeInTheDocument();
     expect(screen.getByText('Buyer not recorded')).toBeInTheDocument();
     expect(screen.getByRole('cell', { name: tender.id })).toBeInTheDocument();
     expect(fetch).toHaveBeenCalledWith('/api/tenders?limit=100&offset=0', expect.anything());
@@ -119,6 +158,251 @@ describe('tender list (F1)', () => {
     const retry = await screen.findByRole('button', { name: 'Retry' });
     await userEvent.click(retry);
     expect(await screen.findByRole('heading', { name: 'No tenders yet' })).toBeInTheDocument();
+  });
+});
+
+describe('tender overview (B2)', () => {
+  it('renders tender identity values from the API', async () => {
+    vi.stubGlobal('fetch', overviewFetch());
+    renderApp(`/tenders/${tender.id}`);
+    expect(await screen.findByText('Bridge repair', { selector: 'dd' })).toBeInTheDocument();
+    expect(screen.getByText('Not recorded')).toBeInTheDocument();
+    expect(screen.getByText(tender.created_at)).toBeInTheDocument();
+    expect(screen.getAllByText(tender.id).length).toBeGreaterThan(0);
+  });
+
+  it('uses singular labels for overview counts of one', async () => {
+    const original = {
+      id: 'doc-original',
+      tender_id: tender.id,
+      kind: 'original',
+      amendment_order: null,
+      filename: 'Original.pdf',
+      content_sha256: 'sha',
+      published_at: null,
+    };
+    const oneState = {
+      ...state,
+      requirements: [
+        {
+          id: 'requirement-1',
+          tender_id: tender.id,
+          name: 'Deadline',
+          value: { kind: 'text', value: 'Friday' },
+          evidence_ids: ['evidence-1'],
+        },
+      ],
+      accepted_facts: [
+        {
+          id: 'fact-1',
+          tender_id: tender.id,
+          field_name: 'submission_method',
+          value: { kind: 'text', value: 'Portal' },
+          evidence_ids: ['evidence-2'],
+        },
+      ],
+    };
+    vi.stubGlobal(
+      'fetch',
+      overviewFetch({
+        documents: [original],
+        stateResponse: Response.json(oneState),
+        history: [oneState],
+        issues: [{ id: 'issue-1' }],
+      }),
+    );
+    renderApp(`/tenders/${tender.id}`);
+    expect(await screen.findByText('1 requirement · 1 accepted fact')).toBeInTheDocument();
+    expect(screen.getByText('1 revision')).toBeInTheDocument();
+    expect(
+      screen.getByText('1 original in the loaded list · 0 amendments in the loaded list'),
+    ).toBeInTheDocument();
+    expect(screen.getByText('1 unresolved issue')).toBeInTheDocument();
+  });
+
+  it('suggests registering an original when no documents are loaded', async () => {
+    vi.stubGlobal(
+      'fetch',
+      overviewFetch({
+        stateResponse: new Response(
+          JSON.stringify({ error: { code: 'baseline_missing', message: 'No baseline' } }),
+          { status: 404 },
+        ),
+      }),
+    );
+    renderApp(`/tenders/${tender.id}`);
+    expect(await screen.findByText('No documents registered.')).toBeInTheDocument();
+    expect(
+      screen.getByRole('link', { name: 'Register the original document' }),
+    ).toBeInTheDocument();
+  });
+
+  it('suggests review for a loaded original without a baseline', async () => {
+    const original = {
+      id: 'doc-original',
+      tender_id: tender.id,
+      kind: 'original',
+      amendment_order: null,
+      filename: 'Original.pdf',
+      content_sha256: 'sha',
+      published_at: null,
+    };
+    vi.stubGlobal(
+      'fetch',
+      overviewFetch({
+        documents: [original],
+        stateResponse: new Response(
+          JSON.stringify({ error: { code: 'baseline_missing', message: 'No baseline' } }),
+          { status: 404 },
+        ),
+      }),
+    );
+    renderApp(`/tenders/${tender.id}`);
+    expect(
+      await screen.findByRole('link', {
+        name: 'Review the original document and establish the baseline',
+      }),
+    ).toBeInTheDocument();
+    expect(screen.getByText(/Original\.pdf · original/)).toBeInTheDocument();
+  });
+
+  it('suggests amendment reconciliation when a baseline and amendment are available', async () => {
+    const amendment = {
+      id: 'doc-amendment',
+      tender_id: tender.id,
+      kind: 'amendment',
+      amendment_order: 8,
+      filename: 'Amendment.pdf',
+      content_sha256: 'sha',
+      published_at: null,
+    };
+    vi.stubGlobal('fetch', overviewFetch({ documents: [amendment] }));
+    renderApp(`/tenders/${tender.id}`);
+    expect(
+      await screen.findByRole('link', { name: 'Reconcile amendments in Review' }),
+    ).toBeInTheDocument();
+    expect(screen.getByText(/Amendment\.pdf · amendment · order 8/)).toBeInTheDocument();
+  });
+
+  it('offers revision comparison when history contains at least two revisions', async () => {
+    vi.stubGlobal(
+      'fetch',
+      overviewFetch({ history: [state, { ...state, id: 'prior', version: 16 }] }),
+    );
+    renderApp(`/tenders/${tender.id}`);
+    expect(await screen.findByRole('link', { name: 'Compare revisions' })).toBeInTheDocument();
+  });
+
+  it('renders server values verbatim and reports an authoritative-state error with retry', async () => {
+    vi.stubGlobal(
+      'fetch',
+      overviewFetch({
+        stateResponse: new Response(
+          JSON.stringify({
+            error: { code: 'persistence_unavailable', message: 'State read failed' },
+          }),
+          { status: 503 },
+        ),
+      }),
+    );
+    renderApp(`/tenders/${tender.id}`);
+    expect(await screen.findByRole('alert')).toHaveTextContent('State read failed');
+    expect(screen.getByText('Retry state')).toBeInTheDocument();
+  });
+
+  it('does not report zero issues when the issues read fails', async () => {
+    vi.stubGlobal(
+      'fetch',
+      overviewFetch({
+        issues: new Response(
+          JSON.stringify({
+            error: { code: 'persistence_unavailable', message: 'Issues unavailable' },
+          }),
+          { status: 503 },
+        ),
+      }),
+    );
+    renderApp(`/tenders/${tender.id}`);
+    expect(await screen.findByText(/Unresolved issues could not be loaded/)).toBeInTheDocument();
+    expect(screen.queryByText('0 unresolved issues')).not.toBeInTheDocument();
+  });
+
+  it('summarizes successful document coverage from server statuses and reasons', async () => {
+    vi.stubGlobal(
+      'fetch',
+      overviewFetch({
+        coverage: [
+          {
+            source_document_id: 'doc-1',
+            status: 'unknown',
+            reason: 'explicit_processing_selection_required',
+          },
+          {
+            source_document_id: 'doc-2',
+            status: 'unknown',
+            reason: 'explicit_processing_selection_required',
+          },
+        ],
+      }),
+    );
+    renderApp(`/tenders/${tender.id}`);
+    expect(
+      await screen.findByText(
+        'Coverage unknown for 2 documents · explicit_processing_selection_required',
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it('reports coverage read errors with retry and no inferred status', async () => {
+    vi.stubGlobal(
+      'fetch',
+      overviewFetch({
+        coverage: new Response(
+          JSON.stringify({
+            error: { code: 'persistence_unavailable', message: 'Coverage failed' },
+          }),
+          { status: 503 },
+        ),
+      }),
+    );
+    renderApp(`/tenders/${tender.id}`);
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Document coverage could not be loaded',
+    );
+    expect(screen.getByRole('button', { name: 'Retry coverage' })).toBeInTheDocument();
+    expect(screen.queryByText(/Coverage (unknown|complete)/)).not.toBeInTheDocument();
+  });
+
+  it('qualifies counts from a full documents page and does not claim no original', async () => {
+    const documents = Array.from({ length: 100 }, (_, index) => ({
+      id: `doc-${index}`,
+      tender_id: tender.id,
+      kind: 'amendment',
+      amendment_order: index + 1,
+      filename: `A-${index}.pdf`,
+      content_sha256: 'sha',
+      published_at: null,
+    }));
+    vi.stubGlobal(
+      'fetch',
+      overviewFetch({ documents, history: [state, { ...state, id: 'prior', version: 16 }] }),
+    );
+    renderApp(`/tenders/${tender.id}`);
+    expect(
+      await screen.findByText('0 originals in the loaded list · 100 amendments in the loaded list'),
+    ).toBeInTheDocument();
+    expect(screen.getByText('More documents may exist.')).toBeInTheDocument();
+    expect(screen.getByText('2 revisions')).toBeInTheDocument();
+    expect(screen.queryByText('No original document')).not.toBeInTheDocument();
+    expect(
+      screen.getByText(
+        (_, element) =>
+          element?.tagName === 'P' &&
+          element.textContent?.includes(
+            'Current revision v17 · as-of order 42 · state ID state-value-verbatim',
+          ) === true,
+      ),
+    ).toBeInTheDocument();
   });
 });
 
@@ -219,6 +503,7 @@ describe('create and workspace (F2–F6)', () => {
     expect(screen.getByRole('dialog')).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Create tender' }));
     await waitFor(() => expect(router.state.location.pathname).toBe(`/tenders/${tender.id}`));
+    expect(await screen.findByRole('heading', { name: 'Bridge repair' })).toHaveFocus();
     expect(
       fetchMock.mock.calls.filter(([path]) => path === '/api/tenders').length,
     ).toBeGreaterThanOrEqual(2);
@@ -235,7 +520,7 @@ describe('create and workspace (F2–F6)', () => {
         return Promise.resolve(Response.json(tender, { status: 201 }));
       }
       return Promise.resolve(
-        path.startsWith('/api/tenders/') ? Response.json(tender) : Response.json([]),
+        path === `/api/tenders/${tender.id}` ? Response.json(tender) : Response.json([]),
       );
     });
     vi.stubGlobal('fetch', fetchMock);

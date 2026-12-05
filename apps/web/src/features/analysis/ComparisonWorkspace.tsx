@@ -1,7 +1,14 @@
-import { useMemo, useRef } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import { Link, useNavigate } from '@tanstack/react-router';
 import { Button } from '@/components/ui/button';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
 import {
   Sheet,
   SheetContent,
@@ -39,6 +46,14 @@ export function ComparisonWorkspace({
   const nav = useNavigate();
   const trigger = useRef<HTMLButtonElement | null>(null);
   const heading = useRef<HTMLHeadingElement>(null);
+  const [draft, setDraft] = useState<{
+    urlPair: string;
+    from: string;
+    to: string;
+  } | null>(null);
+  const urlPair = `${from ?? ''}\u0000${to ?? ''}`;
+  const draftFrom = draft?.urlPair === urlPair ? draft.from : (from ?? '');
+  const draftTo = draft?.urlPair === urlPair ? draft.to : (to ?? '');
   const state = useQuery({
     queryKey: reviewKeys.state(tenderId),
     queryFn: () => getState(tenderId),
@@ -143,9 +158,7 @@ export function ComparisonWorkspace({
   const label = (s: State) =>
     `v${s.version} · as-of ${s.as_of_order}${s.id === state.data?.id ? ' · Current' : ''} · ${s.id}`;
   const compare = () => {
-    const a = (document.getElementById('from-state') as HTMLSelectElement).value,
-      b = (document.getElementById('to-state') as HTMLSelectElement).value;
-    set({ from: a || undefined, to: b || undefined, inspect: undefined });
+    set({ from: draftFrom || undefined, to: draftTo || undefined, inspect: undefined });
   };
   const validPair =
     !!from &&
@@ -164,40 +177,48 @@ export function ComparisonWorkspace({
           Compare explicit authoritative revisions. No pair is selected automatically.
         </p>
       </header>
-      <section
-        key={`${from ?? ''}|${to ?? ''}`}
-        className="flex flex-wrap items-end gap-3"
-        aria-label="Comparison selection"
-      >
+      <section className="flex flex-wrap items-end gap-3" aria-label="Comparison selection">
         <label className="grid w-full min-w-0 gap-1 text-sm sm:w-auto sm:max-w-md">
           Earlier revision
-          <select
-            id="from-state"
-            className="h-9 w-full max-w-full min-w-0 rounded-md border bg-background px-2"
-            defaultValue={from ?? ''}
+          <Select
+            value={draftFrom || 'none'}
+            onValueChange={(value) =>
+              setDraft({ urlPair, from: value === 'none' ? '' : value, to: draftTo })
+            }
           >
-            <option value="">Choose earlier revision</option>
-            {snapshots.map((s) => (
-              <option key={s.id} value={s.id}>
-                {label(s)}
-              </option>
-            ))}
-          </select>
+            <SelectTrigger id="from-state" aria-label="Earlier revision" className="min-w-0">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="none">Choose earlier revision</SelectItem>
+              {snapshots.map((s) => (
+                <SelectItem key={s.id} value={s.id}>
+                  {label(s)}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
         </label>
         <label className="grid w-full min-w-0 gap-1 text-sm sm:w-auto sm:max-w-md">
           Later revision
-          <select
-            id="to-state"
-            className="h-9 w-full max-w-full min-w-0 rounded-md border bg-background px-2"
-            defaultValue={to ?? ''}
+          <Select
+            value={draftTo || 'none'}
+            onValueChange={(value) =>
+              setDraft({ urlPair, from: draftFrom, to: value === 'none' ? '' : value })
+            }
           >
-            <option value="">Choose later revision</option>
-            {snapshots.map((s) => (
-              <option key={s.id} value={s.id}>
-                {label(s)}
-              </option>
-            ))}
-          </select>
+            <SelectTrigger id="to-state" aria-label="Later revision" className="min-w-0">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="none">Choose later revision</SelectItem>
+              {snapshots.map((s) => (
+                <SelectItem key={s.id} value={s.id}>
+                  {label(s)}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
         </label>
         <Button onClick={compare}>Compare</Button>
       </section>
@@ -210,11 +231,11 @@ export function ComparisonWorkspace({
       ) : null}
       {validPair && query.isPending && <Skeleton className="h-24 w-full" />}
       {validPair && (
-        <p className="text-sm">
+        <p className="min-w-0 text-sm break-words">
           Comparing v{selected?.baseline_version ?? snapshots.find((s) => s.id === from)?.version}{' '}
-          <span className="font-mono">{from}</span> → v
+          <span className="font-mono break-all">{from}</span> → v
           {selected?.target_version ?? snapshots.find((s) => s.id === to)?.version}{' '}
-          <span className="font-mono">{to}</span>
+          <span className="font-mono break-all">{to}</span>
         </p>
       )}
       {validPair && query.isError && (

@@ -33,7 +33,9 @@ export function TenderTable({ tenders }: { tenders: Tender[] }) {
                   {tender.title}
                 </Link>
               </th>
-              <td className="px-3 text-muted-foreground">{tender.buyer || 'Buyer not recorded'}</td>
+              <td className="px-3 break-words text-muted-foreground">
+                {tender.buyer || 'Buyer not recorded'}
+              </td>
               <td className="px-3 whitespace-nowrap text-muted-foreground">
                 <time dateTime={tender.created_at}>
                   {new Date(tender.created_at).toLocaleDateString()}

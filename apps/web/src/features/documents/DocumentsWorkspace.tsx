@@ -564,6 +564,10 @@ function DocumentDetail({
           Open source PDF <span className="sr-only">opens in a new tab</span>
         </a>
       </div>
+      <p className="text-xs text-muted-foreground">
+        The PDF opens in a new tab. If the server cannot verify or serve it (integrity failure,
+        missing file, or capacity busy), that tab shows the API error; retry later from here.
+      </p>
       {document.kind === 'amendment' && document.amendment_order === null && (
         <div className="max-w-md border-t pt-4">
           <h3 className="font-medium">Confirm amendment order</h3>

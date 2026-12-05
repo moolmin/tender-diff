@@ -2,6 +2,7 @@ import type { State } from '@/features/review/types';
 import { useInfiniteQuery } from '@tanstack/react-query';
 import { documentKeys, listExtractionRuns } from '@/features/documents/api';
 import { Button } from '@/components/ui/button';
+import { Checkbox } from '@/components/ui/checkbox';
 import type { Analysis } from './types';
 
 export function AnalysisView({
@@ -82,8 +83,10 @@ export function AnalysisView({
                   <tr id={`finding-${f.finding_id}`} key={f.finding_id}>
                     <th className="p-2">
                       {requirement?.name ?? 'Unavailable'}
-                      <span className="block font-mono text-xs">Finding ID: {f.finding_id}</span>
-                      <span className="block font-mono text-xs">
+                      <span className="block font-mono text-xs break-all">
+                        Finding ID: {f.finding_id}
+                      </span>
+                      <span className="block font-mono text-xs break-all">
                         Requirement ID: {f.requirement_id}
                       </span>
                     </th>
@@ -245,10 +248,11 @@ export function AnalysisView({
             <article className="border-t py-3" key={p.identity}>
               <p>Proposed — application status unknown, review status unknown; not applied</p>
               <p>
-                Run ID: <span className="font-mono">{p.run_id}</span>
+                Run ID: <span className="font-mono break-all">{p.run_id}</span>
               </p>
               <p>
-                Source document ID: <span className="font-mono">{p.source_document_id}</span>
+                Source document ID:{' '}
+                <span className="font-mono break-all">{p.source_document_id}</span>
               </p>
               <p>Intent: {p.proposal.intent}</p>
               <p>Category: {p.proposal.category}</p>
@@ -301,12 +305,12 @@ function ProposalRunSelector({
             .filter((run) => run.outcome === 'success' && run.artifact_available)
             .map((run) => (
               <label className="block" key={run.id}>
-                <input
-                  type="checkbox"
+                <Checkbox
+                  aria-label={`Include successful run ${run.id}`}
                   checked={selected.includes(run.id)}
-                  onChange={(event) =>
+                  onCheckedChange={(checked) =>
                     onChange(
-                      event.target.checked
+                      checked === true
                         ? [...selected, run.id]
                         : selected.filter((id) => id !== run.id),
                     )

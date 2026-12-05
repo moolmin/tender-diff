@@ -439,8 +439,8 @@ describe('analysis and changes workspace', () => {
     await router.navigate({ to: '.', search: { from: s2, to: s3 } as never });
     await waitFor(() => {
       const selects = screen.getAllByRole('combobox');
-      expect(selects[0]).toHaveValue(s2);
-      expect(selects[1]).toHaveValue(s3);
+      expect(selects[0]).toHaveTextContent(s2);
+      expect(selects[1]).toHaveTextContent(s3);
     });
   });
   it.each([
@@ -663,7 +663,8 @@ describe('analysis and changes workspace', () => {
     await waitFor(() =>
       expect(calls.filter((call) => call.url.endsWith('/analysis'))).toHaveLength(1),
     );
-    await userEvent.selectOptions(screen.getAllByRole('combobox')[1], s3);
+    await userEvent.click(screen.getAllByRole('combobox')[1]!);
+    await userEvent.click(await screen.findByRole('option', { name: new RegExp(s3) }));
     await userEvent.click(screen.getByRole('button', { name: 'Compare' }));
     await waitFor(() =>
       expect(calls.filter((call) => call.url.endsWith('/analysis'))).toHaveLength(2),

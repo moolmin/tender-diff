@@ -19,6 +19,9 @@ function TendersPage() {
         <PageHeader title="Tenders" />
         <CreateTenderDialog />
       </div>
+      <p className="mb-4 text-sm text-muted-foreground">
+        Each tender workspace keeps its documents, reviews, and changes together.
+      </p>
       {tenders.isPending ? (
         <div aria-label="Loading tenders" className="space-y-2">
           {[0, 1, 2, 3].map((row) => (
@@ -26,7 +29,7 @@ function TendersPage() {
           ))}
         </div>
       ) : tenders.isError ? (
-        <section className="py-12 text-center">
+        <section role="alert" className="py-12 text-center">
           <h2 className="font-medium">
             {tenders.error instanceof ApiError &&
             tenders.error.status === 404 &&
@@ -54,6 +57,9 @@ function TendersPage() {
             <p className="mb-3 text-xs text-muted-foreground">More tenders may exist.</p>
           )}
           <TenderTable tenders={tenderRows} />
+          <p className="mt-2 text-xs text-muted-foreground">
+            {tenderRows.length} {tenderRows.length === 1 ? 'tender' : 'tenders'} loaded
+          </p>
           {hasMoreTenders && (
             <Button
               className="mt-4"
@@ -78,6 +84,9 @@ function TendersPage() {
             <CreateTenderDialog />
           </div>
         </section>
+      )}
+      {!tenders.isPending && !tenders.isError && tenderRows.length === 0 && (
+        <p className="mt-2 text-center text-xs text-muted-foreground">0 tenders loaded</p>
       )}
     </PageContainer>
   );

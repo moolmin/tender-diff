@@ -530,7 +530,9 @@ describe('current state and revision history', () => {
     await user.click(await screen.findByLabelText('Select decision-1'));
     await user.click(screen.getByRole('button', { name: 'Establish baseline' }));
     await user.click(await screen.findByRole('button', { name: 'Confirm baseline' }));
-    expect(await screen.findByText('Baseline established — state version 1')).toBeInTheDocument();
+    expect(
+      await screen.findByText('Baseline established. Current state version 1.'),
+    ).toBeInTheDocument();
     await waitFor(() =>
       expect(client.getQueryState(reviewKeys.history(tender))?.isInvalidated).toBe(true),
     );

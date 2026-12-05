@@ -95,7 +95,9 @@ export function ChangesView({
                         <tr key={e.change_id}>
                           <th className="p-2">
                             {to?.name ?? from?.name ?? 'Unavailable'}
-                            <span className="block font-mono text-xs">{e.requirement_id}</span>
+                            <span className="block font-mono text-xs break-all">
+                              {e.requirement_id}
+                            </span>
                           </th>
                           <td className="p-2">
                             {e.operation === 'add'

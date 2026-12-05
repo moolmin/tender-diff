@@ -5,6 +5,14 @@ import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { Checkbox } from '@/components/ui/checkbox';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
 import {
   getConflicts,
   decideConflict,
@@ -124,6 +132,7 @@ export function AmendmentReconciliation({
   const [storedBody, setStoredBody] = useState<string | undefined>(() => readPendingBody(bodyKey));
   const [conflictsVisible, setConflictsVisible] = useState(false);
   const [conflictIds, setConflictIds] = useState<string[]>([]);
+  const [conflictOperationCount, setConflictOperationCount] = useState(0);
   const [reviewChoice, setReviewChoice] = useState('');
   const [reviewRationale, setReviewRationale] = useState('');
   const [reviewError, setReviewError] = useState('');
@@ -163,7 +172,10 @@ export function AmendmentReconciliation({
     }
   })();
   const outcomePending = !!storedBody && !pendingDecisionApplied;
-  const applicationComplete = outcomeStatus === 'applied' || outcomeStatus === 'already_applied';
+  const applicationComplete =
+    application?.status === 'applied' ||
+    outcomeStatus === 'applied' ||
+    outcomeStatus === 'already_applied';
   const reviewMutation = useMutation({
     mutationFn: (body: { decision: string; rationale: string; decided_at: string }) =>
       recordDecision(tenderId, execution.id, body),
@@ -494,6 +506,7 @@ export function AmendmentReconciliation({
         }
         if (result.conflict_ids?.length) {
           setConflictIds(result.conflict_ids);
+          setConflictOperationCount(result.operation_ids?.length ?? 0);
           setConflictsVisible(true);
           await Promise.all([
             client.invalidateQueries({ queryKey: reviewKeys.conflicts(tenderId) }),
@@ -587,7 +600,12 @@ export function AmendmentReconciliation({
       {proposal && (
         <section className="space-y-2 rounded-md border p-3">
           <h4 className="font-medium">
-            Extracted amendment proposal — unverified candidate, not applied
+            Extracted amendment proposal —{' '}
+            {applicationComplete
+              ? 'applied'
+              : applicationAllowsAction
+                ? 'unverified candidate, not applied'
+                : 'unverified candidate'}
           </h4>
           <p>Intent: {proposal.proposal.intent}</p>
           <p>Target description: {proposal.proposal.target_description ?? 'unknown'}</p>
@@ -658,18 +676,21 @@ export function AmendmentReconciliation({
           ))}
           {application?.status !== 'applied' && (
             <label className="flex items-start gap-2">
-              <input
-                type="checkbox"
+              <Checkbox
+                aria-label={`Supersede these ${ids.length} decisions for this application only; history is kept`}
                 checked={supersede}
                 disabled={outcomePending || applicationComplete || !applicationAllowsAction}
-                onChange={(event) => {
-                  setSupersede(event.target.checked);
-                  setConfirmedBlockerIds(event.target.checked ? [...ids] : undefined);
+                onCheckedChange={(checked) => {
+                  const selected = checked === true;
+                  setSupersede(selected);
+                  setConfirmedBlockerIds(selected ? [...ids] : undefined);
                   setBlockerSetChanged(false);
                   discardPreview();
                 }}
               />
-              Supersede these {ids.length} decisions for this application only; history is kept
+              <span>
+                Supersede these {ids.length} decisions for this application only; history is kept
+              </span>
             </label>
           )}
           {blockerSetChanged && !outcomePending && (
@@ -677,84 +698,88 @@ export function AmendmentReconciliation({
           )}
         </div>
       )}
-      <section className="space-y-2 border-t pt-4" aria-label="Amendment review status">
-        {applicationQuery.isPending ? (
-          <p>Decision form unavailable while application status loads.</p>
-        ) : applicationQuery.isError ? (
-          <p>Decision form unavailable because application status could not be loaded.</p>
-        ) : application?.status === 'ambiguous' ? (
-          <p>Decision form unavailable because application status is ambiguous.</p>
-        ) : application?.status === 'applied' ? (
-          <p>
-            Already applied in state v{application.applications?.[0]?.resulting_state.version};
-            further decisions are not offered because they cannot change the applied state.
-          </p>
-        ) : (
-          <form
-            className="space-y-3"
-            onSubmit={(event) => {
-              event.preventDefault();
-              const rationale = reviewRationale.trim();
-              if (!reviewChoice || !rationale) {
-                setReviewError('Choose Reject or Defer and enter a rationale.');
-                return;
-              }
-              setReviewError('');
-              setReviewNotice('');
-              reviewMutation.mutate({
-                decision: reviewChoice,
-                rationale,
-                decided_at: new Date().toISOString(),
-              });
-            }}
-          >
-            <h4 className="font-medium">Record amendment review decision</h4>
-            <fieldset
-              className="flex gap-4"
-              disabled={reviewMutation.isPending}
-              aria-describedby={reviewError ? `amendment-review-error-${execution.id}` : undefined}
+      {!applicationComplete && (
+        <section className="space-y-2 border-t pt-4" aria-label="Amendment review status">
+          {applicationQuery.isPending ? (
+            <p>Decision form unavailable while application status loads.</p>
+          ) : applicationQuery.isError ? (
+            <p>Decision form unavailable because application status could not be loaded.</p>
+          ) : application?.status === 'ambiguous' ? (
+            <p>Decision form unavailable because application status is ambiguous.</p>
+          ) : application?.status === 'applied' ? (
+            <p>
+              Already applied in state v{application.applications?.[0]?.resulting_state.version};
+              further decisions are not offered because they cannot change the applied state.
+            </p>
+          ) : (
+            <form
+              className="space-y-3"
+              onSubmit={(event) => {
+                event.preventDefault();
+                const rationale = reviewRationale.trim();
+                if (!reviewChoice || !rationale) {
+                  setReviewError('Choose Reject or Defer and enter a rationale.');
+                  return;
+                }
+                setReviewError('');
+                setReviewNotice('');
+                reviewMutation.mutate({
+                  decision: reviewChoice,
+                  rationale,
+                  decided_at: new Date().toISOString(),
+                });
+              }}
             >
-              <legend>Decision</legend>
-              {(['reject', 'defer'] as const).map((choice) => (
-                <label key={choice} className="inline-flex items-center gap-2">
-                  <input
-                    type="radio"
-                    name={`amendment-review-${execution.id}`}
-                    value={choice}
-                    checked={reviewChoice === choice}
-                    onChange={() => setReviewChoice(choice)}
-                  />
-                  {choice === 'reject' ? 'Reject' : 'Defer'}
-                </label>
-              ))}
-            </fieldset>
-            <label className="block space-y-1 text-sm">
-              Why reject or defer?
-              <textarea
-                className="min-h-20 w-full rounded-md border bg-background p-2"
-                value={reviewRationale}
+              <h4 className="font-medium">Record amendment review decision</h4>
+              <fieldset
+                className="flex gap-4"
                 disabled={reviewMutation.isPending}
                 aria-describedby={
                   reviewError ? `amendment-review-error-${execution.id}` : undefined
                 }
-                onChange={(event) => setReviewRationale(event.target.value)}
-              />
-            </label>
-            {reviewError && (
-              <p id={`amendment-review-error-${execution.id}`} role="alert">
-                {reviewError}
-              </p>
-            )}
-            {reviewNotice && <p role="status">{reviewNotice}</p>}
-            <Button
-              type="submit"
-              disabled={reviewMutation.isPending || !reviewChoice || !reviewRationale.trim()}
-            >
-              {reviewMutation.isPending ? 'Recording…' : 'Record decision'}
-            </Button>
-          </form>
-        )}
-      </section>
+              >
+                <legend>Decision</legend>
+                {(['reject', 'defer'] as const).map((choice) => (
+                  <label key={choice} className="inline-flex items-center gap-2">
+                    <input
+                      type="radio"
+                      name={`amendment-review-${execution.id}`}
+                      value={choice}
+                      checked={reviewChoice === choice}
+                      onChange={() => setReviewChoice(choice)}
+                    />
+                    {choice === 'reject' ? 'Reject' : 'Defer'}
+                  </label>
+                ))}
+              </fieldset>
+              <label className="block space-y-1 text-sm">
+                Why reject or defer?
+                <textarea
+                  className="min-h-20 w-full rounded-md border bg-background p-2"
+                  value={reviewRationale}
+                  disabled={reviewMutation.isPending}
+                  aria-describedby={
+                    reviewError ? `amendment-review-error-${execution.id}` : undefined
+                  }
+                  onChange={(event) => setReviewRationale(event.target.value)}
+                />
+              </label>
+              {reviewError && (
+                <p id={`amendment-review-error-${execution.id}`} role="alert">
+                  {reviewError}
+                </p>
+              )}
+              {reviewNotice && <p role="status">{reviewNotice}</p>}
+              <Button
+                type="submit"
+                disabled={reviewMutation.isPending || !reviewChoice || !reviewRationale.trim()}
+              >
+                {reviewMutation.isPending ? 'Recording…' : 'Record decision'}
+              </Button>
+            </form>
+          )}
+        </section>
+      )}
       {stateQuery.isPending && <p role="status">Loading prior state…</p>}
       {stateQuery.isError &&
         (stateQuery.error instanceof ApiError && stateQuery.error.code === 'baseline_missing' ? (
@@ -765,7 +790,7 @@ export function AmendmentReconciliation({
       {proposal && intent && !['add', 'update', 'remove'].includes(intent) && (
         <p>This proposal intent cannot be applied through amendment reconciliation.</p>
       )}
-      {state && proposal && ['update', 'remove'].includes(intent ?? '') && (
+      {!applicationComplete && state && proposal && ['update', 'remove'].includes(intent ?? '') && (
         <div className="space-y-2">
           <Button
             type="button"
@@ -817,7 +842,7 @@ export function AmendmentReconciliation({
           )}
         </div>
       )}
-      {intent === 'add' && (
+      {!applicationComplete && intent === 'add' && (
         <div className="space-y-1">
           <Label htmlFor={`addition-name-${execution.id}`}>Approved requirement name</Label>
           <Input
@@ -831,47 +856,53 @@ export function AmendmentReconciliation({
           />
         </div>
       )}
-      {['add', 'update'].includes(intent ?? '') && (
+      {!applicationComplete && ['add', 'update'].includes(intent ?? '') && (
         <div className="space-y-1">
-          <Label htmlFor={`amendment-category-${execution.id}`}>
+          <Label id={`amendment-category-label-${execution.id}`}>
             Requirement category — human decision, distinct from accepting the proposed value
           </Label>
-          <select
-            id={`amendment-category-${execution.id}`}
-            className="block h-9 w-full rounded-md border bg-background px-2"
-            value={categoryChoice}
-            disabled={outcomePending || applicationComplete || !applicationAllowsAction}
-            onChange={(event) => {
-              setCategoryChoice(event.target.value);
+          <Select
+            value={categoryChoice || 'omit'}
+            onValueChange={(value) => {
+              setCategoryChoice(value === 'omit' ? '' : value);
               discardPreview();
             }}
+            disabled={outcomePending || applicationComplete || !applicationAllowsAction}
           >
-            <option value="">No category decision</option>
-            <option value="unknown">Category unknown</option>
-            {(
-              [
-                'tender_metadata',
-                'date',
-                'eligibility',
-                'mandatory_requirement',
-                'submission_document',
-                'submission_instruction',
-                'evaluation_criterion',
-                'financial_requirement',
-                'insurance_requirement',
-                'bonding_requirement',
-                'amendment_instruction',
-                'other_requirement',
-              ] as ProcurementCategory[]
-            ).map((category) => (
-              <option key={category} value={category}>
-                {category}
-              </option>
-            ))}
-          </select>
+            <SelectTrigger
+              id={`amendment-category-${execution.id}`}
+              aria-labelledby={`amendment-category-label-${execution.id}`}
+            >
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="omit">No category decision</SelectItem>
+              <SelectItem value="unknown">Category unknown</SelectItem>
+              {(
+                [
+                  'tender_metadata',
+                  'date',
+                  'eligibility',
+                  'mandatory_requirement',
+                  'submission_document',
+                  'submission_instruction',
+                  'evaluation_criterion',
+                  'financial_requirement',
+                  'insurance_requirement',
+                  'bonding_requirement',
+                  'amendment_instruction',
+                  'other_requirement',
+                ] as ProcurementCategory[]
+              ).map((category) => (
+                <SelectItem key={category} value={category}>
+                  {category}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
         </div>
       )}
-      {proposal && ['add', 'update', 'remove'].includes(intent ?? '') && (
+      {!applicationComplete && proposal && ['add', 'update', 'remove'].includes(intent ?? '') && (
         <div className="space-y-1">
           <Label htmlFor={`amendment-rationale-${execution.id}`}>Rationale</Label>
           <textarea
@@ -890,35 +921,37 @@ export function AmendmentReconciliation({
       {docsQuery.isError && (
         <p role="alert">All source documents could not be loaded; preview is unavailable.</p>
       )}
-      <Button
-        type="button"
-        disabled={
-          outcomePending ||
-          applicationComplete ||
-          !isReady ||
-          !proposal ||
-          !state ||
-          !canTarget ||
-          !rationale.trim() ||
-          previewMutation.isPending ||
-          (['update', 'remove'].includes(intent ?? '') && !discovery?.includes(selectedTarget)) ||
-          !['add', 'update', 'remove'].includes(intent ?? '')
-        }
-        onClick={() => {
-          if (!outcomePending) setOutcome('');
-          setApplyError('');
-          previewMutation.mutate();
-        }}
-      >
-        {previewMutation.isPending ? 'Previewing…' : 'Preview amendment'}
-      </Button>
+      {!applicationComplete && (
+        <Button
+          type="button"
+          disabled={
+            outcomePending ||
+            applicationComplete ||
+            !isReady ||
+            !proposal ||
+            !state ||
+            !canTarget ||
+            !rationale.trim() ||
+            previewMutation.isPending ||
+            (['update', 'remove'].includes(intent ?? '') && !discovery?.includes(selectedTarget)) ||
+            !['add', 'update', 'remove'].includes(intent ?? '')
+          }
+          onClick={() => {
+            if (!outcomePending) setOutcome('');
+            setApplyError('');
+            previewMutation.mutate();
+          }}
+        >
+          {previewMutation.isPending ? 'Previewing…' : 'Preview amendment'}
+        </Button>
+      )}
       {previewMutation.isError && (
         <p role="alert">
           {previewMutation.error instanceof ApiError ? previewMutation.error.message : applyError}
         </p>
       )}
       {previewNotice && !outcomePending && <p role="status">{previewNotice}</p>}
-      {preview && !outcomePending && applicationAllowsAction && (
+      {!applicationComplete && preview && !outcomePending && applicationAllowsAction && (
         <section className="space-y-2 rounded-md border p-3">
           <p>Resolution status: {preview.resolution.status}</p>
           <p>Reason: {preview.resolution.reason}</p>
@@ -1014,6 +1047,7 @@ export function AmendmentReconciliation({
           conflicts={(conflictsQuery.data ?? []).filter((item) => conflictIds.includes(item.id))}
           loading={conflictsQuery.isPending}
           error={conflictsQuery.isError}
+          singleOperation={conflictOperationCount === 1}
           onSave={saveConflict}
         />
       )}
@@ -1060,11 +1094,13 @@ function AmendmentConflicts({
   conflicts,
   loading,
   error,
+  singleOperation,
   onSave,
 }: {
   conflicts: ConflictRecord[];
   loading: boolean;
   error: boolean;
+  singleOperation: boolean;
   onSave: (
     conflict: ConflictRecord,
     action: string,
@@ -1127,6 +1163,12 @@ function AmendmentConflicts({
         return (
           <article key={conflict.id} className="space-y-2 border-t pt-3">
             <p>Code: {conflictCode}</p>
+            {singleOperation && (
+              <p>
+                Accepting the only input records a decision but does not repair the failed
+                precondition; refresh state and preview again.
+              </p>
+            )}
             <p className="break-all">Target requirement ID: {targetId}</p>
             <fieldset>
               <legend>Choose an explicit conflict decision</legend>

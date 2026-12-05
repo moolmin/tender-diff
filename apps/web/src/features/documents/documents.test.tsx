@@ -817,6 +817,9 @@ describe('Documents workspace', () => {
     expect(link).toHaveAttribute('href', `/api/documents/${docA}/content`);
     expect(link).toHaveAttribute('target', '_blank');
     expect(link).toHaveAttribute('rel', 'noopener noreferrer');
+    expect(
+      screen.getByText(/If the server cannot verify or serve it.*retry later from here/),
+    ).toBeInTheDocument();
     expect(documentContentUrl(docA, 8)).toBe(`/api/documents/${docA}/content#page=8`);
   });
 

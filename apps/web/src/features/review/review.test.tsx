@@ -260,18 +260,18 @@ describe('original review and baseline acceptance scenarios', () => {
     harness(<DecisionForm tenderId={tender} execution={execution()} artifact={artifact} />);
     await user.click(screen.getByRole('radio', { name: 'accept' }));
     expect(screen.getByText('Model-suggested category (unverified): date')).toBeInTheDocument();
-    const category = screen.getByLabelText(/Requirement category/);
-    expect(category).toHaveValue('');
-    await user.type(screen.getByLabelText('Rationale'), 'Accepted value');
+    const category = screen.getByRole('combobox', { name: /Requirement category/ });
+    expect(category).toHaveTextContent('No category decision');
+    fireEvent.change(screen.getByLabelText('Rationale'), { target: { value: 'Accepted value' } });
     await user.click(screen.getByRole('button', { name: 'Record decision' }));
     await waitFor(() => expect(posts).toHaveLength(1));
     expect(posts[0]).not.toHaveProperty('metadata_approval');
     await user.click(screen.getByRole('radio', { name: 'accept' }));
-    await user.selectOptions(
-      screen.getByLabelText(/Requirement category/),
-      'mandatory_requirement',
-    );
-    await user.type(screen.getByLabelText('Rationale'), 'Accepted with category');
+    await user.click(screen.getByRole('combobox', { name: /Requirement category/ }));
+    await user.keyboard('{ArrowDown}{ArrowDown}{ArrowDown}{ArrowDown}{ArrowDown}{Enter}');
+    fireEvent.change(screen.getByLabelText('Rationale'), {
+      target: { value: 'Accepted with category' },
+    });
     await user.click(screen.getByRole('button', { name: 'Record decision' }));
     await waitFor(() => expect(posts).toHaveLength(2));
     expect(posts[1]).toMatchObject({
@@ -990,7 +990,9 @@ describe('original review and baseline acceptance scenarios', () => {
         executions={[]}
       />,
     );
-    expect(await screen.findByText(/Baseline established — state version 1/)).toBeInTheDocument();
+    expect(
+      await screen.findByText(/Baseline established\. Current state version 1/),
+    ).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Establish baseline' })).not.toBeInTheDocument();
   });
   it('B2 reviews a returned conflict explicitly and retries the identical baseline request with identities', async () => {
@@ -1080,7 +1082,7 @@ describe('original review and baseline acceptance scenarios', () => {
       screen.getByRole('button', { name: 'Retry baseline with reviewed conflicts' }),
     );
     await user.click(screen.getByRole('button', { name: 'Confirm baseline' }));
-    await screen.findByText('Baseline established — state version 2');
+    await screen.findByText('Baseline established. Current state version 2.');
     expect(postCalls.filter((call) => call.url.endsWith('/baseline'))).toEqual([
       { url: `/api/tenders/${tender}/baseline`, body: { request: baselineRequest } },
       {
@@ -1141,7 +1143,9 @@ describe('original review and baseline acceptance scenarios', () => {
     await user.click(await screen.findByLabelText('Select decision-1'));
     await user.click(screen.getByRole('button', { name: 'Establish baseline' }));
     await user.click(screen.getByRole('button', { name: 'Confirm baseline' }));
-    expect(await screen.findByText(/Baseline established — state version 1/)).toBeInTheDocument();
+    expect(
+      await screen.findByText(/Baseline established\. Current state version 1/),
+    ).toBeInTheDocument();
     expect(posts).toEqual([{ request: baselineRequest }]);
     expect(stateReads).toBe(2);
     expect(screen.queryByRole('button', { name: 'Establish baseline' })).not.toBeInTheDocument();
@@ -1618,7 +1622,9 @@ describe('original review and baseline acceptance scenarios', () => {
     expect(posts).toEqual([
       { url: `/api/tenders/${tender}/baseline`, body: { request: baselineRequest } },
     ]);
-    expect(screen.queryByText(/Baseline established — state version/)).not.toBeInTheDocument();
+    expect(
+      screen.queryByText(/Baseline established\. Current state version/),
+    ).not.toBeInTheDocument();
   });
   it('A4 manual conflict-decision retry reuses the identical payload after invalid_response', async () => {
     let conflictAttempts = 0;

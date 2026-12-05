@@ -1,4 +1,5 @@
 import { createFileRoute, Link, Outlet } from '@tanstack/react-router';
+import { useEffect, useRef } from 'react';
 import { PageContainer } from '@/components/layout/PageContainer';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Button } from '@/components/ui/button';
@@ -17,6 +18,10 @@ const tabs = [
 function TenderWorkspace() {
   const { tenderId } = Route.useParams();
   const tender = useTender(tenderId);
+  const heading = useRef<HTMLHeadingElement>(null);
+  useEffect(() => {
+    if (tender.isSuccess) heading.current?.focus();
+  }, [tender.isSuccess, tender.data?.id]);
   if (tender.isPending)
     return (
       <PageContainer>
@@ -58,7 +63,13 @@ function TenderWorkspace() {
   const item = tender.data;
   return (
     <PageContainer>
-      <h1 className="text-xl leading-7 font-semibold tracking-tight">{item.title}</h1>
+      <h1
+        ref={heading}
+        tabIndex={-1}
+        className="text-xl leading-7 font-semibold tracking-tight break-words focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+      >
+        {item.title}
+      </h1>
       <p className="mt-1 text-sm text-muted-foreground">{item.buyer || 'Buyer not recorded'}</p>
       <nav aria-label="Tender workspace" className="-mx-1 mt-6 overflow-x-auto border-b">
         <ul className="flex min-w-max gap-1 px-1">

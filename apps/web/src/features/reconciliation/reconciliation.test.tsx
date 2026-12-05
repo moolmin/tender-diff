@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query';
-import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { DecisionForm } from '@/features/review/ReviewSections';
@@ -488,8 +488,8 @@ describe('amendment reconciliation', () => {
     await user.click(await screen.findByRole('button', { name: 'Find server-matched targets' }));
     await user.click(await screen.findByRole('radio', { name: /Bond requirement-1/ }));
     await user.type(screen.getByLabelText('Rationale'), 'Reviewed category');
-    const category = screen.getByLabelText(/Requirement category/);
-    expect(category).toHaveValue('');
+    const category = screen.getByRole('combobox', { name: /Requirement category/ });
+    expect(category).toHaveTextContent('No category decision');
     await user.click(screen.getByRole('button', { name: 'Preview amendment' }));
     await screen.findByText('Resolution status: resolved');
     let resolveCalls = calls.mock.calls.filter(([url]) =>
@@ -498,7 +498,9 @@ describe('amendment reconciliation', () => {
     let body = JSON.parse(String(resolveCalls.at(-1)?.[1]?.body));
     expect(body.decision.version).toBe('amendment-review-v1');
     expect(body.decision).not.toHaveProperty('metadata_approval');
-    await user.selectOptions(category, 'mandatory_requirement');
+    await user.click(category);
+    await user.keyboard('{ArrowDown}');
+    await user.click(await screen.findByRole('option', { name: 'mandatory_requirement' }));
     expect(screen.queryByText('Resolution status: resolved')).not.toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Preview amendment' }));
     await screen.findByText('Resolution status: resolved');
@@ -511,7 +513,9 @@ describe('amendment reconciliation', () => {
         normalized: { action: 'unknown' },
       },
     });
-    await user.selectOptions(category, 'date');
+    await user.click(category);
+    await user.keyboard('{ArrowDown}');
+    await user.click(await screen.findByRole('option', { name: 'date' }));
     expect(screen.queryByText('Resolution status: resolved')).not.toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Preview amendment' }));
     await screen.findByText('Resolution status: resolved');
@@ -825,10 +829,11 @@ describe('amendment reconciliation', () => {
       expect(screen.getByText('Observed state: state-2')).toBeInTheDocument();
       expect(analysisReads).toBeGreaterThan(analysisReadsBeforeApply);
     });
-    expect(screen.getByRole('button', { name: 'Preview amendment' })).toBeDisabled();
-    expect(screen.getByRole('button', { name: 'Find server-matched targets' })).toBeDisabled();
-    expect(screen.getByRole('radio', { name: /Bond requirement-1/ })).toBeDisabled();
-    expect(screen.getByLabelText('Rationale')).toBeDisabled();
+    expect(screen.queryByRole('button', { name: 'Preview amendment' })).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole('button', { name: 'Find server-matched targets' }),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('Rationale')).not.toBeInTheDocument();
   });
 
   it('discards an open preview when the prior state ID changes', async () => {
@@ -968,6 +973,7 @@ describe('amendment reconciliation', () => {
             status: 'conflict',
             reason_code: 'application_conflict_gate',
             conflict_ids: [conflict.id],
+            operation_ids: ['op-1'],
           },
           409,
         );
@@ -987,6 +993,11 @@ describe('amendment reconciliation', () => {
     await user.click(screen.getByRole('button', { name: 'Preview amendment' }));
     await user.click(await screen.findByRole('button', { name: 'Apply amendment' }));
     await user.click(screen.getByRole('button', { name: 'Confirm apply' }));
+    expect(
+      await screen.findByText(
+        /Accepting the only input records a decision but does not repair the failed precondition/,
+      ),
+    ).toBeInTheDocument();
     await user.click(await screen.findByRole('radio', { name: 'accept' }));
     await user.click(screen.getByRole('radio', { name: 'Accept operation ID: op-1' }));
     await user.type(screen.getAllByLabelText('Rationale').at(-1)!, 'Resolve conflict');
@@ -1251,7 +1262,7 @@ describe('amendment reconciliation', () => {
     expect(
       screen.queryByRole('button', { name: 'Resend the identical request' }),
     ).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Preview amendment' })).toBeDisabled();
+    expect(screen.queryByRole('button', { name: 'Preview amendment' })).not.toBeInTheDocument();
     expect(
       screen.getByText(/a new preview would create a different operation/),
     ).toBeInTheDocument();
@@ -1489,14 +1500,21 @@ describe('amendment reconciliation', () => {
     });
     harness(<DecisionForm tenderId={tender} execution={execution()} />);
     expect(await screen.findByText('Already applied in state version 2.')).toBeInTheDocument();
+    const proposalHeading = screen.getByRole('heading', {
+      name: 'Extracted amendment proposal — applied',
+    });
+    expect(proposalHeading).toBeInTheDocument();
+    expect(
+      within(proposalHeading.closest('section')!).queryByText(/not applied/i),
+    ).not.toBeInTheDocument();
     expect(
       screen.queryByRole('heading', { name: 'Record amendment review decision' }),
     ).not.toBeInTheDocument();
-    const discover = screen.getByRole('button', { name: 'Find server-matched targets' });
-    expect(discover).toBeDisabled();
-    await userEvent.setup().click(discover);
-    expect(screen.getByRole('button', { name: 'Preview amendment' })).toBeDisabled();
-    expect(screen.getByLabelText('Rationale')).toBeDisabled();
+    expect(
+      screen.queryByRole('button', { name: 'Find server-matched targets' }),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Preview amendment' })).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('Rationale')).not.toBeInTheDocument();
     expect(calls.mock.calls.some(([url]) => String(url).endsWith('/amendments/resolve'))).toBe(
       false,
     );
@@ -1575,6 +1593,16 @@ describe('amendment reconciliation', () => {
       harness(<DecisionForm tenderId={tender} execution={execution()} />);
       const previewButton = await screen.findByRole('button', { name: 'Preview amendment' });
       await waitFor(() => expect(previewButton).toBeDisabled());
+      expect(
+        await screen.findByRole('heading', {
+          name: 'Extracted amendment proposal — unverified candidate',
+        }),
+      ).toBeInTheDocument();
+      expect(
+        screen.queryByRole('heading', {
+          name: /Extracted amendment proposal — (?:applied|unverified candidate, not applied)/,
+        }),
+      ).not.toBeInTheDocument();
       expect(
         screen.queryByRole('heading', { name: 'Record amendment review decision' }),
       ).not.toBeInTheDocument();
@@ -1691,7 +1719,7 @@ describe('amendment reconciliation', () => {
       await screen.findByRole('button', { name: 'Resend the identical request' }),
     ).toBeInTheDocument();
     expect(window.sessionStorage.getItem(key)).toBe(body);
-    expect(screen.getByRole('button', { name: 'Preview amendment' })).toBeDisabled();
+    expect(screen.queryByRole('button', { name: 'Preview amendment' })).not.toBeInTheDocument();
   });
 
   it('U5 preserves a pending body when B3 says not applied and resends it byte-for-byte', async () => {
