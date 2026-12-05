@@ -406,6 +406,19 @@ class DocumentParseRunRepository:
         )
         return tuple(self._domain(row) for row in rows)
 
+    def latest_with_artifact(self, source_document_id: UUID) -> ParseRun | None:
+        # Served backward by ix_document_parse_runs_source_started_id.
+        row = self.session.scalars(
+            select(DocumentParseRunRecord)
+            .where(
+                DocumentParseRunRecord.source_document_id == source_document_id,
+                DocumentParseRunRecord.artifact_sha256.is_not(None),
+            )
+            .order_by(DocumentParseRunRecord.started_at.desc(), DocumentParseRunRecord.id.desc())
+            .limit(1)
+        ).first()
+        return self._domain(row) if row else None
+
     @staticmethod
     def _domain(row: DocumentParseRunRecord) -> ParseRun:
         try:

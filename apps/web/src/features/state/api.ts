@@ -53,16 +53,20 @@ export type EvidenceSpan = {
     end_offset: number | null;
   };
 };
+// The evidence endpoints accept at most 100 IDs per request.
+const chunks = (ids: string[]) => {
+  const groups: string[][] = [];
+  for (let i = 0; i < ids.length; i += 100) groups.push(ids.slice(i, i + 100));
+  return groups;
+};
+const idsQuery = (group: string[]) => group.map((id) => `ids=${encodeURIComponent(id)}`).join('&');
 export async function getEvidence(
   t: string,
   ids: string[],
 ): Promise<{ evidence: EvidenceSpan[]; missing_ids: string[] }> {
-  const groups: string[][] = [];
-  for (let i = 0; i < ids.length; i += 100) groups.push(ids.slice(i, i + 100));
   const results = await Promise.all(
-    groups.map(async (group) => {
-      const query = group.map((id) => `ids=${encodeURIComponent(id)}`).join('&');
-      const data: unknown = await apiFetch(`${base(t)}/evidence?${query}`);
+    chunks(ids).map(async (group) => {
+      const data: unknown = await apiFetch(`${base(t)}/evidence?${idsQuery(group)}`);
       if (!record(data) || !Array.isArray(data.evidence) || !Array.isArray(data.missing_ids))
         invalid();
       return data as { evidence: EvidenceSpan[]; missing_ids: string[] };
@@ -70,6 +74,68 @@ export async function getEvidence(
   );
   return {
     evidence: results.flatMap((x) => x.evidence),
+    missing_ids: results.flatMap((x) => x.missing_ids),
+  };
+}
+export type EvidenceExcerpt = {
+  evidence: EvidenceSpan;
+  filename: string;
+  document_kind: 'original' | 'amendment';
+  amendment_order: number | null;
+  parse_run_id: string | null;
+  excerpt: {
+    status:
+      | 'at_recorded_offsets'
+      | 'unique_text_match'
+      | 'ambiguous_text_match'
+      | 'quote_not_found'
+      | 'page_failed'
+      | 'page_unavailable'
+      | 'parse_unavailable';
+    text: string | null;
+    quote_start: number | null;
+    quote_end: number | null;
+    truncated_before: boolean;
+    truncated_after: boolean;
+  };
+};
+const excerptItem = (x: unknown) => {
+  if (!record(x) || !record(x.evidence) || !record(x.excerpt)) return false;
+  const { text, quote_start: start, quote_end: end } = x.excerpt;
+  return (
+    typeof x.evidence.id === 'string' &&
+    typeof x.evidence.quote === 'string' &&
+    typeof x.filename === 'string' &&
+    ['original', 'amendment'].includes(String(x.document_kind)) &&
+    typeof x.excerpt.status === 'string' &&
+    (text === null ||
+      (typeof text === 'string' &&
+        typeof start === 'number' &&
+        typeof end === 'number' &&
+        0 <= start &&
+        start <= end &&
+        end <= text.length))
+  );
+};
+export async function getEvidenceExcerpts(
+  t: string,
+  ids: string[],
+): Promise<{ items: EvidenceExcerpt[]; missing_ids: string[] }> {
+  const results = await Promise.all(
+    chunks(ids).map(async (group) => {
+      const data: unknown = await apiFetch(`${base(t)}/evidence/excerpts?${idsQuery(group)}`);
+      if (
+        !record(data) ||
+        !Array.isArray(data.items) ||
+        !data.items.every(excerptItem) ||
+        !Array.isArray(data.missing_ids)
+      )
+        invalid();
+      return data as { items: EvidenceExcerpt[]; missing_ids: string[] };
+    }),
+  );
+  return {
+    items: results.flatMap((x) => x.items),
     missing_ids: results.flatMap((x) => x.missing_ids),
   };
 }

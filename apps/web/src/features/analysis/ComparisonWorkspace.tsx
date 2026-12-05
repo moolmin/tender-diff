@@ -1,4 +1,6 @@
-import { useMemo, useRef, useState } from 'react';
+import { Fragment, useMemo, useRef, useState } from 'react';
+import { ArrowRight } from 'lucide-react';
+import { Identifier } from '@/components/workspace';
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import { Link, useNavigate } from '@tanstack/react-router';
 import { Button } from '@/components/ui/button';
@@ -155,8 +157,20 @@ export function ComparisonWorkspace({
         Only one authoritative revision; comparison needs two.
       </p>
     );
-  const label = (s: State) =>
-    `v${s.version} · as-of ${s.as_of_order}${s.id === state.data?.id ? ' · Current' : ''} · ${s.id}`;
+  // as-of order 0 is the original; n means amendments through order n are applied.
+  const stage = (s: State) => (s.as_of_order === 0 ? 'Original' : `Amendment ${s.as_of_order}`);
+  const revision = (s: State) => (
+    <span className="flex min-w-0 items-center gap-1.5">
+      <span className="font-medium tabular-nums">v{s.version}</span>
+      <span className="truncate">{stage(s)}</span>
+      {s.id === state.data?.id && (
+        <span className="rounded-sm bg-accent px-1 text-xs font-medium text-accent-foreground">
+          Current
+        </span>
+      )}
+      <Identifier value={s.id} className="ml-1" />
+    </span>
+  );
   const compare = () => {
     set({ from: draftFrom || undefined, to: draftTo || undefined, inspect: undefined });
   };
@@ -174,55 +188,52 @@ export function ComparisonWorkspace({
           {view === 'changes' ? 'Changes' : 'Analysis'}
         </h2>
         <p className="mt-0.5 text-sm text-muted-foreground">
-          Compare explicit authoritative revisions. No pair is selected automatically.
+          Choose two authoritative revisions to compare. No pair is selected automatically.
         </p>
       </header>
-      <section
-        className="flex flex-wrap items-end gap-3 rounded-lg border bg-card p-3"
-        aria-label="Comparison selection"
-      >
-        <label className="grid w-full min-w-0 gap-1.5 text-xs font-medium text-muted-foreground sm:w-auto sm:max-w-md">
-          Earlier revision
-          <Select
-            value={draftFrom || 'none'}
-            onValueChange={(value) =>
-              setDraft({ urlPair, from: value === 'none' ? '' : value, to: draftTo })
-            }
-          >
-            <SelectTrigger id="from-state" aria-label="Earlier revision" className="min-w-0">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="none">Choose earlier revision</SelectItem>
-              {snapshots.map((s) => (
-                <SelectItem key={s.id} value={s.id}>
-                  {label(s)}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        </label>
-        <label className="grid w-full min-w-0 gap-1.5 text-xs font-medium text-muted-foreground sm:w-auto sm:max-w-md">
-          Later revision
-          <Select
-            value={draftTo || 'none'}
-            onValueChange={(value) =>
-              setDraft({ urlPair, from: draftFrom, to: value === 'none' ? '' : value })
-            }
-          >
-            <SelectTrigger id="to-state" aria-label="Later revision" className="min-w-0">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="none">Choose later revision</SelectItem>
-              {snapshots.map((s) => (
-                <SelectItem key={s.id} value={s.id}>
-                  {label(s)}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        </label>
+      <section className="flex flex-wrap items-end gap-2" aria-label="Comparison selection">
+        {(['from', 'to'] as const).map((side) => (
+          <Fragment key={side}>
+            {side === 'to' && (
+              <ArrowRight
+                aria-hidden="true"
+                className="mb-2.5 hidden size-4 shrink-0 text-muted-foreground sm:block"
+              />
+            )}
+            <label className="grid w-full min-w-0 gap-1.5 text-xs font-medium text-muted-foreground sm:w-72">
+              {side === 'from' ? 'Earlier revision' : 'Later revision'}
+              <Select
+                value={(side === 'from' ? draftFrom : draftTo) || 'none'}
+                onValueChange={(value) => {
+                  const picked = value === 'none' ? '' : value;
+                  setDraft({
+                    urlPair,
+                    from: side === 'from' ? picked : draftFrom,
+                    to: side === 'to' ? picked : draftTo,
+                  });
+                }}
+              >
+                <SelectTrigger
+                  id={side === 'from' ? 'from-state' : 'to-state'}
+                  aria-label={side === 'from' ? 'Earlier revision' : 'Later revision'}
+                  className="min-w-0 text-foreground"
+                >
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="none">
+                    Choose {side === 'from' ? 'earlier' : 'later'} revision
+                  </SelectItem>
+                  {snapshots.map((s) => (
+                    <SelectItem key={s.id} value={s.id}>
+                      {revision(s)}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </label>
+          </Fragment>
+        ))}
         <Button onClick={compare} className="max-sm:w-full">
           Compare
         </Button>
@@ -240,12 +251,25 @@ export function ComparisonWorkspace({
       ) : null}
       {validPair && query.isPending && <Skeleton className="h-24 w-full" />}
       {validPair && (
-        <p className="min-w-0 text-sm break-words text-foreground-secondary">
-          Comparing v{selected?.baseline_version ?? snapshots.find((s) => s.id === from)?.version}{' '}
-          <span className="font-mono text-xs break-all text-muted-foreground">{from}</span> → v
-          {selected?.target_version ?? snapshots.find((s) => s.id === to)?.version}{' '}
-          <span className="font-mono text-xs break-all text-muted-foreground">{to}</span>
-        </p>
+        <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 rounded-md bg-muted/50 px-3 py-2 text-sm">
+          <p className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-foreground-secondary">
+            <span className="text-muted-foreground">Comparing</span>
+            {revision(snapshots.find((s) => s.id === from)!)}
+            <ArrowRight aria-label="to" className="size-3.5 shrink-0 text-muted-foreground" />
+            {revision(snapshots.find((s) => s.id === to)!)}
+          </p>
+          {selected && (
+            <Link
+              to={view === 'changes' ? '/tenders/$tenderId/analysis' : '/tenders/$tenderId/changes'}
+              params={{ tenderId }}
+              search={linkSearch}
+              className="inline-flex min-h-8 items-center gap-1 rounded-sm font-medium text-primary hover:underline focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+            >
+              View {view === 'changes' ? 'analysis' : 'changes'}
+              <ArrowRight aria-hidden="true" className="size-3.5" />
+            </Link>
+          )}
+        </div>
       )}
       {validPair && query.isError && (
         <div role="alert">
@@ -272,18 +296,9 @@ export function ComparisonWorkspace({
           ) : selected.target_state_id !== state.data.id ? (
             <p role="status">Current status could not be confirmed.</p>
           ) : null}
-          <nav className="flex gap-4 text-sm">
-            <Link
-              to={view === 'changes' ? '/tenders/$tenderId/analysis' : '/tenders/$tenderId/changes'}
-              params={{ tenderId }}
-              search={linkSearch}
-              className="inline-flex min-h-8 items-center gap-1 rounded-sm font-medium text-primary hover:underline focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
-            >
-              View {view === 'changes' ? 'analysis' : 'changes'}
-            </Link>
-          </nav>
           {view === 'changes' ? (
             <ChangesView
+              tenderId={tenderId}
               data={selected}
               snapshots={snapshots}
               onInspect={(id, b) => {

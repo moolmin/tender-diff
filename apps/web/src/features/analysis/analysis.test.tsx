@@ -5,6 +5,7 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { routeTree } from '@/routeTree.gen';
 import { analysisKeys, analyze } from './api';
+import { diffWords } from './ChangesView';
 
 const tender = '11111111-1111-4111-8111-111111111111';
 const s1 = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1';
@@ -251,6 +252,25 @@ const evidenceBody = {
   missing_ids: [],
 };
 
+const excerptText = 'Section 4.2 Securities\nThe mandatory bid bond is set at 1,250,000.';
+const excerptItem = {
+  evidence: evidenceBody.evidence[0],
+  filename: 'amendment.pdf',
+  document_kind: 'amendment',
+  amendment_order: 1,
+  parse_run_id: runId,
+  excerpt: {
+    status: 'unique_text_match',
+    text: excerptText,
+    quote_start: excerptText.indexOf('The mandatory'),
+    quote_end: excerptText.length,
+    truncated_before: false,
+    truncated_after: true,
+  },
+};
+// Diffed values are split across inline elements; match the whole value paragraph.
+const valueText = (text: string) => (_: string, el: Element | null) =>
+  el?.tagName === 'P' && el.textContent === text;
 function setup(
   path: string,
   respond?: (url: string, init?: RequestInit) => Promise<Response> | Response,
@@ -362,6 +382,13 @@ function defaults(url: string, init?: RequestInit) {
         failure_validation_errors: null,
       },
     ]);
+  if (url.includes('/evidence/excerpts?')) {
+    const requested = new URL(url, 'http://localhost').searchParams.getAll('ids');
+    return Response.json({
+      items: requested.includes(evidenceId) ? [excerptItem] : [],
+      missing_ids: requested.filter((id) => id !== evidenceId),
+    });
+  }
   if (url.includes('/evidence?')) {
     const requested = new URL(url, 'http://localhost').searchParams.getAll('ids');
     return Response.json({
@@ -483,7 +510,14 @@ describe('analysis and changes workspace', () => {
       }
       return defaults(url, init);
     });
-    expect(await screen.findByText(/Comparing v1/)).toBeInTheDocument();
+    expect(
+      await screen.findByText(
+        (_, el) =>
+          el?.tagName === 'P' &&
+          /^Comparingv1Amendment 1/.test(el.textContent ?? '') &&
+          !!el.textContent?.includes('v3Amendment 3Current'),
+      ),
+    ).toBeInTheDocument();
     expect(screen.queryByText(/Historical comparison/)).not.toBeInTheDocument();
   });
   it('T7 renders a normalization-unknown update with its canonical finding', async () => {
@@ -561,6 +595,74 @@ describe('analysis and changes workspace', () => {
     expect(screen.getByRole('heading', { name: 'v1 → v2' })).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'v2 → v3' })).toBeInTheDocument();
   });
+  it('shows each side as a word diff beside located source excerpts', async () => {
+    setup(changes(`?from=${s1}&to=${s2}`));
+    const earlier = await screen.findByRole('group', { name: 'Earlier · v1 source excerpts' });
+    expect(screen.getByText('1000000.00', { selector: 'del' })).toBeInTheDocument();
+    expect(screen.getByText('1250000.00', { selector: 'ins' })).toBeInTheDocument();
+    expect(within(earlier).getByText('amendment.pdf')).toBeInTheDocument();
+    expect(
+      within(earlier).getByText('The mandatory bid bond is set at 1,250,000.', {
+        selector: 'mark',
+      }),
+    ).toBeInTheDocument();
+    expect(within(earlier).getByText(/Section 4.2 Securities/)).toBeInTheDocument();
+  });
+  it('falls back to the stored quote when the excerpt cannot be located', async () => {
+    setup(changes(`?from=${s1}&to=${s2}`), (url, init) =>
+      url.includes('/evidence/excerpts?')
+        ? Response.json({
+            items: [
+              {
+                ...excerptItem,
+                excerpt: {
+                  status: 'quote_not_found',
+                  text: null,
+                  quote_start: null,
+                  quote_end: null,
+                  truncated_before: false,
+                  truncated_after: false,
+                },
+              },
+            ],
+            missing_ids: [],
+          })
+        : defaults(url, init),
+    );
+    expect(
+      await screen.findAllByText(/The stored quote was not found in the parsed page text/),
+    ).toHaveLength(2);
+    expect(screen.queryByText(/./, { selector: 'mark' })).not.toBeInTheDocument();
+  });
+  it('groups the change summary by category and moves focus to the selected change', async () => {
+    setup(changes(`?from=${s1}&to=${s2}`));
+    const summary = await screen.findByRole('complementary', { name: 'Change summary' });
+    expect(within(summary).getByText('1 total')).toBeInTheDocument();
+    const group = within(summary).getByRole('region', { name: 'Financial requirement' });
+    await userEvent.click(within(group).getByRole('button', { name: /Updated:\s*Bid bond/ }));
+    expect(screen.getByRole('article', { name: 'Bid bond' })).toHaveFocus();
+  });
+  it('switches to a unified single-column diff', async () => {
+    setup(changes(`?from=${s1}&to=${s2}`));
+    const toggle = await screen.findByRole('button', { name: 'Unified view' });
+    expect(toggle).toHaveAttribute('aria-pressed', 'false');
+    await userEvent.click(toggle);
+    expect(toggle).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByText(valueText('1000000.00 1250000.00 (decimal)'))).toBeInTheDocument();
+  });
+  it('diffs words with deletions before insertions', () => {
+    expect(diffWords('Due 17:00 April 12', 'Due 12:00 April 19')).toEqual([
+      { kind: 'same', text: 'Due' },
+      { kind: 'same', text: ' ' },
+      { kind: 'removed', text: '17:00' },
+      { kind: 'added', text: '12:00' },
+      { kind: 'same', text: ' ' },
+      { kind: 'same', text: 'April' },
+      { kind: 'same', text: ' ' },
+      { kind: 'removed', text: '12' },
+      { kind: 'added', text: '19' },
+    ]);
+  });
   it('T8 preserves exact decimal and date strings from snapshots', async () => {
     setup(changes(`?from=${s1}&to=${s3}`), (url, init) => {
       if (!url.endsWith('/analysis')) return defaults(url, init);
@@ -571,8 +673,8 @@ describe('analysis and changes workspace', () => {
         }),
       );
     });
-    expect(await screen.findByText('1250000.00 (decimal)')).toBeInTheDocument();
-    expect(screen.getByText('2026-12-31 (date)')).toBeInTheDocument();
+    expect(await screen.findByText(valueText('1250000.00 (decimal)'))).toBeInTheDocument();
+    expect(screen.getByText(valueText('2026-12-31 (date)'))).toBeInTheDocument();
   });
   it('T9 uses values from the event own from/to snapshots', async () => {
     setup(changes(`?from=${s1}&to=${s3}`), (url, init) => {
@@ -588,9 +690,9 @@ describe('analysis and changes workspace', () => {
       }
       return defaults(url, init);
     });
-    expect(await screen.findAllByText('1250000.00 (decimal)')).toHaveLength(1);
-    expect(screen.queryByText('1000000.00 (decimal)')).not.toBeInTheDocument();
-    expect(screen.getByText('2026-12-31 (date)')).toBeInTheDocument();
+    expect(await screen.findAllByText(valueText('1250000.00 (decimal)'))).toHaveLength(1);
+    expect(screen.queryByText(valueText('1000000.00 (decimal)'))).not.toBeInTheDocument();
+    expect(screen.getByText(valueText('2026-12-31 (date)'))).toBeInTheDocument();
   });
   it('T10 opens grouped evidence and unknown inspect IDs make no lookup', async () => {
     const { calls } = setup(changes(`?from=${s1}&to=${s2}&inspect=unknown`));

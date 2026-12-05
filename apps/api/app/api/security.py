@@ -50,6 +50,8 @@ class DocumentAPIBoundary:
             or (scope["method"] == "POST" and scope["path"].endswith("/extraction-runs"))
             or (scope["method"] == "POST" and scope["path"].endswith("/verification-executions"))
             or (scope["method"] == "GET" and scope["path"].endswith("/artifact"))
+            # Excerpts load and verify whole parse artifacts, like the artifact download.
+            or (scope["method"] == "GET" and scope["path"].endswith("/evidence/excerpts"))
             or (
                 scope["method"] == "GET"
                 and scope["path"].startswith("/api/documents/")
