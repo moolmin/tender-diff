@@ -81,6 +81,16 @@
   --change-removed-surface: oklch(0.97 0.02 28);
   --change-unchanged: var(--neutral-600);
   --lineage-rail: var(--brand-200);
+  /* Workflow stage labels (Tenders list): one hue per stage. The attention orange is redder
+     than the amber of updated changes and review-needed verification, so meanings stay apart. */
+  --stage-empty: var(--neutral-600);
+  --stage-empty-surface: var(--muted);
+  --stage-progress: oklch(0.5 0.12 250);
+  --stage-progress-surface: oklch(0.96 0.025 250);
+  --stage-attention: oklch(0.52 0.15 45);
+  --stage-attention-surface: oklch(0.97 0.03 55);
+  --stage-active: var(--brand-700);
+  --stage-active-surface: var(--brand-100);
   --verification-verified: var(--status-connected);
   --verification-unverified: var(--neutral-600);
   --verification-conflict: oklch(0.48 0.16 28);

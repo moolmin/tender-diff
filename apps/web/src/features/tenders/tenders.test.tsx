@@ -10,7 +10,9 @@ const tender = {
   id: '11111111-1111-4111-8111-111111111111',
   title: 'Bridge repair',
   buyer: null,
+  solicitation_number: null,
   created_at: '2026-01-02T03:04:05Z',
+  stage: 'no_documents',
 };
 const state = {
   id: 'state-value-verbatim',
@@ -90,12 +92,119 @@ describe('tender list (F1)', () => {
     expect(await screen.findByLabelText('Loading tenders')).toBeInTheDocument();
     resolve(Response.json([tender]));
     expect(await screen.findByRole('link', { name: 'Bridge repair' })).toBeInTheDocument();
-    expect(screen.getByText('1 tender loaded')).toBeInTheDocument();
+    expect(screen.getByText('1 tender')).toBeInTheDocument();
     expect(screen.getByText('Buyer not recorded')).toBeInTheDocument();
-    expect(screen.getByRole('cell', { name: tender.id })).toBeInTheDocument();
+    expect(screen.queryByText(tender.id)).not.toBeInTheDocument();
     expect(screen.queryByRole('navigation', { name: 'Breadcrumb' })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Collapse sidebar' })).toBeInTheDocument();
     expect(fetch).toHaveBeenCalledWith('/api/tenders?limit=100&offset=0', expect.anything());
+  });
+
+  it('shows the solicitation number and the derived stage for each tender', async () => {
+    const tenders = [
+      { ...tender, id: 'a', solicitation_number: 'NT-2026-0187', stage: 'open_issues' },
+      { ...tender, id: 'b', title: 'Road resurfacing', stage: 'baseline_established' },
+    ];
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json(tenders)));
+    const user = userEvent.setup();
+    renderApp();
+    const list = await screen.findByRole('list', { name: 'Tenders' });
+    const [first, second] = within(list).getAllByRole('listitem');
+    expect(within(first).getByText('NT-2026-0187')).toBeInTheDocument();
+    expect(within(first).getByText('Open issues')).toBeInTheDocument();
+    expect(within(second).getByText('Solicitation number not recorded')).toBeInTheDocument();
+    expect(within(second).getByText('Baseline established')).toBeInTheDocument();
+
+    await user.type(screen.getByRole('searchbox', { name: 'Search tenders' }), '0187');
+    expect(
+      within(list)
+        .getAllByRole('link')
+        .map((link) => link.textContent),
+    ).toEqual(['Bridge repair']);
+  });
+
+  it('filters loaded tenders by several statuses through a filter chip', async () => {
+    const tenders = [
+      { ...tender, id: 'a', title: 'Bridge repair', stage: 'open_issues' },
+      { ...tender, id: 'b', title: 'Road resurfacing', stage: 'baseline_established' },
+      { ...tender, id: 'c', title: 'Airport fencing', stage: 'baseline_pending' },
+    ];
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json(tenders)));
+    const user = userEvent.setup();
+    const { router } = renderApp();
+    const list = await screen.findByRole('list', { name: 'Tenders' });
+    const titles = () =>
+      within(list)
+        .getAllByRole('link')
+        .map((link) => link.textContent);
+
+    await user.click(screen.getByRole('button', { name: 'Filter' }));
+    const options = await screen.findByRole('group', { name: 'Filter by status' });
+    await user.click(within(options).getByRole('checkbox', { name: 'Open issues' }));
+    await user.click(within(options).getByRole('checkbox', { name: 'Baseline pending' }));
+    expect(titles()).toEqual(['Bridge repair', 'Airport fencing']);
+    expect(screen.getByText('2 of 3 tenders')).toBeInTheDocument();
+    expect(router.state.location.search).toEqual({ status: 'baseline_pending,open_issues' });
+
+    await user.click(within(options).getByRole('checkbox', { name: 'Open issues' }));
+    expect(titles()).toEqual(['Airport fencing']);
+    await user.click(screen.getByRole('button', { name: 'Remove status filter' }));
+    expect(await screen.findByText('3 tenders')).toBeInTheDocument();
+    expect(router.state.location.search).toEqual({});
+    expect(screen.queryByRole('button', { name: /^Status/ })).not.toBeInTheDocument();
+  });
+
+  it('restores a status filter from the URL and clears it from the empty state', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json([tender])));
+    const user = userEvent.setup();
+    renderApp('/tenders?status=open_issues,unknown');
+    expect(await screen.findByRole('heading', { name: 'No matching tenders' })).toBeInTheDocument();
+    expect(screen.getByText(/with status “Open issues”/)).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Clear filters' }));
+    expect(await screen.findByRole('list', { name: 'Tenders' })).toBeInTheDocument();
+  });
+
+  it('searches and sorts loaded tenders through the URL', async () => {
+    const tenders = [
+      { ...tender, id: 'a', title: 'Bridge repair', created_at: '2026-01-03T00:00:00Z' },
+      {
+        ...tender,
+        id: 'b',
+        title: 'Road resurfacing',
+        buyer: 'City roads',
+        created_at: '2026-01-02T00:00:00Z',
+      },
+      { ...tender, id: 'c', title: 'Airport fencing', created_at: '2026-01-01T00:00:00Z' },
+    ];
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json(tenders)));
+    const user = userEvent.setup();
+    const { router } = renderApp();
+    const list = await screen.findByRole('list', { name: 'Tenders' });
+    expect(screen.getByText('3 tenders')).toBeInTheDocument();
+
+    await user.type(screen.getByRole('searchbox', { name: 'Search tenders' }), 'city');
+    expect(
+      within(list)
+        .getAllByRole('link')
+        .map((link) => link.textContent),
+    ).toEqual(['Road resurfacing']);
+    expect(screen.getByText('1 of 3 tenders')).toBeInTheDocument();
+    expect(router.state.location.search).toEqual({ q: 'city' });
+
+    await user.click(screen.getByRole('button', { name: 'Clear search' }));
+    await user.click(screen.getByRole('button', { name: 'Sort: Newest first' }));
+    await user.click(await screen.findByRole('menuitemradio', { name: 'Title A–Z' }));
+    expect(screen.getByRole('button', { name: 'Sort: Title A–Z' })).toBeInTheDocument();
+    expect(
+      within(list)
+        .getAllByRole('link')
+        .map((link) => link.textContent),
+    ).toEqual(['Airport fencing', 'Bridge repair', 'Road resurfacing']);
+    expect(router.state.location.search).toEqual({ sort: 'title' });
+
+    await user.type(screen.getByRole('searchbox', { name: 'Search tenders' }), 'nothing');
+    expect(screen.getByRole('heading', { name: 'No matching tenders' })).toBeInTheDocument();
+    expect(screen.getByText('0 of 3 tenders')).toBeInTheDocument();
   });
 
   it.each([99, 100])('requests 100 tenders and reports the cap for %i results', async (count) => {
@@ -569,9 +678,16 @@ describe('create and workspace (F2–F6)', () => {
     await user.click(screen.getAllByRole('button', { name: 'New tender' })[0]);
     await user.type(screen.getByLabelText('Title'), 'Bridge repair');
     await user.type(screen.getByLabelText('Buyer (optional)'), '  City Works  ');
+    await user.type(screen.getByLabelText('Solicitation number (optional)'), 'NT-2026-01');
     await user.click(screen.getByRole('button', { name: 'Create tender' }));
     await waitFor(() => expect(bodies).toHaveLength(2));
-    expect(bodies[1]).toBe(JSON.stringify({ title: 'Bridge repair', buyer: '  City Works  ' }));
+    expect(bodies[1]).toBe(
+      JSON.stringify({
+        title: 'Bridge repair',
+        buyer: '  City Works  ',
+        solicitation_number: 'NT-2026-01',
+      }),
+    );
   });
 
   it('clears form values and server errors when a closed dialog is reopened', async () => {

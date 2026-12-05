@@ -14,7 +14,7 @@ function RootLayout() {
           <FileDiff aria-hidden="true" className="size-4 text-primary" />
           <span className="text-sm font-semibold tracking-tight">TenderDiff</span>
         </div>
-        <div className="min-w-0 flex-1 px-4 pt-2 pb-6 sm:px-8 md:pt-6">
+        <div className="min-w-0 flex-1 px-4 pt-4 pb-8 sm:px-8 md:pt-10">
           <Outlet />
         </div>
       </SidebarInset>

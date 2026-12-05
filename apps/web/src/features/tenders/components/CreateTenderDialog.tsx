@@ -18,6 +18,7 @@ export function CreateTenderDialog() {
   const [open, setOpen] = useState(false);
   const [title, setTitle] = useState('');
   const [buyer, setBuyer] = useState('');
+  const [solicitationNumber, setSolicitationNumber] = useState('');
   const [submitted, setSubmitted] = useState(false);
   const create = useCreateTender();
   const navigate = useNavigate();
@@ -33,6 +34,7 @@ export function CreateTenderDialog() {
   function closeDialog() {
     setTitle('');
     setBuyer('');
+    setSolicitationNumber('');
     setSubmitted(false);
     create.reset();
     setOpen(false);
@@ -48,6 +50,7 @@ export function CreateTenderDialog() {
       const tender = await create.mutateAsync({
         title,
         ...(buyer.trim() ? { buyer } : {}),
+        ...(solicitationNumber.trim() ? { solicitation_number: solicitationNumber } : {}),
       });
       closeDialog();
       await navigate({ to: '/tenders/$tenderId', params: { tenderId: tender.id } });
@@ -107,6 +110,25 @@ export function CreateTenderDialog() {
               maxLength={500}
               onChange={(event) => setBuyer(event.target.value)}
             />
+          </div>
+          <div className="space-y-2">
+            <Label htmlFor="tender-solicitation-number">
+              Solicitation number{' '}
+              <span className="font-normal text-muted-foreground">(optional)</span>
+            </Label>
+            <Input
+              id="tender-solicitation-number"
+              disabled={create.isPending}
+              value={solicitationNumber}
+              maxLength={200}
+              aria-describedby="tender-solicitation-number-hint"
+              onChange={(event) => setSolicitationNumber(event.target.value)}
+              className="font-mono"
+            />
+            {/* Provincial portals name this differently (bid number, opportunity ID). */}
+            <p id="tender-solicitation-number-hint" className="text-xs text-muted-foreground">
+              As shown on the notice, such as a bid or opportunity number.
+            </p>
           </div>
           {create.error && (
             <p role="alert" className="text-sm text-destructive">

@@ -33,6 +33,14 @@
   --color-change-removed: var(--change-removed);
   --color-change-removed-surface: var(--change-removed-surface);
   --color-change-unchanged: var(--change-unchanged);
+  --color-stage-empty: var(--stage-empty);
+  --color-stage-empty-surface: var(--stage-empty-surface);
+  --color-stage-progress: var(--stage-progress);
+  --color-stage-progress-surface: var(--stage-progress-surface);
+  --color-stage-attention: var(--stage-attention);
+  --color-stage-attention-surface: var(--stage-attention-surface);
+  --color-stage-active: var(--stage-active);
+  --color-stage-active-surface: var(--stage-active-surface);
   --color-verification-verified: var(--verification-verified);
   --color-verification-unverified: var(--verification-unverified);
   --color-verification-conflict: var(--verification-conflict);

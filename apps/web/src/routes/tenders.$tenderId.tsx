@@ -174,6 +174,14 @@ function TenderWorkspace() {
                 {item.buyer || 'Buyer not recorded'}
               </dd>
             </div>
+            {item.solicitation_number && (
+              <div className="flex min-w-0 items-center gap-1.5">
+                <dt className="text-muted-foreground">Solicitation no.</dt>
+                <dd className="font-mono text-xs text-foreground-secondary">
+                  {item.solicitation_number}
+                </dd>
+              </div>
+            )}
             <div className="flex items-center gap-1.5">
               <dt className="text-muted-foreground">Created</dt>
               <dd className="text-foreground-secondary">

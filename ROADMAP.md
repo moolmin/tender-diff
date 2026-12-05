@@ -134,7 +134,7 @@ Build a persistent tender workspace over the trusted-local APIs. The backend rem
 
 ### Product Experience Refinement
 
-A visual and usability refinement of the completed Phase 8 workspace before Phase 9, following the approved direction recorded in [DESIGN.md](DESIGN.md): a flat headerless shell with a soft neutral sidebar beside a white workspace, back-and-breadcrumb navigation on detail pages, Pretendard typography, three text tiers, restrained control and overlay elevation, a record-ledger layout with tinted document lineage, and a visible but restrained purple for brand, primary actions, selection, and focus. It changes presentation only; backend contracts, domain policy, and Phase 8 integrity guarantees are unchanged.
+A visual and usability refinement of the completed Phase 8 workspace before Phase 9, following the approved direction recorded in [DESIGN.md](DESIGN.md): a flat headerless shell with a soft neutral sidebar beside a white workspace, back-and-breadcrumb navigation on detail pages, Pretendard typography, three text tiers, restrained control and overlay elevation, a record-ledger layout with tinted document lineage, and a visible but restrained purple for brand, primary actions, selection, and focus. It changes presentation, plus two additive list contracts for the Tenders list (an optional human-entered solicitation number and a derived workflow stage); domain policy and Phase 8 integrity guarantees are unchanged.
 
 - [x] Refine visual foundations: neutral surfaces, structural dividers, text tiers, elevation tokens, and 14px body text
 - [x] Adopt a flat workspace shell and refine navigation, breadcrumbs, and tender tabs
@@ -144,6 +144,8 @@ A visual and usability refinement of the completed Phase 8 workspace before Phas
 - [x] Present value changes and derived findings clearly in Changes and Analysis
 - [x] Adopt a lightly tinted purple color direction and Pretendard typography across the shell, Tenders list, record header, and Documents
 - [ ] Refine empty, error, and mobile states
+- [x] Polish the Tenders list: a flat record list without internal IDs, URL-owned search and sort over loaded tenders with a live count, column labels, truncation-aware title tooltips, and consistent page-header spacing
+- [x] Show the solicitation number and a derived workflow stage in the Tenders list, computed server-side in the list query from persisted rows, and remove the type icon from list rows
 
 ### Phase 9 — Evaluation & Reliability
 

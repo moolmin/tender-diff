@@ -10,7 +10,8 @@ export function PageHeader({ title, description, actions }: PageHeaderProps) {
   return (
     <div className="mb-6 flex flex-wrap items-start justify-between gap-x-4 gap-y-3">
       <div className="min-w-0">
-        <h1 className="text-2xl font-semibold tracking-tight">{title}</h1>
+        {/* The title row matches the 36px action height so both share one center line. */}
+        <h1 className="flex min-h-9 items-center text-2xl font-semibold tracking-tight">{title}</h1>
         {description && (
           <p className="mt-1 text-sm leading-5 text-muted-foreground">{description}</p>
         )}
