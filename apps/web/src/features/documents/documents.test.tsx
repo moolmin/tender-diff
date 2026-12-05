@@ -153,6 +153,20 @@ async function openRegistration(user: ReturnType<typeof userEvent.setup>) {
     await user.click(screen.getByRole('button', { name: 'Register document' }));
 }
 
+async function chooseAmendment(user: ReturnType<typeof userEvent.setup>) {
+  await user.click(screen.getByRole('combobox', { name: 'Document kind' }));
+  await user.click(await screen.findByRole('option', { name: 'Amendment' }));
+}
+
+async function pickPublishedDay(user: ReturnType<typeof userEvent.setup>, day: number) {
+  await user.click(screen.getByLabelText('Published date (optional)'));
+  const grid = await screen.findByRole('grid');
+  const button = within(grid)
+    .getAllByRole('button')
+    .find((candidate) => candidate.textContent === String(day));
+  await user.click(button!);
+}
+
 afterEach(() => vi.unstubAllGlobals());
 
 describe('Documents workspace', () => {
@@ -362,9 +376,9 @@ describe('Documents workspace', () => {
       await screen.findByLabelText('PDF file'),
       new File(['pdf'], 'amendment.pdf', { type: 'application/pdf' }),
     );
-    await user.selectOptions(screen.getByLabelText('Document kind'), 'amendment');
+    await chooseAmendment(user);
     await user.type(screen.getByLabelText('Amendment order (optional)'), '3');
-    await user.type(screen.getByLabelText('Published date (optional)'), '2026-04-05');
+    await pickPublishedDay(user, 15);
     await user.click(await screen.findByRole('button', { name: 'Register document' }));
     expect(
       await screen.findByText('Already registered — existing document reused'),
@@ -375,7 +389,10 @@ describe('Documents workspace', () => {
     const body = post?.[1]?.body as FormData;
     expect(body.get('kind')).toBe('amendment');
     expect(body.get('amendment_order')).toBe('3');
-    expect(body.get('published_at')).toBe('2026-04-05');
+    const today = new Date();
+    expect(body.get('published_at')).toBe(
+      `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-15`,
+    );
   });
 
   it('R1 clears registration fields after success and requires a new file before another POST', async () => {
@@ -403,17 +420,17 @@ describe('Documents workspace', () => {
       await screen.findByLabelText('PDF file'),
       new File(['pdf'], 'amendment.pdf', { type: 'application/pdf' }),
     );
-    await user.selectOptions(screen.getByLabelText('Document kind'), 'amendment');
+    await chooseAmendment(user);
     await user.type(screen.getByLabelText('Amendment order (optional)'), '3');
-    await user.type(screen.getByLabelText('Published date (optional)'), '2026-04-05');
+    await pickPublishedDay(user, 15);
     await user.click(screen.getByRole('button', { name: 'Register document' }));
     expect(await screen.findByRole('status')).toHaveTextContent('Registered');
     expect(screen.queryByLabelText('PDF file')).not.toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Register document' }));
     expect(screen.queryByRole('status')).not.toBeInTheDocument();
-    await user.selectOptions(screen.getByLabelText('Document kind'), 'amendment');
+    await chooseAmendment(user);
     expect(screen.getByLabelText('Amendment order (optional)')).toHaveValue('');
-    expect(screen.getByLabelText('Published date (optional)')).toHaveValue('');
+    expect(screen.getByLabelText('Published date (optional)')).toHaveTextContent('Select date');
     expect(screen.getByLabelText('PDF file')).toHaveValue('');
     await user.click(screen.getByRole('button', { name: 'Register document' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('Choose a PDF file');
@@ -421,22 +438,27 @@ describe('Documents workspace', () => {
   });
 
   it('R3 does not expose the tender UUID from the registration form', async () => {
+    const user = userEvent.setup();
     renderApp(docsPath());
-    const form = await screen.findByRole('heading', { name: 'Register a source PDF' });
+    await openRegistration(user);
+    const form = screen.getByRole('heading', { name: 'Register document' });
     expect(form.closest('form')).not.toHaveTextContent(tenderId);
   });
 
-  it('R6 puts registration behind a focused toggle after the source list', async () => {
+  it('R6 opens registration in a dialog and returns focus to the trigger', async () => {
     const user = userEvent.setup();
     renderApp(docsPath(docA), defaultFetch({ documents: [document()] }));
     const heading = await screen.findByRole('heading', { name: 'Source documents' });
-    const toggle = screen.getByRole('button', { name: 'Register document' });
-    expect(toggle).toHaveAttribute('aria-expanded', 'false');
-    expect(heading.compareDocumentPosition(toggle) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    await user.click(toggle);
+    const trigger = screen.getByRole('button', { name: 'Register document' });
+    expect(
+      heading.compareDocumentPosition(trigger) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    await user.click(trigger);
+    expect(screen.getByRole('dialog', { name: 'Register document' })).toBeInTheDocument();
     expect(screen.getByLabelText('PDF file')).toHaveFocus();
-    await user.click(screen.getByRole('button', { name: 'Close registration' }));
-    expect(toggle).toHaveFocus();
+    await user.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(trigger).toHaveFocus();
   });
 
   it('R7 uses canonical Tailwind minimum widths for document history tables', async () => {
@@ -478,7 +500,7 @@ describe('Documents workspace', () => {
         );
       if (invalidCase === 'invalid order') {
         setSelectedFile(fileInput, new File(['pdf'], 'amendment.pdf', { type: 'application/pdf' }));
-        await user.selectOptions(screen.getByLabelText('Document kind'), 'amendment');
+        await chooseAmendment(user);
         await user.type(screen.getByLabelText('Amendment order (optional)'), '1.5');
       }
       await user.click(await screen.findByRole('button', { name: 'Register document' }));
@@ -509,7 +531,7 @@ describe('Documents workspace', () => {
     );
     await user.click(await screen.findByRole('button', { name: 'Register document' }));
     expect(await screen.findByRole('alert')).toHaveTextContent(message);
-    expect(screen.getByRole('heading', { name: 'Register a source PDF' })).toBeInTheDocument();
+    expect(screen.getByRole('dialog', { name: 'Register document' })).toBeInTheDocument();
   });
 
   it('F-D6 guards double-submit while the upload response is pending', async () => {

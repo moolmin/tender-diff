@@ -6,18 +6,35 @@ import {
   useQueryClient,
 } from '@tanstack/react-query';
 import { useNavigate } from '@tanstack/react-router';
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { useRef, useState, type FormEvent } from 'react';
 import {
   AlertCircle,
+  CalendarDays,
   CheckCircle2,
   CircleHelp,
   ExternalLink,
   FileText,
   Upload,
-  X,
 } from 'lucide-react';
 import { ApiError } from '@/lib/api/client';
 import { Button } from '@/components/ui/button';
+import { Calendar } from '@/components/ui/calendar';
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
+import {
+  Dialog,
+  DialogClose,
+  DialogContent,
+  DialogDescription,
+  DialogTitle,
+  DialogTrigger,
+} from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -119,13 +136,8 @@ export function DocumentsWorkspace({
   });
   const workspaceBusy = useWorkspaceBusy(tenderId);
   const [notice, setNotice] = useState('');
-  const [registerExpanded, setRegisterExpanded] = useState<boolean | null>(null);
-  const registerPanelRef = useRef<HTMLDivElement>(null);
+  const [registerOpen, setRegisterOpen] = useState(false);
   const documentItems = documents.data?.pages.flat() ?? [];
-  const isRegisterExpanded = registerExpanded ?? documentItems.length === 0;
-  useEffect(() => {
-    if (isRegisterExpanded) registerPanelRef.current?.querySelector('input')?.focus();
-  }, [isRegisterExpanded, documents.isSuccess]);
   const [extractionDisabled, setExtractionDisabled] = useState(false);
 
   const upload = useMutation({
@@ -152,7 +164,7 @@ export function DocumentsWorkspace({
     },
     onSuccess: async ({ status, data }) => {
       setNotice(status === 201 ? 'Registered' : 'Already registered — existing document reused');
-      setRegisterExpanded(false);
+      setRegisterOpen(false);
       await queryClient.invalidateQueries({ queryKey: documentKeys.list(tenderId) });
       await navigate({ search: (previous) => ({ ...previous, document: data.id }) });
     },
@@ -206,44 +218,42 @@ export function DocumentsWorkspace({
           title="Source documents"
           meta={items.length > 0 ? `${items.length} in recorded order` : undefined}
           actions={
-            <Button
-              variant={isRegisterExpanded ? 'outline' : 'default'}
-              size="sm"
-              aria-expanded={isRegisterExpanded}
-              onClick={(event) => {
-                setNotice('');
-                if (isRegisterExpanded) {
-                  setRegisterExpanded(false);
-                  event.currentTarget.focus();
-                } else setRegisterExpanded(true);
+            <Dialog
+              open={registerOpen}
+              onOpenChange={(next) => {
+                if (next) {
+                  setNotice('');
+                  setRegisterOpen(true);
+                } else if (!upload.isPending) {
+                  upload.reset();
+                  setRegisterOpen(false);
+                }
               }}
             >
-              {isRegisterExpanded ? (
-                <X aria-hidden="true" className="size-4" />
-              ) : (
-                <Upload aria-hidden="true" className="size-4" />
-              )}
-              {isRegisterExpanded ? 'Close registration' : 'Register document'}
-            </Button>
+              <DialogTrigger asChild>
+                <Button size="sm">
+                  <Upload aria-hidden="true" className="size-4" />
+                  Register document
+                </Button>
+              </DialogTrigger>
+              <DialogContent className="max-w-lg overflow-hidden p-0">
+                <RegisterDocumentForm
+                  busy={workspaceBusy}
+                  pending={upload.isPending}
+                  error={upload.error}
+                  onSubmit={(values) => {
+                    setNotice('');
+                    upload.mutate(values);
+                  }}
+                />
+              </DialogContent>
+            </Dialog>
           }
         />
         {notice && (
           <p className="mt-2 text-sm" role="status">
             {notice}
           </p>
-        )}
-        {isRegisterExpanded && (
-          <div ref={registerPanelRef} className="mt-3">
-            <RegisterDocumentForm
-              busy={workspaceBusy}
-              pending={upload.isPending}
-              error={upload.error}
-              onSubmit={(values) => {
-                setNotice('');
-                upload.mutate(values);
-              }}
-            />
-          </div>
         )}
         {documents.hasNextPage && <Note className="mt-2">More documents may exist.</Note>}
         {items.length === 0 ? (
@@ -401,15 +411,15 @@ function RegisterDocumentForm({
 }) {
   const submitLock = useRef(false);
   const [kind, setKind] = useState<'original' | 'amendment'>('original');
+  const [file, setFile] = useState<File | null>(null);
   const [validation, setValidation] = useState('');
-  const fileRef = useRef<HTMLInputElement>(null);
+  const [publishedAt, setPublishedAt] = useState('');
+  const [dateOpen, setDateOpen] = useState(false);
   const orderRef = useRef<HTMLInputElement>(null);
-  const dateRef = useRef<HTMLInputElement>(null);
   const message = validation || (error ? errorMessage(error, 'register') : '');
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (submitLock.current || pending || busy) return;
-    const file = fileRef.current?.files?.[0];
     if (!file) return setValidation('Choose a PDF file.');
     if (!file.name.toLowerCase().endsWith('.pdf') && file.type !== 'application/pdf')
       return setValidation('Choose a PDF file.');
@@ -419,59 +429,171 @@ function RegisterDocumentForm({
       return setValidation('Amendment order must be a positive integer.');
     submitLock.current = true;
     setValidation('');
-    onSubmit({ file, kind, order, publishedAt: dateRef.current?.value ?? '' });
+    onSubmit({ file, kind, order, publishedAt });
     queueMicrotask(() => {
       submitLock.current = false;
     });
   };
   return (
-    <form
-      className="rounded-lg border bg-card p-4"
-      onSubmit={submit}
-      aria-describedby={message ? 'register-message' : undefined}
-    >
-      <h2 className="font-semibold">Register a source PDF</h2>
-      <div className="mt-4 grid gap-4 sm:grid-cols-2">
-        <div className="space-y-2">
-          <Label htmlFor="source-file">PDF file</Label>
-          <Input ref={fileRef} id="source-file" type="file" accept="application/pdf,.pdf" />
+    <form onSubmit={submit} aria-describedby={message ? 'register-message' : undefined}>
+      <div className="px-5 pt-4">
+        <DialogTitle className="text-base font-semibold">Register document</DialogTitle>
+        <DialogDescription className="mt-1 text-sm text-muted-foreground">
+          Add the original solicitation or an amendment to this tender’s history.
+        </DialogDescription>
+      </div>
+      <div className="space-y-5 px-5 py-5">
+        {/* The transparent native input covers the zone, so click and drop both work without JS. */}
+        <div
+          className={cn(
+            'relative flex flex-col items-center gap-2 px-4 py-8',
+            'rounded-lg border border-dashed border-input bg-muted/30',
+            'text-center',
+            'transition-colors hover:bg-muted/60 has-focus-visible:ring-2 has-focus-visible:ring-ring',
+          )}
+        >
+          <Label htmlFor="source-file" className="sr-only">
+            PDF file
+          </Label>
+          <input
+            id="source-file"
+            type="file"
+            accept="application/pdf,.pdf"
+            className="absolute inset-0 size-full cursor-pointer opacity-0"
+            onChange={(event) => {
+              setFile(event.target.files?.[0] ?? null);
+              setValidation('');
+            }}
+          />
+          <span className="flex size-10 items-center justify-center rounded-full border bg-card text-primary shadow-control">
+            <Upload aria-hidden="true" className="size-4" />
+          </span>
+          <p className="text-sm font-medium">Click to upload or drag and drop</p>
+          <p className="text-xs text-muted-foreground">PDF only (max. 25 MiB)</p>
         </div>
-        <div className="space-y-2">
-          <Label htmlFor="document-kind">Document kind</Label>
-          <select
-            id="document-kind"
-            value={kind}
-            onChange={(event) => setKind(event.target.value as 'original' | 'amendment')}
-            className="h-9 w-full rounded-md border border-input bg-card px-3 text-sm shadow-control focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
-          >
-            <option value="original">Original</option>
-            <option value="amendment">Amendment</option>
-          </select>
-        </div>
-        {kind === 'amendment' && (
-          <div className="space-y-2">
-            <Label htmlFor="amendment-order">Amendment order (optional)</Label>
-            <Input ref={orderRef} id="amendment-order" type="text" inputMode="numeric" />
+        {file && (
+          <div className="flex items-center gap-3 rounded-lg border border-primary/30 bg-primary/5 p-3">
+            <span className="flex size-9 shrink-0 items-center justify-center rounded-md border bg-card">
+              <FileText aria-hidden="true" className="size-4 text-muted-foreground" />
+            </span>
+            <div className="min-w-0">
+              <p className="truncate text-sm font-medium">{file.name}</p>
+              <p className="text-xs text-muted-foreground">{formatBytes(file.size)}</p>
+            </div>
           </div>
         )}
-        <div className="space-y-2">
-          <Label htmlFor="published-at">Published date (optional)</Label>
-          <Input ref={dateRef} id="published-at" type="date" />
+        <div className="grid gap-4 sm:grid-cols-2">
+          <div className="space-y-1.5">
+            <Label htmlFor="document-kind">Document kind</Label>
+            <Select
+              value={kind}
+              onValueChange={(value) => setKind(value as 'original' | 'amendment')}
+            >
+              <SelectTrigger id="document-kind">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="original">Original</SelectItem>
+                <SelectItem value="amendment">Amendment</SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
+          {kind === 'amendment' && (
+            <div className="space-y-1.5">
+              <Label htmlFor="amendment-order">Amendment order (optional)</Label>
+              <Input ref={orderRef} id="amendment-order" type="text" inputMode="numeric" />
+            </div>
+          )}
+          <div className="space-y-1.5">
+            <Label htmlFor="published-at">Published date (optional)</Label>
+            <Popover open={dateOpen} onOpenChange={setDateOpen}>
+              <PopoverTrigger asChild>
+                <Button
+                  id="published-at"
+                  type="button"
+                  variant="outline"
+                  className={cn(
+                    'w-full justify-start px-2.5 font-normal',
+                    !publishedAt && 'text-muted-foreground',
+                  )}
+                >
+                  <CalendarDays aria-hidden="true" className="size-4 text-muted-foreground" />
+                  {publishedAt ? formatIsoDate(publishedAt) : 'Select date'}
+                </Button>
+              </PopoverTrigger>
+              <PopoverContent className="w-auto p-2">
+                <Calendar
+                  mode="single"
+                  selected={publishedAt ? parseIsoDate(publishedAt) : undefined}
+                  defaultMonth={publishedAt ? parseIsoDate(publishedAt) : undefined}
+                  onSelect={(date) => {
+                    setPublishedAt(date ? toIsoDate(date) : '');
+                    setDateOpen(false);
+                  }}
+                />
+                {publishedAt && (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    className="mt-1 w-full"
+                    onClick={() => {
+                      setPublishedAt('');
+                      setDateOpen(false);
+                    }}
+                  >
+                    Clear date
+                  </Button>
+                )}
+              </PopoverContent>
+            </Popover>
+          </div>
         </div>
+        {busy && (
+          <p className="text-xs text-muted-foreground">Another document operation is running.</p>
+        )}
+        {message && (
+          <p id="register-message" className="text-sm text-destructive" role="alert">
+            {message}
+          </p>
+        )}
       </div>
-      {busy && (
-        <p className="mt-3 text-xs text-muted-foreground">Another document operation is running.</p>
-      )}
-      {message && (
-        <p id="register-message" className="mt-3 text-sm text-destructive" role="alert">
-          {message}
-        </p>
-      )}
-      <Button className="mt-4" type="submit" disabled={pending || busy}>
-        {pending ? 'Registering…' : 'Register document'}
-      </Button>
+      <div className="flex justify-end gap-2 border-t bg-muted/40 px-5 py-3">
+        <DialogClose asChild>
+          <Button type="button" variant="ghost" size="sm" disabled={pending}>
+            Cancel
+          </Button>
+        </DialogClose>
+        <Button type="submit" size="sm" disabled={pending || busy}>
+          {pending ? 'Registering…' : 'Register document'}
+        </Button>
+      </div>
     </form>
   );
+}
+
+// Calendar dates are local calendar days; build them without UTC parsing so the day never shifts.
+function parseIsoDate(value: string) {
+  const [year, month, day] = value.split('-').map(Number);
+  return new Date(year, month - 1, day);
+}
+
+function toIsoDate(date: Date) {
+  return [
+    date.getFullYear(),
+    String(date.getMonth() + 1).padStart(2, '0'),
+    String(date.getDate()).padStart(2, '0'),
+  ].join('-');
+}
+
+function formatIsoDate(value: string) {
+  return parseIsoDate(value).toLocaleDateString(undefined, { dateStyle: 'medium' });
+}
+
+function formatBytes(bytes: number) {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
 }
 
 function isPlaced(document: DocumentResponse) {

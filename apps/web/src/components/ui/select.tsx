@@ -40,7 +40,7 @@ function SelectContent({
         position={position}
         collisionPadding={12}
         className={cn(
-          'z-overlay max-h-[var(--radix-select-content-available-height)] min-w-32 overflow-hidden rounded-md border bg-popover text-popover-foreground shadow-md',
+          'z-popover max-h-[var(--radix-select-content-available-height)] min-w-(--radix-select-trigger-width) overflow-hidden rounded-md border bg-popover text-popover-foreground shadow-md',
           className,
         )}
         {...props}

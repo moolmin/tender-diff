@@ -117,5 +117,6 @@
   --z-sidebar-rail: 30;
   --z-overlay: 40;
   --z-modal: 50;
+  --z-popover: 60;
   --z-tooltip: 70;
 }
