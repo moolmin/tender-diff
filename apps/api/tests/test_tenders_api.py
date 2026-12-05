@@ -8,6 +8,7 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from app.api import tenders as tender_api
 from app.api.config import DocumentAPISettings
+from app.domain.models import TenderStage
 from app.main import create_app
 
 HOST = {"host": "localhost:8000"}
@@ -25,7 +26,7 @@ def test_create_tender_request_body_is_documented_in_openapi():
     assert request_body["required"] is True
     schema = request_body["content"]["application/json"]["schema"]
     assert "title" in schema["required"]
-    assert {"title", "buyer"} <= schema["properties"].keys()
+    assert {"title", "buyer", "solicitation_number"} <= schema["properties"].keys()
 
 
 def test_tender_create_and_list_contract_with_stubbed_repository(monkeypatch):
@@ -50,9 +51,8 @@ def test_tender_create_and_list_contract_with_stubbed_repository(monkeypatch):
             created.append(tender)
 
         def list(self, limit, offset):
-            return sorted(created, key=lambda item: (item.created_at, item.id), reverse=True)[
-                offset : offset + limit
-            ]
+            ordered = sorted(created, key=lambda item: (item.created_at, item.id), reverse=True)
+            return [(item, TenderStage.NO_DOCUMENTS) for item in ordered[offset : offset + limit]]
 
         def get(self, tender_id):
             return next((item for item in created if item.id == tender_id), None)
@@ -62,16 +62,21 @@ def test_tender_create_and_list_contract_with_stubbed_repository(monkeypatch):
     with _client() as client:
         assert client.get("/api/tenders", headers=HOST).json() == []
         response = client.post(
-            "/api/tenders", headers=HOST, json={"title": "  Tender  ", "buyer": " Buyer "}
+            "/api/tenders",
+            headers=HOST,
+            json={"title": "  Tender  ", "buyer": " Buyer ", "solicitation_number": "NT-1"},
         )
         assert response.status_code == 201
         value = response.json()
-        assert set(value) == {"id", "title", "buyer", "created_at"}
+        assert set(value) == {"id", "title", "buyer", "solicitation_number", "created_at"}
         assert value["title"] == "  Tender  " and value["buyer"] == " Buyer "
+        assert value["solicitation_number"] == "NT-1"
         assert UUID(value["id"])
         assert datetime.fromisoformat(value["created_at"]).utcoffset() == UTC.utcoffset(None)
         assert client.get(f"/api/tenders/{value['id']}", headers=HOST).json() == value
-        assert client.get("/api/tenders", headers=HOST).json() == [value]
+        assert client.get("/api/tenders", headers=HOST).json() == [
+            value | {"stage": "no_documents"}
+        ]
         assert client.get("/api/tenders?limit=1&offset=1", headers=HOST).json() == []
 
 
@@ -87,6 +92,8 @@ def test_tender_create_invalid_strict_bodies_do_not_access_repository(monkeypatc
         '{"title":"x","buyer":"  "}',
         '{"title":"' + "x" * 501 + '"}',
         '{"title":"x","buyer":"' + "x" * 501 + '"}',
+        '{"title":"x","solicitation_number":"  "}',
+        '{"title":"x","solicitation_number":"' + "x" * 201 + '"}',
         '{"title":"x","unknown":true}',
         '{"title":"x","id":"00000000-0000-4000-8000-000000000001"}',
         '{"title":"x","created_at":"2026-01-01T00:00:00Z"}',

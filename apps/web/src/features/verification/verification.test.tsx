@@ -1,6 +1,6 @@
 import { createMemoryHistory, createRouter, RouterProvider } from '@tanstack/react-router';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { routeTree } from '@/routeTree.gen';
@@ -188,13 +188,19 @@ function setup(
   return { calls, fetchMock, router };
 }
 
+async function choose(label: string, option: RegExp) {
+  const user = userEvent.setup();
+  const trigger = await screen.findByRole('combobox', { name: label });
+  await waitFor(() => expect(trigger).not.toBeDisabled());
+  await user.click(trigger);
+  await user.click(await screen.findByRole('option', { name: option }));
+}
+
 async function chooseFlow(user: ReturnType<typeof userEvent.setup>) {
   await screen.findByRole('heading', { name: 'Tender' });
-  fireEvent.change(await screen.findByLabelText('Source document'), { target: { value: docId } });
-  await screen.findByRole('option', { name: new RegExp(runId) }).catch(() => undefined);
-  await waitFor(() => expect(screen.getByLabelText('Extraction run')).not.toBeDisabled());
-  fireEvent.change(screen.getByLabelText('Extraction run'), { target: { value: runId } });
-  fireEvent.change(screen.getByLabelText('Parse run'), { target: { value: parseId } });
+  await choose('Source document', /source\.pdf/);
+  await choose('Extraction run', new RegExp(runId));
+  await choose('Parse run', new RegExp(parseId));
   await user.click(await screen.findByRole('button', { name: 'Load candidates' }));
   await screen.findByText(
     'Model-suggested clue (not observed source text): Bid amount: 1,250,000.00',
@@ -511,7 +517,7 @@ describe('Review verification (V1–V18)', () => {
     const { calls } = setup(
       `/tenders/${tenderId}/review?document=bad&run=unknown&parse=bad&execution=bad&location=-1&inspect=true`,
     );
-    expect(await screen.findByLabelText('Source document')).toHaveValue('');
+    expect(await screen.findByLabelText('Source document')).toHaveTextContent('Choose a document');
     expect(screen.queryByRole('heading', { name: 'Verification outcome' })).not.toBeInTheDocument();
     expect(calls.some((call) => call.init?.method === 'POST')).toBe(false);
   });
@@ -575,15 +581,13 @@ describe('Review verification (V1–V18)', () => {
       runs: [run, runB],
       executionsByRun: { [runId]: [execution()], [runB.id]: [executionB] },
     });
-    fireEvent.change(await screen.findByLabelText('Source document'), { target: { value: docId } });
-    const select = await screen.findByLabelText('Extraction run');
-    await waitFor(() => expect(select).not.toBeDisabled());
-    await userEvent.setup().selectOptions(select, runId);
+    await choose('Source document', /source\.pdf/);
+    await choose('Extraction run', new RegExp(runId));
     await waitFor(() =>
       expect(calls.some((call) => call.path.includes(`extraction_run_id=${runId}`))).toBe(true),
     );
-    await userEvent.setup().selectOptions(screen.getByLabelText('Extraction run'), runB.id);
-    await waitFor(() => expect(screen.getByLabelText('Extraction run')).toHaveValue(runB.id));
+    await choose('Extraction run', new RegExp(runB.id));
+    await waitFor(() => expect(screen.getByLabelText('Extraction run')).toHaveTextContent(runB.id));
   });
 
   it('V18 fetches the next page after a full G4 page', async () => {
@@ -601,14 +605,16 @@ describe('Review verification (V1–V18)', () => {
     await user.click(await screen.findByRole('button', { name: 'Load candidates' }));
     await screen.findByText(/Ordered by execution ID/);
     expect(within(screen.getByRole('table')).getAllByRole('row')).toHaveLength(101);
-    expect(screen.getByText(pageIds[99].id, { selector: 'td' })).toBeInTheDocument();
+    expect(screen.getAllByText(pageIds[99].id).some((node) => node.closest('td'))).toBe(true);
     expect(screen.getByText('More executions may exist.')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Load more' })).toBeInTheDocument();
     await user.click(await screen.findByRole('button', { name: 'Load more' }));
     await waitFor(() =>
       expect(calls.some((call) => call.path.endsWith('&limit=100&offset=100'))).toBe(true),
     );
-    expect(await screen.findByText(pageIds[100].id, { selector: 'td' })).toBeInTheDocument();
+    expect((await screen.findAllByText(pageIds[100].id)).some((node) => node.closest('td'))).toBe(
+      true,
+    );
     expect(screen.queryByText('More executions may exist.')).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Load more' })).not.toBeInTheDocument();
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
@@ -946,7 +952,7 @@ describe('Review verification (V1–V18)', () => {
     expect(await screen.findByText('Unsupported diagnostic')).toBeInTheDocument();
     expect(screen.getByText('policy reason')).toBeInTheDocument();
     expect(screen.getAllByText(executionId).length).toBeGreaterThan(0);
-    fireEvent.change(screen.getByLabelText('Parse run'), { target: { value: parseId } });
+    await choose('Parse run', new RegExp(parseId));
     await user.click(await screen.findByRole('button', { name: 'Load candidates' }));
     expect((await screen.findAllByText(/1,250,000\.00/)).length).toBeGreaterThan(0);
   });
@@ -986,8 +992,10 @@ describe('Review verification (V1–V18)', () => {
     await user.click(screen.getByRole('button', { name: 'Establish baseline' }));
     await user.click(screen.getByRole('button', { name: 'Confirm baseline' }));
     expect(await screen.findByRole('heading', { name: 'Baseline conflicts' })).toBeInTheDocument();
-    fireEvent.change(screen.getByLabelText('Extraction run'), { target: { value: secondRunId } });
-    await waitFor(() => expect(screen.getByLabelText('Extraction run')).toHaveValue(secondRunId));
+    await choose('Extraction run', new RegExp(secondRunId));
+    await waitFor(() =>
+      expect(screen.getByLabelText('Extraction run')).toHaveTextContent(secondRunId),
+    );
     await waitFor(() =>
       expect(screen.queryByRole('heading', { name: 'Baseline conflicts' })).not.toBeInTheDocument(),
     );

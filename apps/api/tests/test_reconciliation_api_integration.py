@@ -2135,3 +2135,142 @@ def test_effective_decision_read_tracks_latest_and_scopes_tender(migrated_schema
     assert ambiguous.status_code == 200
     assert ambiguous.json()["status"] == "ambiguous"
     assert ambiguous.json()["decision"] is None
+
+
+@pytest.mark.integration
+def test_evidence_excerpts_place_quotes_in_parsed_text_and_hide_foreign_tender(
+    migrated_schema, monkeypatch
+):
+    from app.parsing.models import ParsedDocument, ParsedPage
+    from app.parsing.service import DocumentParsingService
+
+    engine, _ = migrated_schema
+    tender_id, document_id, _, _, _ = _create_verification_case(engine)
+    foreign_id, foreign_document_id, _, _, _ = _create_verification_case(engine)
+    text = "Section 4.2\nSubmit no later than 12:00 ACST.\nLate bids are rejected."
+    located = EvidenceSpan(
+        tender_id=tender_id,
+        source_document_id=document_id,
+        quote="12:00 ACST",
+        location=EvidenceLocation(page=1),
+    )
+    off_page = EvidenceSpan(
+        tender_id=tender_id,
+        source_document_id=document_id,
+        quote="12:00 ACST",
+        location=EvidenceLocation(page=9),
+    )
+    foreign = EvidenceSpan(
+        tender_id=foreign_id,
+        source_document_id=foreign_document_id,
+        quote="FOREIGN_SECRET",
+        location=EvidenceLocation(page=1),
+    )
+    with Session(engine) as session, session.begin():
+        repository = EvidenceRepository(session)
+        for item in (located, off_page, foreign):
+            repository.add(item)
+
+    def load_artifact(self, run):
+        return ParsedDocument(
+            source_sha256=run.source_sha256,
+            metadata=run.metadata,
+            status=ParsingStatus.SUCCESS,
+            pages=(ParsedPage(page_number=1, text=text, status=ParsingStatus.SUCCESS),),
+        )
+
+    monkeypatch.setattr(DocumentParsingService, "load_artifact", load_artifact)
+    with _client(monkeypatch, engine) as client:
+        response = client.get(
+            f"/api/tenders/{tender_id}/evidence/excerpts?ids={located.id}"
+            f"&ids={off_page.id}&ids={foreign.id}",
+            headers={"host": "localhost:8000"},
+        )
+    assert response.status_code == 200
+    body = response.json()
+    first, second = body["items"]
+    assert first["filename"] == "verification.pdf"
+    assert first["document_kind"] == "original"
+    assert first["excerpt"]["status"] == "unique_text_match"
+    excerpt = first["excerpt"]
+    assert excerpt["text"][excerpt["quote_start"] : excerpt["quote_end"]] == "12:00 ACST"
+    assert second["excerpt"] == {
+        "status": "page_unavailable",
+        "text": None,
+        "quote_start": None,
+        "quote_end": None,
+        "truncated_before": False,
+        "truncated_after": False,
+    }
+    assert body["missing_ids"] == [str(foreign.id)]
+    assert "FOREIGN_SECRET" not in response.text
+
+
+@pytest.mark.integration
+def test_evidence_excerpts_report_missing_parse_and_share_the_capacity_gate(
+    migrated_schema, monkeypatch
+):
+    engine, _ = migrated_schema
+    tender_id, document_id, _, _, _ = _create_verification_case(engine, include_parse=False)
+    evidence = EvidenceSpan(
+        tender_id=tender_id,
+        source_document_id=document_id,
+        quote="10 units",
+        location=EvidenceLocation(page=1),
+    )
+    with Session(engine) as session, session.begin():
+        EvidenceRepository(session).add(evidence)
+    url = f"/api/tenders/{tender_id}/evidence/excerpts?ids={evidence.id}"
+    with _client(monkeypatch, engine) as client:
+        response = client.get(url, headers={"host": "localhost:8000"})
+    assert response.status_code == 200
+    item = response.json()["items"][0]
+    assert item["excerpt"]["status"] == "parse_unavailable"
+    assert item["parse_run_id"] is None
+
+    capacity = BoundedSemaphore(1)
+    assert capacity.acquire(blocking=False)
+    try:
+        with _client(monkeypatch, engine, capacity=capacity) as client:
+            busy = client.get(url, headers={"host": "localhost:8000"})
+    finally:
+        capacity.release()
+    assert busy.status_code == 503
+    assert busy.json()["error"]["code"] == "processing_capacity_exhausted"
+
+
+@pytest.mark.integration
+def test_latest_parse_run_with_artifact_skips_failed_and_older_runs(migrated_schema):
+    from datetime import timedelta
+
+    engine, _ = migrated_schema
+    _, document_id, _, _, _ = _create_verification_case(engine)
+    with Session(engine) as session:
+        repository = DocumentParseRunRepository(session)
+        (seeded,) = repository.history(document_id)
+    later = seeded.started_at + timedelta(minutes=1)
+    newer = seeded.model_copy(
+        update={
+            "id": uuid4(),
+            "started_at": later,
+            "finished_at": later,
+            "artifact_sha256": "e" * 64,
+        }
+    )
+    failed_at = later + timedelta(minutes=1)
+    failed = seeded.model_copy(
+        update={
+            "id": uuid4(),
+            "outcome": ParsingStatus.FAILED,
+            "artifact_sha256": None,
+            "artifact_size_bytes": None,
+            "failure_code": "parser_error",
+            "started_at": failed_at,
+            "finished_at": failed_at,
+        }
+    )
+    with Session(engine) as session, session.begin():
+        DocumentParseRunRepository(session).add(newer)
+        DocumentParseRunRepository(session).add(failed)
+    with Session(engine) as session:
+        assert DocumentParseRunRepository(session).latest_with_artifact(document_id).id == newer.id

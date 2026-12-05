@@ -2,17 +2,20 @@
   color-scheme: light;
 
   /* Primitive colors: brand */
-  --brand-100: oklch(0.96 0.025 295);
-  --brand-300: oklch(0.84 0.075 295);
-  --brand-500: oklch(0.62 0.16 295);
-  --brand-700: oklch(0.46 0.14 295);
+  --brand-100: oklch(0.955 0.03 292);
+  --brand-200: oklch(0.92 0.05 292);
+  --brand-300: oklch(0.84 0.075 292);
+  --brand-600: oklch(0.54 0.18 291);
+  --brand-700: oklch(0.52 0.19 291);
 
   /* Primitive colors: neutral */
   --neutral-0: oklch(1 0 0);
-  --neutral-50: oklch(0.985 0.003 285);
-  --neutral-100: oklch(0.965 0.004 285);
-  --neutral-200: oklch(0.92 0.006 285);
+  --neutral-50: oklch(0.98 0.004 286);
+  --neutral-100: oklch(0.962 0.005 286);
+  --neutral-150: oklch(0.942 0.006 286);
+  --neutral-200: oklch(0.915 0.008 286);
   --neutral-600: oklch(0.52 0.015 285);
+  --neutral-700: oklch(0.42 0.012 285);
   --neutral-900: oklch(0.22 0.015 285);
 
   /* Primitive colors: status palette */
@@ -22,15 +25,16 @@
   --status-unknown: var(--neutral-600);
 
   /* Semantic colors: surfaces */
-  --background: var(--neutral-50);
+  --background: var(--neutral-0);
   --foreground: var(--neutral-900);
+  --foreground-secondary: var(--neutral-700);
   --card: var(--neutral-0);
   --card-foreground: var(--neutral-900);
   --popover: var(--neutral-0);
   --popover-foreground: var(--neutral-900);
 
   /* Semantic colors: interactive states */
-  --primary: var(--brand-700);
+  --primary: var(--brand-600);
   --primary-foreground: var(--neutral-0);
   --secondary: var(--neutral-100);
   --secondary-foreground: var(--neutral-900);
@@ -42,14 +46,24 @@
   /* Semantic colors: muted */
   --muted: var(--neutral-100);
   --muted-foreground: var(--neutral-600);
+  --surface-hover: var(--neutral-150);
 
   /* Semantic colors: borders and focus */
   --border: var(--neutral-200);
   --input: var(--neutral-200);
-  --ring: var(--brand-700);
+  --border-subtle: var(--neutral-150);
+  --ring: var(--brand-600);
+  --selection: var(--brand-300);
+
+  /* Category tints: tinted icon tiles for record and document types. Kept off the
+     green, amber, and red hues so they never read as change or verification states. */
+  --tint-violet: var(--brand-100);
+  --tint-violet-foreground: var(--brand-700);
+  --tint-blue: oklch(0.95 0.03 250);
+  --tint-blue-foreground: oklch(0.5 0.12 250);
 
   /* Sidebar colors */
-  --sidebar: var(--neutral-100);
+  --sidebar: var(--neutral-50);
   --sidebar-foreground: var(--foreground);
   --sidebar-primary: var(--primary);
   --sidebar-primary-foreground: var(--primary-foreground);
@@ -60,20 +74,42 @@
 
   /* Domain and verification status colors */
   --change-added: oklch(0.43 0.11 150);
+  --change-added-surface: oklch(0.97 0.025 150);
   --change-modified: oklch(0.48 0.12 75);
+  --change-modified-surface: oklch(0.975 0.03 80);
   --change-removed: oklch(0.48 0.16 28);
+  --change-removed-surface: oklch(0.97 0.02 28);
   --change-unchanged: var(--neutral-600);
+  --lineage-rail: var(--brand-200);
+  /* Workflow stage labels (Tenders list): one hue per stage. The attention orange is redder
+     than the amber of updated changes and review-needed verification, so meanings stay apart. */
+  --stage-empty: var(--neutral-600);
+  --stage-empty-surface: var(--muted);
+  --stage-progress: oklch(0.5 0.12 250);
+  --stage-progress-surface: oklch(0.96 0.025 250);
+  --stage-attention: oklch(0.52 0.15 45);
+  --stage-attention-surface: oklch(0.97 0.03 55);
+  --stage-active: var(--brand-700);
+  --stage-active-surface: var(--brand-100);
   --verification-verified: var(--status-connected);
   --verification-unverified: var(--neutral-600);
   --verification-conflict: oklch(0.48 0.16 28);
   --verification-review: var(--status-pending);
 
   /* Typography */
-  --font-family-sans: 'Geist Variable', Geist, ui-sans-serif, system-ui, sans-serif;
+  --font-family-sans:
+    'Pretendard Variable', Pretendard, ui-sans-serif, system-ui, -apple-system, sans-serif;
   --font-family-mono: 'Geist Mono Variable', 'Geist Mono', ui-monospace, monospace;
+  --font-size-section: 0.9375rem;
+  --line-height-section: 1.375rem;
 
   /* Border radius */
   --radius: 0.5rem;
+
+  /* Elevation */
+  --elevation-control: 0 1px 2px 0 oklch(0.22 0.015 285 / 0.06);
+  --elevation-overlay:
+    0 4px 12px -2px oklch(0.22 0.015 285 / 0.08), 0 12px 32px -8px oklch(0.22 0.015 285 / 0.14);
 
   /* Stacking layers */
   --z-sticky: 10;
@@ -81,5 +117,6 @@
   --z-sidebar-rail: 30;
   --z-overlay: 40;
   --z-modal: 50;
+  --z-popover: 60;
   --z-tooltip: 70;
 }

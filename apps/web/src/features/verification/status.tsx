@@ -19,7 +19,7 @@ export const resolutionPresentation = (value: string): Presentation =>
     resolved: status(
       'Resolved',
       <CheckCircle2 aria-hidden="true" className="size-4" />,
-      'text-foreground',
+      'text-verification-verified',
     ),
     unassessed: status(
       'Unassessed',
@@ -29,22 +29,22 @@ export const resolutionPresentation = (value: string): Presentation =>
     artifact_unavailable: status(
       'Artifact unavailable',
       <CircleX aria-hidden="true" className="size-4" />,
-      'text-muted-foreground',
+      'text-verification-conflict',
     ),
     invalid_reference: status(
       'Invalid reference',
       <CircleX aria-hidden="true" className="size-4" />,
-      'text-muted-foreground',
+      'text-verification-conflict',
     ),
     identity_mismatch: status(
       'Identity mismatch',
       <CircleX aria-hidden="true" className="size-4" />,
-      'text-muted-foreground',
+      'text-verification-conflict',
     ),
     unsupported_source: status(
       'Unsupported source',
       <CircleX aria-hidden="true" className="size-4" />,
-      'text-muted-foreground',
+      'text-verification-conflict',
     ),
   })[value] ?? unknown(value);
 
@@ -53,17 +53,17 @@ export const sourceMatchPresentation = (value: string): Presentation =>
     unique: status(
       'Found one source match',
       <CheckCircle2 aria-hidden="true" className="size-4" />,
-      'text-foreground',
+      'text-verification-verified',
     ),
     ambiguous: status(
       'Ambiguous source matches',
       <AlertTriangle aria-hidden="true" className="size-4" />,
-      'text-muted-foreground',
+      'text-verification-review',
     ),
     not_matched: status(
       'No source match',
       <CircleX aria-hidden="true" className="size-4" />,
-      'text-muted-foreground',
+      'text-verification-conflict',
     ),
     unassessed: status(
       'Unassessed',
@@ -77,17 +77,17 @@ export const semanticPresentation = (value: string): Presentation =>
     supported: status(
       'Supported by the bounded rule',
       <CheckCircle2 aria-hidden="true" className="size-4" />,
-      'text-foreground',
+      'text-verification-verified',
     ),
     contradicted: status(
       'Contradicted by bounded rule',
       <XCircle aria-hidden="true" className="size-4" />,
-      'text-muted-foreground',
+      'text-verification-conflict',
     ),
     insufficient_context: status(
       'Insufficient context',
       <AlertTriangle aria-hidden="true" className="size-4" />,
-      'text-muted-foreground',
+      'text-verification-review',
     ),
     unsupported: status(
       'Outside bounded rule scope',
@@ -106,17 +106,17 @@ export const policyPresentation = (value: string): Presentation =>
     eligible_for_human_decision: status(
       'Eligible for human decision — not accepted',
       <AlertTriangle aria-hidden="true" className="size-4" />,
-      'text-foreground',
+      'text-verification-review',
     ),
     review_required: status(
       'Review required',
       <AlertTriangle aria-hidden="true" className="size-4" />,
-      'text-muted-foreground',
+      'text-verification-review',
     ),
     rejected_for_policy: status(
       'Rejected by policy',
       <CircleX aria-hidden="true" className="size-4" />,
-      'text-muted-foreground',
+      'text-verification-conflict',
     ),
   })[value] ?? unknown(value);
 

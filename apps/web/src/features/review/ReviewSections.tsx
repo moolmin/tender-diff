@@ -252,7 +252,7 @@ export function DecisionForm({
       <label className="block space-y-1 text-sm">
         Rationale
         <textarea
-          className="min-h-20 w-full rounded-md border bg-background p-2"
+          className="min-h-20 w-full rounded-md border bg-card p-2"
           aria-describedby={error ? `rationale-error-${execution.id}` : undefined}
           value={draft}
           disabled={submitting || mutation.isPending}
@@ -566,13 +566,15 @@ export function ReviewSections({
       !pending?.conflicts.some((conflict) => conflict.identity === item.id),
   );
   return (
-    <div className="space-y-6">
-      <section className="space-y-3 rounded-md border p-4" aria-label="Baseline">
+    <div className="space-y-8">
+      <section className="space-y-3 rounded-lg border bg-card p-4" aria-label="Baseline">
         <h2 id="baseline-section-heading" tabIndex={-1} className="font-semibold">
           Baseline
         </h2>
         {!document || !run ? (
-          <p>Select a document and extraction run to review baseline status.</p>
+          <p className="text-sm text-muted-foreground">
+            Select a document and extraction run to review baseline status.
+          </p>
         ) : null}
         {document && run && state.isPending && <p role="status">Loading tender state…</p>}
         {document && run && state.isError && !baselineKnownMissing && (
@@ -584,7 +586,7 @@ export function ReviewSections({
           </div>
         )}
         {state.data && (
-          <p role="status">
+          <p role="status" className="text-sm">
             Baseline established. Current state version {state.data.version}.{' '}
             {state.data.requirements.length} requirements; {state.data.accepted_facts.length}{' '}
             accepted facts. State ID: <span className="font-mono">{state.data.id}</span>
@@ -595,7 +597,9 @@ export function ReviewSections({
           <p>More executions may exist; load all history before selecting.</p>
         )}
         {document && (!run || document.kind !== 'original' || run.document_kind !== 'original') && (
-          <p>Baselines are established from an original document.</p>
+          <p className="text-sm text-muted-foreground">
+            Baselines are established from an original document.
+          </p>
         )}
         {canEstablish && (
           <>
@@ -622,7 +626,7 @@ export function ReviewSections({
                           JSON.stringify(execution.verification.inputs.candidate),
                     );
                     return (
-                      <li key={decision.id} className="rounded-md border p-3">
+                      <li key={decision.id} className="rounded-md border bg-card p-3">
                         <label className="flex gap-2">
                           <input
                             aria-label={`Select ${decision.id}`}
@@ -699,7 +703,7 @@ export function ReviewSections({
         )}
       </section>
       {pending && (
-        <section className="space-y-4 rounded-md border p-4">
+        <section className="space-y-4 rounded-lg border bg-card p-4">
           <h2 className="font-semibold">Baseline conflicts</h2>
           {pending.conflicts.map((conflict) => {
             const record = (conflicts.data ?? []).find((item) => item.id === conflict.identity);
@@ -796,7 +800,7 @@ export function ReviewSections({
                         : undefined;
                       const candidatePath = `${input.candidate.collection}[${input.candidate.candidate_index}].evidence[${input.candidate.evidence_index ?? 'no evidence index'}]`;
                       return (
-                        <label key={input.input_id} className="block rounded-md border p-2">
+                        <label key={input.input_id} className="block rounded-md border bg-card p-2">
                           <input
                             type="radio"
                             name={`winner-${conflict.identity}`}
@@ -822,7 +826,7 @@ export function ReviewSections({
                 <label>
                   Rationale
                   <textarea
-                    className="block min-h-16 w-full rounded-md border bg-background p-2"
+                    className="block min-h-16 w-full rounded-md border bg-card p-2"
                     value={draft.rationale}
                     disabled={locked || conflictPending.includes(conflict.identity)}
                     onChange={(event) =>
@@ -889,48 +893,65 @@ export function ReviewSections({
           </p>
         </section>
       )}
-      <section className="space-y-3">
-        <h2 className="font-semibold">Other baseline conflicts</h2>
-        {baselineConflicts.length ? (
-          baselineConflicts.map((item) => (
-            <p key={item.id}>
-              {String(item.snapshot.field_key ?? '')} · <ConflictStatus status={item.status} /> ·{' '}
-              {snapshotPaths(item)}
+      {/* Secondary context: columns under one rule, so only actionable units stay boxed. */}
+      <div className="grid grid-cols-1 gap-x-10 gap-y-6 border-t pt-6 lg:grid-cols-3">
+        <section className="min-w-0 space-y-2">
+          <h2 className="font-semibold">Other baseline conflicts</h2>
+          {baselineConflicts.length ? (
+            <ul className="space-y-2 text-sm">
+              {baselineConflicts.map((item) => (
+                <li key={item.id} className="break-words">
+                  {String(item.snapshot.field_key ?? '')} · <ConflictStatus status={item.status} />{' '}
+                  · {snapshotPaths(item)}
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="text-sm text-muted-foreground">No other baseline conflicts recorded.</p>
+          )}
+        </section>
+        <section className="min-w-0 space-y-2">
+          <h2 className="font-semibold">Unresolved review issues</h2>
+          {issues.isError ? (
+            <p role="alert" className="text-sm">
+              Review issues could not be loaded.
             </p>
-          ))
-        ) : (
-          <p>No other baseline conflicts recorded.</p>
-        )}
-      </section>
-      <section className="space-y-3">
-        <h2 className="font-semibold">Unresolved review issues</h2>
-        {issues.isError ? (
-          <p role="alert">Review issues could not be loaded.</p>
-        ) : (issues.data ?? []).length === 0 ? (
-          <p>No unresolved review issues recorded</p>
-        ) : (
-          issues.data!.map((item) => (
-            <article key={item.id} className="border-t py-2">
-              <p>{item.kind}</p>
-              <p>{item.description}</p>
-              <p>Source documents: {item.source_document_ids.join(', ')}</p>
-              <p>Evidence IDs: {item.evidence_ids.length}</p>
-            </article>
-          ))
-        )}
-      </section>
-      <section className="space-y-3">
-        <h2 className="font-semibold">Document coverage</h2>
-        {coverage.isError ? (
-          <p role="alert">Coverage could not be loaded.</p>
-        ) : (
-          (coverage.data ?? []).map((item) => (
-            <p key={item.source_document_id}>
-              Coverage unknown · {item.source_document_id} · {item.reason}
+          ) : (issues.data ?? []).length === 0 ? (
+            <p className="text-sm text-muted-foreground">No unresolved review issues recorded</p>
+          ) : (
+            <ul className="divide-y divide-border-subtle text-sm">
+              {issues.data!.map((item) => (
+                <li key={item.id} className="space-y-0.5 py-2.5 first:pt-0">
+                  <p className="font-mono text-xs text-muted-foreground">{item.kind}</p>
+                  <p>{item.description}</p>
+                  <p className="text-xs break-all text-muted-foreground">
+                    Source documents: {item.source_document_ids.join(', ')}
+                  </p>
+                  <p className="text-xs text-muted-foreground">
+                    Evidence IDs: {item.evidence_ids.length}
+                  </p>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+        <section className="min-w-0 space-y-2">
+          <h2 className="font-semibold">Document coverage</h2>
+          {coverage.isError ? (
+            <p role="alert" className="text-sm">
+              Coverage could not be loaded.
             </p>
-          ))
-        )}
-      </section>
+          ) : (
+            <ul className="space-y-1.5 text-sm">
+              {(coverage.data ?? []).map((item) => (
+                <li key={item.source_document_id} className="break-words text-foreground-secondary">
+                  Coverage unknown · {item.source_document_id} · {item.reason}
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+      </div>
       <Dialog
         open={confirmOpen}
         onOpenChange={(open) => {

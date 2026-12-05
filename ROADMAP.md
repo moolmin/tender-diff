@@ -132,6 +132,23 @@ Build a persistent tender workspace over the trusted-local APIs. The backend rem
 - [x] Handle loading, empty, and error states
 - [x] Validate critical user workflows and responsive layouts in a browser
 
+### Product Experience Refinement
+
+A visual and usability refinement of the completed Phase 8 workspace before Phase 9, following the approved direction recorded in [DESIGN.md](DESIGN.md): a flat headerless shell with a soft neutral sidebar beside a white workspace, back-and-breadcrumb navigation on detail pages, Pretendard typography, three text tiers, restrained control and overlay elevation, a record-ledger layout with a document lineage tree, and a visible but restrained purple for brand, primary actions, selection, and focus. It changes presentation, plus two additive list contracts for the Tenders list (an optional human-entered solicitation number and a derived workflow stage) and a read-only evidence excerpt endpoint for Changes; domain policy and Phase 8 integrity guarantees are unchanged.
+
+- [x] Refine visual foundations: neutral surfaces, structural dividers, text tiers, elevation tokens, and 14px body text
+- [x] Adopt a flat workspace shell and refine navigation, breadcrumbs, and tender tabs
+- [x] Unify shared controls, status badges, identifiers, and data table styling
+- [x] Clarify tenders, documents, and current-state records with a shared record header, document lineage, and a revision rail
+- [x] Separate verification, review decisions, and reconciliation outcomes in Review
+- [x] Present value changes and derived findings clearly in Changes and Analysis
+- [x] Compare revisions side by side in Changes: word-level value diffs, stored evidence quotes located in parsed page text (`GET /api/tenders/{id}/evidence/excerpts`), a unified view, and a category change summary
+- [x] Adopt a lightly tinted purple color direction and Pretendard typography across the shell, Tenders list, record header, and Documents
+- [x] Refine empty, error, and mobile states
+- [x] Polish the Tenders list: a flat record list without internal IDs, URL-owned search and sort over loaded tenders with a live count, column labels, truncation-aware title tooltips, and consistent page-header spacing
+- [x] Show the solicitation number and a derived workflow stage in the Tenders list, computed server-side in the list query from persisted rows, and remove the type icon from list rows
+- [x] Register documents in a dialog with a click-or-drop upload zone, a shared Select for document kind, and a calendar date picker; replace remaining native selects in Review with the shared Select
+
 ### Phase 9 — Evaluation & Reliability
 
 Phase 9 extends the Phase 5B harness into a future Experiments workspace with two distinct modes: **Extraction Strategy** compares native PDF extraction with parsed-document input; **End-to-End Comparison** compares a competitive LLM-only baseline with the complete TenderDiff pipeline. Run both modes through the shared harness and existing application services rather than duplicating extraction, verification, or reconciliation logic. Do not claim an advantage over the baseline before reproducible evaluation supports it.

@@ -1,3 +1,4 @@
+import { formatDate } from '@/components/workspace';
 import { createMemoryHistory, createRouter, RouterProvider } from '@tanstack/react-router';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
@@ -9,7 +10,9 @@ const tender = {
   id: '11111111-1111-4111-8111-111111111111',
   title: 'Bridge repair',
   buyer: null,
+  solicitation_number: null,
   created_at: '2026-01-02T03:04:05Z',
+  stage: 'no_documents',
 };
 const state = {
   id: 'state-value-verbatim',
@@ -67,6 +70,25 @@ function renderApp(path = '/tenders') {
 afterEach(() => vi.unstubAllGlobals());
 
 describe('tender list (F1)', () => {
+  it('shows top-level pages without a breadcrumb', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json([])));
+    renderApp('/evaluations');
+    expect(await screen.findByRole('heading', { name: 'Evaluations' })).toBeInTheDocument();
+    expect(screen.queryByRole('navigation', { name: 'Breadcrumb' })).not.toBeInTheDocument();
+  });
+
+  it('explains the page from an info icon beside the title', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json([])));
+    const user = userEvent.setup();
+    renderApp('/evaluations');
+    await screen.findByRole('heading', { name: 'Evaluations' });
+    expect(screen.queryByText(/LLM-only baseline/)).not.toBeInTheDocument();
+    await user.hover(screen.getByRole('button', { name: 'About Evaluations' }));
+    expect(await screen.findByRole('tooltip')).toHaveTextContent(
+      "Evaluate TenderDiff's evidence-first approach against an LLM-only baseline.",
+    );
+  });
+
   it('shows loading then API-backed tender rows', async () => {
     let resolve!: (value: Response) => void;
     vi.stubGlobal(
@@ -82,10 +104,121 @@ describe('tender list (F1)', () => {
     expect(await screen.findByLabelText('Loading tenders')).toBeInTheDocument();
     resolve(Response.json([tender]));
     expect(await screen.findByRole('link', { name: 'Bridge repair' })).toBeInTheDocument();
-    expect(screen.getByText('1 tender loaded')).toBeInTheDocument();
+    expect(screen.getByText('1 tender')).toBeInTheDocument();
     expect(screen.getByText('Buyer not recorded')).toBeInTheDocument();
-    expect(screen.getByRole('cell', { name: tender.id })).toBeInTheDocument();
+    expect(screen.queryByText(tender.id)).not.toBeInTheDocument();
+    expect(screen.queryByRole('navigation', { name: 'Breadcrumb' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Collapse sidebar' })).toBeInTheDocument();
     expect(fetch).toHaveBeenCalledWith('/api/tenders?limit=100&offset=0', expect.anything());
+  });
+
+  it('shows the solicitation number and the derived stage for each tender', async () => {
+    const tenders = [
+      { ...tender, id: 'a', solicitation_number: 'NT-2026-0187', stage: 'open_issues' },
+      { ...tender, id: 'b', title: 'Road resurfacing', stage: 'baseline_established' },
+    ];
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json(tenders)));
+    const user = userEvent.setup();
+    renderApp();
+    const list = await screen.findByRole('list', { name: 'Tenders' });
+    const [first, second] = within(list).getAllByRole('listitem');
+    expect(within(first).getByText('NT-2026-0187')).toBeInTheDocument();
+    expect(within(first).getByText('Open issues')).toBeInTheDocument();
+    expect(within(second).getByText('Solicitation number not recorded')).toBeInTheDocument();
+    expect(within(second).getByText('Baseline established')).toBeInTheDocument();
+
+    await user.type(screen.getByRole('searchbox', { name: 'Search tenders' }), '0187');
+    expect(
+      within(list)
+        .getAllByRole('link')
+        .map((link) => link.textContent),
+    ).toEqual(['Bridge repair']);
+  });
+
+  it('filters loaded tenders by several statuses through the filter button', async () => {
+    const tenders = [
+      { ...tender, id: 'a', title: 'Bridge repair', stage: 'open_issues' },
+      { ...tender, id: 'b', title: 'Road resurfacing', stage: 'baseline_established' },
+      { ...tender, id: 'c', title: 'Airport fencing', stage: 'baseline_pending' },
+    ];
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json(tenders)));
+    const user = userEvent.setup();
+    const { router } = renderApp();
+    const list = await screen.findByRole('list', { name: 'Tenders' });
+    const titles = () =>
+      within(list)
+        .getAllByRole('link')
+        .map((link) => link.textContent);
+
+    await user.click(screen.getByRole('button', { name: 'Filter' }));
+    const options = await screen.findByRole('group', { name: 'Filter by status' });
+    await user.click(within(options).getByRole('checkbox', { name: 'Open issues' }));
+    await user.click(within(options).getByRole('checkbox', { name: 'Baseline pending' }));
+    expect(titles()).toEqual(['Bridge repair', 'Airport fencing']);
+    expect(screen.getByText('2 of 3 tenders')).toBeInTheDocument();
+    expect(router.state.location.search).toEqual({ status: 'baseline_pending,open_issues' });
+
+    await user.click(within(options).getByRole('checkbox', { name: 'Open issues' }));
+    expect(titles()).toEqual(['Airport fencing']);
+    expect(screen.getByRole('button', { name: 'Status: Baseline pending' })).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Clear' }));
+    expect(await screen.findByText('3 tenders')).toBeInTheDocument();
+    expect(router.state.location.search).toEqual({});
+    expect(screen.getByRole('button', { name: 'Filter' })).toBeInTheDocument();
+    expect(screen.queryByRole('group', { name: 'Filter by status' })).not.toBeInTheDocument();
+  });
+
+  it('restores a status filter from the URL and clears it from the empty state', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json([tender])));
+    const user = userEvent.setup();
+    renderApp('/tenders?status=open_issues,unknown');
+    expect(await screen.findByRole('heading', { name: 'No matching tenders' })).toBeInTheDocument();
+    expect(screen.getByText(/with status “Open issues”/)).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Clear filters' }));
+    expect(await screen.findByRole('list', { name: 'Tenders' })).toBeInTheDocument();
+  });
+
+  it('searches and sorts loaded tenders through the URL', async () => {
+    const tenders = [
+      { ...tender, id: 'a', title: 'Bridge repair', created_at: '2026-01-03T00:00:00Z' },
+      {
+        ...tender,
+        id: 'b',
+        title: 'Road resurfacing',
+        buyer: 'City roads',
+        created_at: '2026-01-02T00:00:00Z',
+      },
+      { ...tender, id: 'c', title: 'Airport fencing', created_at: '2026-01-01T00:00:00Z' },
+    ];
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json(tenders)));
+    const user = userEvent.setup();
+    const { router } = renderApp();
+    const list = await screen.findByRole('list', { name: 'Tenders' });
+    expect(screen.getByText('3 tenders')).toBeInTheDocument();
+
+    await user.type(screen.getByRole('searchbox', { name: 'Search tenders' }), 'city');
+    expect(
+      within(list)
+        .getAllByRole('link')
+        .map((link) => link.textContent),
+    ).toEqual(['Road resurfacing']);
+    expect(screen.getByText('1 of 3 tenders')).toBeInTheDocument();
+    expect(router.state.location.search).toEqual({ q: 'city' });
+
+    await user.click(screen.getByRole('button', { name: 'Clear search' }));
+    await user.click(screen.getByRole('button', { name: 'Sort: Newest first' }));
+    await user.click(await screen.findByRole('menuitemradio', { name: 'Title A–Z' }));
+    expect(screen.getByRole('button', { name: 'Sort: Title A–Z' })).toBeInTheDocument();
+    expect(
+      within(list)
+        .getAllByRole('link')
+        .map((link) => link.textContent),
+    ).toEqual(['Airport fencing', 'Bridge repair', 'Road resurfacing']);
+    expect(router.state.location.search).toEqual({ sort: 'title' });
+
+    await user.type(screen.getByRole('searchbox', { name: 'Search tenders' }), 'nothing');
+    expect(screen.getByRole('heading', { name: 'No matching tenders' })).toBeInTheDocument();
+    expect(screen.getByText('0 of 3 tenders')).toBeInTheDocument();
   });
 
   it.each([99, 100])('requests 100 tenders and reports the cap for %i results', async (count) => {
@@ -165,10 +298,31 @@ describe('tender overview (B2)', () => {
   it('renders tender identity values from the API', async () => {
     vi.stubGlobal('fetch', overviewFetch());
     renderApp(`/tenders/${tender.id}`);
-    expect(await screen.findByText('Bridge repair', { selector: 'dd' })).toBeInTheDocument();
-    expect(screen.getByText('Not recorded')).toBeInTheDocument();
-    expect(screen.getByText(tender.created_at)).toBeInTheDocument();
+    expect(
+      await screen.findByRole('heading', { level: 1, name: 'Bridge repair' }),
+    ).toBeInTheDocument();
+    expect(screen.getByText('Buyer not recorded', { selector: 'dd' })).toBeInTheDocument();
+    const created = screen.getByText(formatDate(tender.created_at));
+    expect(created).toHaveAttribute('dateTime', tender.created_at);
+    expect(created).toHaveAttribute('title', tender.created_at);
     expect(screen.getAllByText(tender.id).length).toBeGreaterThan(0);
+    expect(screen.getByRole('button', { name: 'Copy tender ID' })).toBeInTheDocument();
+  });
+
+  it('announces whether copying the tender ID succeeded', async () => {
+    const writeText = vi
+      .fn()
+      .mockResolvedValueOnce(undefined)
+      .mockRejectedValueOnce(new Error('denied'));
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+    vi.stubGlobal('fetch', overviewFetch());
+    renderApp(`/tenders/${tender.id}`);
+    const copy = await screen.findByRole('button', { name: 'Copy tender ID' });
+    fireEvent.click(copy);
+    expect(await screen.findByText('tender ID copied')).toBeInTheDocument();
+    expect(writeText).toHaveBeenCalledWith(tender.id);
+    fireEvent.click(copy);
+    expect(await screen.findByText('Could not copy tender ID')).toBeInTheDocument();
   });
 
   it('uses singular labels for overview counts of one', async () => {
@@ -263,7 +417,8 @@ describe('tender overview (B2)', () => {
         name: 'Review the original document and establish the baseline',
       }),
     ).toBeInTheDocument();
-    expect(screen.getByText(/Original\.pdf · original/)).toBeInTheDocument();
+    const originalRow = screen.getByText('Original.pdf').closest('li');
+    expect(originalRow).toHaveTextContent('Original');
   });
 
   it('suggests amendment reconciliation when a baseline and amendment are available', async () => {
@@ -281,7 +436,7 @@ describe('tender overview (B2)', () => {
     expect(
       await screen.findByRole('link', { name: 'Reconcile amendments in Review' }),
     ).toBeInTheDocument();
-    expect(screen.getByText(/Amendment\.pdf · amendment · order 8/)).toBeInTheDocument();
+    expect(screen.getByText('Amendment.pdf').closest('li')).toHaveTextContent('Amendment 8');
   });
 
   it('offers revision comparison when history contains at least two revisions', async () => {
@@ -397,10 +552,9 @@ describe('tender overview (B2)', () => {
     expect(
       screen.getByText(
         (_, element) =>
-          element?.tagName === 'P' &&
-          element.textContent?.includes(
-            'Current revision v17 · as-of order 42 · state ID state-value-verbatim',
-          ) === true,
+          element?.tagName === 'DL' &&
+          element.textContent?.includes('v17 · as-of order 42') === true &&
+          element.textContent?.includes('state-value-verbatim') === true,
       ),
     ).toBeInTheDocument();
   });
@@ -538,9 +692,16 @@ describe('create and workspace (F2–F6)', () => {
     await user.click(screen.getAllByRole('button', { name: 'New tender' })[0]);
     await user.type(screen.getByLabelText('Title'), 'Bridge repair');
     await user.type(screen.getByLabelText('Buyer (optional)'), '  City Works  ');
+    await user.type(screen.getByLabelText('Solicitation number (optional)'), 'NT-2026-01');
     await user.click(screen.getByRole('button', { name: 'Create tender' }));
     await waitFor(() => expect(bodies).toHaveLength(2));
-    expect(bodies[1]).toBe(JSON.stringify({ title: 'Bridge repair', buyer: '  City Works  ' }));
+    expect(bodies[1]).toBe(
+      JSON.stringify({
+        title: 'Bridge repair',
+        buyer: '  City Works  ',
+        solicitation_number: 'NT-2026-01',
+      }),
+    );
   });
 
   it('clears form values and server errors when a closed dialog is reopened', async () => {
@@ -587,12 +748,44 @@ describe('create and workspace (F2–F6)', () => {
     renderApp(`/tenders/${tender.id}/documents`);
     expect(await screen.findByText('No documents registered')).toBeInTheDocument();
     expect(fetch).toHaveBeenCalledWith(`/api/tenders/${tender.id}`, expect.anything());
+    expect(
+      vi.mocked(fetch).mock.calls.filter(([path]) => path === `/api/tenders/${tender.id}`),
+    ).toHaveLength(1);
     expect(screen.getByRole('link', { name: 'Documents' })).toHaveAttribute('aria-current', 'page');
     const breadcrumb = screen.getByRole('navigation', { name: 'Breadcrumb' });
     expect(within(breadcrumb).getByRole('link', { name: 'Tenders' })).not.toHaveAttribute(
       'aria-current',
     );
+    expect(within(breadcrumb).getByRole('link', { name: tender.title })).toHaveAttribute(
+      'href',
+      `/tenders/${tender.id}`,
+    );
+    expect(within(breadcrumb).getByText('Documents')).toHaveAttribute('aria-current', 'page');
+    expect(screen.getByRole('link', { name: 'Go back to Tenders' })).toHaveAttribute(
+      'href',
+      '/tenders',
+    );
     expect(screen.getByRole('button', { name: /register document/i })).toBeInTheDocument();
+  });
+
+  it('keeps the full tender title available in the breadcrumb and shows the current tab', async () => {
+    const longTitle =
+      'Regional water treatment plant membrane filtration upgrade, intake rehabilitation and associated civil works, phase two';
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((input: RequestInfo | URL) =>
+        String(input) === `/api/tenders/${tender.id}`
+          ? Promise.resolve(Response.json({ ...tender, title: longTitle }))
+          : Promise.resolve(Response.json([])),
+      ),
+    );
+    renderApp(`/tenders/${tender.id}/review`);
+    expect(await screen.findByRole('heading', { name: longTitle })).toBeInTheDocument();
+    const breadcrumb = screen.getByRole('navigation', { name: 'Breadcrumb' });
+    const titleLink = within(breadcrumb).getByRole('link', { name: longTitle });
+    expect(titleLink).toHaveAttribute('title', longTitle);
+    expect(within(breadcrumb).getByText('Review')).toHaveAttribute('aria-current', 'page');
+    expect(screen.getByRole('link', { name: 'Review' })).toHaveAttribute('aria-current', 'page');
   });
 
   it.each([`/tenders/${tender.id.toUpperCase()}`, `/tenders/${tender.id.toUpperCase()}/`])(
@@ -628,5 +821,8 @@ describe('create and workspace (F2–F6)', () => {
     renderApp('/tenders/22222222-2222-4222-8222-222222222222');
     expect(await screen.findByRole('heading', { name: 'Tender not found' })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Back to Tenders' })).toBeInTheDocument();
+    const breadcrumb = screen.getByRole('navigation', { name: 'Breadcrumb' });
+    expect(within(breadcrumb).getByRole('link', { name: 'Tenders' })).toBeInTheDocument();
+    expect(breadcrumb).not.toHaveTextContent('22222222-2222-4222-8222-222222222222');
   });
 });

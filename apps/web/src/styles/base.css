@@ -19,12 +19,73 @@
     -moz-osx-font-smoothing: grayscale;
     min-width: 320px;
     min-height: 100vh;
-    line-height: 1.5;
+    font-size: 0.875rem;
+    line-height: 1.25rem;
   }
 
   :focus-visible {
     outline: 2px solid var(--ring);
     outline-offset: 2px;
+  }
+
+  /* Headings focused programmatically after navigation keep focus for assistive
+     technology without drawing a ring the user did not ask for. */
+  [tabindex='-1']:focus {
+    outline: none;
+  }
+
+  ::selection {
+    background-color: var(--selection);
+  }
+
+  a {
+    text-underline-offset: 0.2em;
+    text-decoration-thickness: 1px;
+  }
+
+  /* Element defaults keep headings and tables consistent across the workspace;
+     component utilities still override them where a view needs something else. */
+  h2 {
+    font-size: var(--font-size-section);
+    line-height: var(--line-height-section);
+  }
+
+  h3,
+  h4 {
+    font-size: 0.875rem;
+    line-height: 1.25rem;
+  }
+
+  /* Positioned so visually hidden cell content stays inside a scrolled table region
+     instead of widening the page. */
+  table {
+    position: relative;
+    font-variant-numeric: tabular-nums;
+  }
+
+  thead th {
+    height: 2.25rem;
+    padding-inline: 0.75rem;
+    color: var(--muted-foreground);
+    font-size: 0.75rem;
+    font-weight: 500;
+    line-height: 1rem;
+    text-align: start;
+    vertical-align: middle;
+  }
+
+  thead {
+    border-bottom: 1px solid var(--border);
+  }
+
+  tbody > tr + tr {
+    border-top: 1px solid var(--border-subtle);
+  }
+
+  tbody td,
+  tbody th {
+    padding: 0.5rem 0.75rem;
+    vertical-align: middle;
   }
 
   @media (prefers-reduced-motion: reduce) {

@@ -4,29 +4,61 @@ import { Button } from '@/components/ui/button';
 import { PageContainer } from '@/components/layout/PageContainer';
 import { PageHeader } from '@/components/layout/PageHeader';
 import { Skeleton } from '@/components/ui/skeleton';
+import { Note } from '@/components/workspace';
 import { CreateTenderDialog } from '@/features/tenders/components/CreateTenderDialog';
-import { TenderTable } from '@/features/tenders/components/TenderTable';
+import {
+  parseStatuses,
+  TenderList,
+  tenderSorts,
+  type TenderSort,
+} from '@/features/tenders/components/TenderList';
+import type { TenderStage } from '@/features/tenders/types';
 import { useTenders } from '@/features/tenders/api';
 import { ApiError } from '@/lib/api/client';
 
+// `status` is a comma-separated stage list, e.g. `open_issues,baseline_pending`.
+type TendersSearch = { q?: string; sort?: TenderSort; status?: string };
+
+// Search, filter, and sort live in the URL so returning from a tender restores the same view.
+function validateSearch(search: Record<string, unknown>): TendersSearch {
+  const { sort, status } = search;
+  return {
+    q: typeof search.q === 'string' && search.q ? search.q : undefined,
+    sort:
+      typeof sort === 'string' && sort !== 'newest' && Object.hasOwn(tenderSorts, sort)
+        ? (sort as TenderSort)
+        : undefined,
+    status: typeof status === 'string' ? parseStatuses(status).join(',') || undefined : undefined,
+  };
+}
+
 function TendersPage() {
   const tenders = useTenders();
+  const { q = '', sort = 'newest', status } = Route.useSearch();
+  const statuses = parseStatuses(status);
+  const navigate = Route.useNavigate();
+  const setSearch = (next: TendersSearch) =>
+    void navigate({
+      search: (old) => validateSearch({ ...old, ...next }),
+      replace: true,
+    });
   const tenderRows = tenders.data?.pages.flat() ?? [];
   const hasMoreTenders = tenders.hasNextPage;
   return (
     <PageContainer>
-      <div className="flex items-start justify-between gap-4">
-        <PageHeader title="Tenders" />
-        <CreateTenderDialog />
-      </div>
-      <p className="mb-4 text-sm text-muted-foreground">
-        Each tender workspace keeps its documents, reviews, and changes together.
-      </p>
+      <PageHeader
+        title="Tenders"
+        description="Manage procurement opportunities, track amendments, and review evidence-backed changes."
+        actions={<CreateTenderDialog />}
+      />
       {tenders.isPending ? (
-        <div aria-label="Loading tenders" className="space-y-2">
-          {[0, 1, 2, 3].map((row) => (
-            <Skeleton key={row} className="h-16 w-full" />
-          ))}
+        <div aria-label="Loading tenders">
+          <Skeleton className="mb-4 h-8 w-full sm:w-80" />
+          <div className="space-y-1">
+            {[0, 1, 2, 3, 4].map((row) => (
+              <Skeleton key={row} className="h-13 w-full" />
+            ))}
+          </div>
         </div>
       ) : tenders.isError ? (
         <section role="alert" className="py-12 text-center">
@@ -53,17 +85,22 @@ function TendersPage() {
         </section>
       ) : tenderRows.length ? (
         <>
-          {hasMoreTenders && (
-            <p className="mb-3 text-xs text-muted-foreground">More tenders may exist.</p>
-          )}
-          <TenderTable tenders={tenderRows} />
-          <p className="mt-2 text-xs text-muted-foreground">
-            {tenderRows.length} {tenderRows.length === 1 ? 'tender' : 'tenders'} loaded
-          </p>
+          <TenderList
+            tenders={tenderRows}
+            query={q}
+            sort={sort}
+            statuses={statuses}
+            partial={!!hasMoreTenders}
+            onQueryChange={(value) => setSearch({ q: value })}
+            onSortChange={(value) => setSearch({ sort: value })}
+            onStatusesChange={(value: TenderStage[]) => setSearch({ status: value.join(',') })}
+          />
+          {hasMoreTenders && <Note className="mt-3">More tenders may exist.</Note>}
           {hasMoreTenders && (
             <Button
-              className="mt-4"
+              className="mt-3"
               variant="outline"
+              size="sm"
               disabled={tenders.isFetchingNextPage}
               onClick={() => void tenders.fetchNextPage()}
             >
@@ -72,11 +109,9 @@ function TendersPage() {
           )}
         </>
       ) : (
-        <section className="flex min-h-72 flex-col items-center justify-center rounded-lg border border-dashed bg-card px-6 py-12 text-center">
-          <span className="mb-4 flex-center size-10 rounded-lg bg-accent text-accent-foreground">
-            <Files aria-hidden="true" className="size-5" />
-          </span>
-          <h2 className="text-base font-medium">No tenders yet</h2>
+        <section className="flex min-h-72 flex-col items-center justify-center rounded-lg border border-dashed px-6 py-12 text-center">
+          <Files aria-hidden="true" className="mb-3 size-5 text-muted-foreground" />
+          <h2 className="font-medium">No tenders yet</h2>
           <p className="mt-1 max-w-sm text-sm text-muted-foreground">
             Create a tender to keep its documents, reviews, and changes together.
           </p>
@@ -85,11 +120,8 @@ function TendersPage() {
           </div>
         </section>
       )}
-      {!tenders.isPending && !tenders.isError && tenderRows.length === 0 && (
-        <p className="mt-2 text-center text-xs text-muted-foreground">0 tenders loaded</p>
-      )}
     </PageContainer>
   );
 }
 
-export const Route = createFileRoute('/tenders/')({ component: TendersPage });
+export const Route = createFileRoute('/tenders/')({ validateSearch, component: TendersPage });

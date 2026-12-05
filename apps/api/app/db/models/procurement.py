@@ -42,6 +42,7 @@ class TenderRecord(Base):
     id: Mapped[UUID] = mapped_column(Uuid, primary_key=True)
     title: Mapped[str] = mapped_column(Text, nullable=False)
     buyer: Mapped[str | None] = mapped_column(Text)
+    solicitation_number: Mapped[str | None] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 
     documents: Mapped[list["SourceDocumentRecord"]] = relationship(back_populates="tender")

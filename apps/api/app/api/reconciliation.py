@@ -16,6 +16,7 @@ from app.api.schemas import ErrorResponse
 from app.db.models import ReconciliationConflictRecord, TenderRecord
 from app.db.repositories import (
     AmendmentRepository,
+    DocumentParseRunRepository,
     EvidenceRepository,
     PersistedDataIntegrityError,
     PersistedVerificationExecution,
@@ -31,7 +32,7 @@ from app.db.session import get_session_factory
 from app.domain.models import DocumentKind, EvidenceSpan, ReviewIssue, TenderState
 from app.extraction.models import AmendmentProposal
 from app.extraction.service import ProcurementExtractionService
-from app.parsing.service import DocumentParsingService
+from app.parsing.service import DocumentParsingService, ParseArtifactIntegrityError
 from app.reconciliation import (
     AmendmentReviewDecision,
     ApplicationBatchResult,
@@ -64,6 +65,7 @@ from app.verification import (
     match_evidence,
     resolve_evidence,
 )
+from app.verification.excerpts import SourceExcerpt, source_excerpt
 from app.verification.models import EvidenceVerification
 from app.verification.policy import AcceptancePolicyResult, HumanReviewDecision
 
@@ -154,6 +156,20 @@ class VerificationExecutionResponse(BaseModel):
 
 class EvidenceListResponse(BaseModel):
     evidence: list[EvidenceSpan]
+    missing_ids: list[UUID]
+
+
+class EvidenceExcerptItem(BaseModel):
+    evidence: EvidenceSpan
+    filename: str
+    document_kind: DocumentKind
+    amendment_order: int | None
+    parse_run_id: UUID | None
+    excerpt: SourceExcerpt
+
+
+class EvidenceExcerptResponse(BaseModel):
+    items: list[EvidenceExcerptItem]
     missing_ids: list[UUID]
 
 
@@ -268,6 +284,83 @@ def create_reconciliation_router(settings) -> APIRouter:
         by_id = {item.id: item for item in found}
         return EvidenceListResponse(
             evidence=[by_id[item_id] for item_id in requested_ids if item_id in by_id],
+            missing_ids=[item_id for item_id in requested_ids if item_id not in by_id],
+        )
+
+    @router.get("/evidence/excerpts", response_model=EvidenceExcerptResponse)
+    def list_evidence_excerpts(
+        tender_id: UUID,
+        ids: Annotated[list[UUID], Query(min_length=1, max_length=100)],
+    ):
+        """Show each stored quote inside its parsed page text; read-only, never re-verifies."""
+        requested_ids = tuple(dict.fromkeys(ids))
+        try:
+            with factory()() as session:
+                if TenderRepository(session).get(tender_id) is None:
+                    raise APIError(404, "tender_not_found", "Tender does not exist")
+                found = EvidenceRepository(session).list_by_ids(tender_id, requested_ids)
+                document_ids = {item.source_document_id for item in found}
+                documents = {
+                    item: SourceDocumentRepository(session).get(tender_id, item)
+                    for item in document_ids
+                }
+                # ponytail: evidence spans do not record the parse run their offsets came from,
+                # so the newest artifact is used and stale offsets fall back to exact search.
+                runs = {
+                    item: DocumentParseRunRepository(session).latest_with_artifact(item)
+                    for item in document_ids
+                }
+        except APIError:
+            raise
+        except SQLAlchemyError as exc:
+            logger.exception("Evidence excerpt retrieval failed")
+            raise APIError(503, "persistence_unavailable", "Could not retrieve evidence") from exc
+        parser = DocumentParsingService(factory(), _storage(), _service_settings(settings))
+        parsed = {}
+        for document_id, run in runs.items():
+            try:
+                parsed[document_id] = parser.load_artifact(run) if run else None
+            except ParseArtifactIntegrityError:
+                logger.warning("Parse artifact unavailable for run %s", run.id)
+                parsed[document_id] = None
+        by_id = {item.id: item for item in found}
+        items = []
+        for evidence_id in requested_ids:
+            span = by_id.get(evidence_id)
+            if span is None:
+                continue
+            document = documents[span.source_document_id]
+            parsed_document = parsed[span.source_document_id]
+            page = (
+                next(
+                    (p for p in parsed_document.pages if p.page_number == span.location.page),
+                    None,
+                )
+                if parsed_document
+                else None
+            )
+            excerpt = (
+                SourceExcerpt(status="parse_unavailable")
+                if parsed_document is None
+                else SourceExcerpt(status="page_unavailable")
+                if page is None
+                else source_excerpt(
+                    page, span.quote, span.location.start_offset, span.location.end_offset
+                )
+            )
+            run = runs[span.source_document_id]
+            items.append(
+                EvidenceExcerptItem(
+                    evidence=span,
+                    filename=document.filename,
+                    document_kind=document.kind,
+                    amendment_order=document.amendment_order,
+                    parse_run_id=run.id if run and parsed_document else None,
+                    excerpt=excerpt,
+                )
+            )
+        return EvidenceExcerptResponse(
+            items=items,
             missing_ids=[item_id for item_id in requested_ids if item_id not in by_id],
         )
 

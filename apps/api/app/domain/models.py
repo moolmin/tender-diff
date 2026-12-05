@@ -214,6 +214,9 @@ class Tender(DomainModel):
     id: UUID = Field(default_factory=uuid4)
     title: str = Field(min_length=1)
     buyer: str | None = None
+    # The notice's solicitation number as entered by a person; not extracted or verified.
+    # Provincial portals call it a bid number or opportunity ID; it is stored the same way.
+    solicitation_number: str | None = None
     created_at: datetime
 
     @field_validator("created_at")
@@ -222,6 +225,30 @@ class Tender(DomainModel):
         if value.tzinfo is None or value.utcoffset() is None:
             raise ValueError("created_at must be timezone-aware")
         return value
+
+
+class TenderStage(StrEnum):
+    """Workflow stage derived from persisted records; never an authoritative tender fact."""
+
+    NO_DOCUMENTS = "no_documents"
+    BASELINE_PENDING = "baseline_pending"
+    OPEN_ISSUES = "open_issues"
+    BASELINE_ESTABLISHED = "baseline_established"
+
+
+def derive_tender_stage(
+    *, has_documents: bool, has_baseline: bool, has_open_issues: bool
+) -> TenderStage:
+    """Map provable facts to a stage, earliest unmet step first.
+
+    Whether every amendment is settled depends on effective review decisions and
+    supersession, so no stage claims the tender is fully up to date.
+    """
+    if not has_baseline:
+        return TenderStage.BASELINE_PENDING if has_documents else TenderStage.NO_DOCUMENTS
+    if has_open_issues:
+        return TenderStage.OPEN_ISSUES
+    return TenderStage.BASELINE_ESTABLISHED
 
 
 class TenderState(DomainModel):

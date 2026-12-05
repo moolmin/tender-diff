@@ -33,6 +33,7 @@ from app.db.models import (
     ExtractedFactEvidence,
     ExtractedFactRecord,
     ExtractionRunRecord,
+    ReconciliationConflictRecord,
     RequirementIdentity,
     RequirementRevision,
     RequirementRevisionEvidence,
@@ -561,6 +562,104 @@ def test_tender_untrusted_origin_leaves_database_count_unchanged(
     assert response.status_code == 403
     assert response.json()["error"]["code"] == "untrusted_origin"
     assert after == before
+
+
+def test_tender_list_derives_stage_and_solicitation_number_in_one_page_query(
+    migrated_schema, monkeypatch
+) -> None:
+    engine, _ = migrated_schema
+    factory = sessionmaker(bind=engine, class_=Session)
+    monkeypatch.setattr(tender_api, "get_session_factory", lambda: factory)
+    created_at = datetime(2040, 1, 1, tzinfo=UTC)
+    ids = {
+        stage: UUID(int=index + 1000)
+        for index, stage in enumerate(
+            ("no_documents", "baseline_pending", "open_issues", "open_conflict", "established")
+        )
+    }
+    with factory() as session, session.begin():
+        for stage, tender_id in ids.items():
+            solicitation_number = "NT-2040-0001" if stage == "established" else None
+            TenderRepository(session).add(
+                Tender(
+                    id=tender_id,
+                    title=stage,
+                    solicitation_number=solicitation_number,
+                    created_at=created_at,
+                )
+            )
+            if stage == "no_documents":
+                continue
+            session.add(
+                SourceDocumentRecord(
+                    id=uuid4(),
+                    tender_id=tender_id,
+                    kind="original",
+                    filename="original.pdf",
+                    content_sha256=hashlib.sha256(stage.encode()).hexdigest(),
+                )
+            )
+            if stage == "baseline_pending":
+                continue
+            session.add(
+                TenderStateRecord(id=uuid4(), tender_id=tender_id, version=1, as_of_order=0)
+            )
+            # A resolved issue must not count as open.
+            session.add(
+                ReviewIssueRecord(
+                    id=uuid4(),
+                    tender_id=tender_id,
+                    kind="other",
+                    description="Resolved",
+                    resolved_at=created_at,
+                )
+            )
+        session.flush()
+        session.add(
+            ReviewIssueRecord(
+                id=uuid4(), tender_id=ids["open_issues"], kind="other", description="Open"
+            )
+        )
+        issue_id = uuid4()
+        session.add(
+            ReviewIssueRecord(
+                id=issue_id,
+                tender_id=ids["open_conflict"],
+                kind="conflict",
+                description="Conflict",
+                resolved_at=created_at,
+            )
+        )
+        session.flush()
+        session.add(
+            ReconciliationConflictRecord(
+                id="a" * 64,
+                tender_id=ids["open_conflict"],
+                issue_id=issue_id,
+                kind="requirement",
+                snapshot={},
+                status="open",
+            )
+        )
+
+    with TestClient(
+        create_app(DocumentAPISettings(enabled=True)), client=("127.0.0.1", 50000)
+    ) as client:
+        items = client.get("/api/tenders?limit=5", headers={"host": "localhost:8000"}).json()
+    by_title = {item["title"]: item for item in items}
+    assert {title: item["stage"] for title, item in by_title.items()} == {
+        "no_documents": "no_documents",
+        "baseline_pending": "baseline_pending",
+        "open_issues": "open_issues",
+        "open_conflict": "open_issues",
+        "established": "baseline_established",
+    }
+    assert by_title["established"]["solicitation_number"] == "NT-2040-0001"
+    assert by_title["no_documents"]["solicitation_number"] is None
+    # The module shares one schema, and later tests downgrade past the solicitation number
+    # column, which refuses while solicitation numbers exist.
+    with engine.begin() as connection:
+        connection.execute(text("UPDATE tenders SET solicitation_number = NULL"))
 
 
 def test_verification_repository_rejects_tender_run_and_digest_mismatches(
@@ -1801,7 +1900,7 @@ def test_procurement_schema_migration_constraints_and_history(migrated_schema) -
     alembic = Config("alembic.ini")
 
     with engine.connect() as connection:
-        assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "9f3a2b7c1d60"
+        assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "b5e2c8f1a903"
     command.check(alembic)
 
     with engine.connect() as connection:
@@ -2434,7 +2533,7 @@ def test_procurement_schema_migration_constraints_and_history(migrated_schema) -
         assert connection.scalar(text("SELECT count(*) FROM tenders")) == tender_count
     command.upgrade(alembic, "head")
     with engine.connect() as connection:
-        assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "9f3a2b7c1d60"
+        assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "b5e2c8f1a903"
         assert connection.scalar(text("SELECT count(*) FROM tenders")) == tender_count
     command.check(alembic)
 
@@ -2451,12 +2550,24 @@ def test_procurement_schema_migration_constraints_and_history(migrated_schema) -
             {"id": str(rev_deadline2)},
         )
 
+    with engine.begin() as connection:
+        connection.execute(
+            text(
+                "UPDATE tenders SET solicitation_number = 'NT-1' "
+                "WHERE id IN (SELECT id FROM tenders LIMIT 1)"
+            )
+        )
+    with pytest.raises(RuntimeError, match="tender solicitation numbers exist"):
+        command.downgrade(alembic, "9f3a2b7c1d60")
+    with engine.begin() as connection:
+        connection.execute(text("UPDATE tenders SET solicitation_number = NULL"))
+
     command.downgrade(alembic, "base")
     with engine.connect() as connection:
         assert connection.scalar(text("SELECT version_num FROM alembic_version")) is None
     command.upgrade(alembic, "head")
     with engine.connect() as connection:
-        assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "9f3a2b7c1d60"
+        assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "b5e2c8f1a903"
     command.check(alembic)
 
 
