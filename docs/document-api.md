@@ -32,12 +32,19 @@ export DOCUMENT_STORAGE_ROOT="$(pwd)/.local/document-storage"
 make dev-api
 ```
 
-`POST /api/tenders` accepts strict JSON `{"title":"...","buyer":"..."}` and returns `201`
-with `{id,title,buyer,created_at}`. The server assigns the UUID and UTC timestamp. Title is
-1–500 characters and buyer is optional up to 500 characters; neither may be whitespace-only,
-and accepted strings are stored as submitted. `GET /api/tenders?limit=20&offset=0` returns the
-newest first (timestamp, then UUID), with limit 1–100 and offset ≥0. `GET /api/tenders/{id}`
-returns one tender or `404 tender_not_found`. Invalid bodies and query/path values return
+`POST /api/tenders` accepts strict JSON `{"title":"...","buyer":"...","solicitation_number":"..."}` and
+returns `201` with `{id,title,buyer,solicitation_number,created_at}`. The server assigns the UUID and UTC
+timestamp. Title is 1–500 characters, buyer is optional up to 500 characters, and solicitation_number
+(as shown on the notice, including provincial bid or opportunity numbers; entered by a person
+and not verified) is optional up to 200
+characters; none may be whitespace-only, and accepted strings are stored as submitted.
+`GET /api/tenders?limit=20&offset=0` returns the newest first (timestamp, then UUID), with limit
+1–100 and offset ≥0. Each list item adds a derived `stage`: `no_documents`, `baseline_pending`
+(documents but no tender state), `open_issues` (a baseline plus an unresolved review issue or
+open reconciliation conflict), or `baseline_established`. The stage is computed in the list
+query from persisted rows and is not a tender fact; it does not claim that every amendment is
+settled. `GET /api/tenders/{id}`
+returns one tender without a stage, or `404 tender_not_found`. Invalid bodies and query/path values return
 `422 validation_error`; database failures return `503 persistence_unavailable`.
 
 The local access boundary covers the exact collection path `/api/tenders`, its trailing-slash

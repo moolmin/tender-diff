@@ -13,7 +13,7 @@ from app.api.router import APIError, _error
 from app.api.schemas import ErrorResponse
 from app.db.repositories import TenderRepository
 from app.db.session import get_session_factory
-from app.domain.models import Tender
+from app.domain.models import Tender, TenderStage
 
 
 class TenderCreateRequest(BaseModel):
@@ -21,8 +21,9 @@ class TenderCreateRequest(BaseModel):
 
     title: str = Field(min_length=1, max_length=500)
     buyer: str | None = Field(default=None, max_length=500)
+    solicitation_number: str | None = Field(default=None, max_length=200)
 
-    @field_validator("title", "buyer")
+    @field_validator("title", "buyer", "solicitation_number")
     @classmethod
     def reject_whitespace_only(cls, value: str | None) -> str | None:
         if value is not None and not value.strip():
@@ -34,7 +35,13 @@ class TenderResponse(BaseModel):
     id: UUID
     title: str
     buyer: str | None
+    solicitation_number: str | None
     created_at: datetime
+
+
+class TenderListItem(TenderResponse):
+    # Derived for list scanning only; detail reads keep using the authoritative records.
+    stage: TenderStage
 
 
 async def _strict_tender_body(request: Request) -> TenderCreateRequest:
@@ -77,6 +84,7 @@ def create_tender_router(settings: DocumentAPISettings) -> APIRouter:
             id=uuid4(),
             title=body.title,
             buyer=body.buyer,
+            solicitation_number=body.solicitation_number,
             created_at=datetime.now(UTC),
         )
         try:
@@ -88,19 +96,22 @@ def create_tender_router(settings: DocumentAPISettings) -> APIRouter:
 
     @router.get(
         "",
-        response_model=list[TenderResponse],
+        response_model=list[TenderListItem],
         responses={422: {"model": ErrorResponse}, 503: {"model": ErrorResponse}},
     )
     def list_tenders(
         limit: Annotated[int, Query(ge=1, le=100)] = 20,
         offset: Annotated[int, Query(ge=0)] = 0,
-    ) -> list[TenderResponse]:
+    ) -> list[TenderListItem]:
         try:
             with get_session_factory()() as session:
                 tenders = TenderRepository(session).list(limit, offset)
         except SQLAlchemyError as exc:
             raise APIError(503, "persistence_unavailable", "Could not list tenders") from exc
-        return [_response(tender) for tender in tenders]
+        return [
+            TenderListItem.model_validate(tender.model_dump() | {"stage": stage})
+            for tender, stage in tenders
+        ]
 
     @router.get(
         "/{tender_id}",

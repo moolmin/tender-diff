@@ -21,10 +21,12 @@ from app.domain.models import (
     ReviewIssue,
     SourceDocument,
     Tender,
+    TenderStage,
     TenderState,
     TextValue,
     UpdateRequirement,
     VerificationResult,
+    derive_tender_stage,
 )
 
 TENDER_ID = UUID("00000000-0000-0000-0000-000000000001")
@@ -398,3 +400,26 @@ def test_local_tender_membership_and_review_issue() -> None:
     assert issue.operation_id is None
     with pytest.raises(ValidationError):
         Tender(id=TENDER_ID, title="x", created_at=datetime(2026, 1, 1))
+
+
+@pytest.mark.parametrize(
+    ("has_documents", "has_baseline", "has_open_issues", "expected"),
+    [
+        (False, False, False, TenderStage.NO_DOCUMENTS),
+        # Open issues before a baseline belong to original review, which is still pending.
+        (True, False, True, TenderStage.BASELINE_PENDING),
+        (True, True, True, TenderStage.OPEN_ISSUES),
+        (True, True, False, TenderStage.BASELINE_ESTABLISHED),
+    ],
+)
+def test_tender_stage_reports_the_earliest_unmet_step(
+    has_documents: bool, has_baseline: bool, has_open_issues: bool, expected: TenderStage
+) -> None:
+    assert (
+        derive_tender_stage(
+            has_documents=has_documents,
+            has_baseline=has_baseline,
+            has_open_issues=has_open_issues,
+        )
+        == expected
+    )

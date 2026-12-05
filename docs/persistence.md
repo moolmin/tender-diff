@@ -43,7 +43,7 @@ erDiagram
 
 | Table | Responsibility |
 | --- | --- |
-| `tenders` | Tender identity, title, optional buyer, and aware creation instant. |
+| `tenders` | Tender identity, title, optional buyer, optional human-entered solicitation number, and aware creation instant. |
 | `source_documents` | Stable document identity, original/amendment kind, digest, publish date, and optional confirmed amendment order. |
 | `document_parse_runs` | Terminal parsing outcomes, source digest, parser metadata, and verified artifact digest and size. |
 | `evidence_spans` | Quote and optional page, section, paragraph, and character offsets tied to the owning source. |

@@ -14,7 +14,7 @@ from typing import TYPE_CHECKING, Any
 from uuid import UUID, uuid4
 
 from pydantic import TypeAdapter, ValidationError
-from sqlalchemy import case, func, select, update
+from sqlalchemy import case, exists, func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -31,6 +31,7 @@ from app.db.models import (
     ExtractedFactEvidence,
     ExtractedFactRecord,
     ExtractionRunRecord,
+    ReconciliationConflictRecord,
     RequirementIdentity,
     RequirementRevision,
     RequirementRevisionEvidence,
@@ -61,8 +62,10 @@ from app.domain.models import (
     ReviewIssue,
     SourceDocument,
     Tender,
+    TenderStage,
     TenderState,
     UpdateRequirement,
+    derive_tender_stage,
 )
 from app.extraction.artifacts import canonical_artifact_bytes
 from app.extraction.models import AmendmentDocumentExtraction, OriginalDocumentExtraction
@@ -119,7 +122,13 @@ def _value_domain(value: Any) -> ProcurementValue:
 
 
 def _tender_domain(row: TenderRecord) -> Tender:
-    return Tender(id=row.id, title=row.title, buyer=row.buyer, created_at=row.created_at)
+    return Tender(
+        id=row.id,
+        title=row.title,
+        buyer=row.buyer,
+        solicitation_number=row.solicitation_number,
+        created_at=row.created_at,
+    )
 
 
 def _document_domain(row: SourceDocumentRecord) -> SourceDocument:
@@ -160,6 +169,7 @@ class TenderRepository:
                 id=tender.id,
                 title=tender.title,
                 buyer=tender.buyer,
+                solicitation_number=tender.solicitation_number,
                 created_at=tender.created_at,
             )
         )
@@ -169,14 +179,40 @@ class TenderRepository:
         row = self.session.get(TenderRecord, tender_id)
         return _tender_domain(row) if row else None
 
-    def list(self, limit: int, offset: int) -> list[Tender]:
-        rows = self.session.scalars(
-            select(TenderRecord)
+    def list(self, limit: int, offset: int) -> list[tuple[Tender, TenderStage]]:
+        # Correlated EXISTS keeps one round trip per page; each probe uses a tender_id index.
+        tender_id = TenderRecord.id
+        rows = self.session.execute(
+            select(
+                TenderRecord,
+                exists().where(SourceDocumentRecord.tender_id == tender_id),
+                exists().where(TenderStateRecord.tender_id == tender_id),
+                or_(
+                    exists().where(
+                        ReviewIssueRecord.tender_id == tender_id,
+                        ReviewIssueRecord.resolved_at.is_(None),
+                    ),
+                    exists().where(
+                        ReconciliationConflictRecord.tender_id == tender_id,
+                        ReconciliationConflictRecord.status == "open",
+                    ),
+                ),
+            )
             .order_by(TenderRecord.created_at.desc(), TenderRecord.id.desc())
             .limit(limit)
             .offset(offset)
         ).all()
-        return [_tender_domain(row) for row in rows]
+        return [
+            (
+                _tender_domain(row),
+                derive_tender_stage(
+                    has_documents=has_documents,
+                    has_baseline=has_baseline,
+                    has_open_issues=has_open_issues,
+                ),
+            )
+            for row, has_documents, has_baseline, has_open_issues in rows
+        ]
 
 
 class SourceDocumentRepository:
