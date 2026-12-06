@@ -65,18 +65,38 @@ def _provenance(case: dict) -> dict | None:
     return value if isinstance(value, dict) else None
 
 
-def _redact_restricted_fields(value) -> None:
+def _redact_restricted_fields(value) -> bool:
+    changed = False
     if isinstance(value, dict):
         for key, item in value.items():
-            if key in {"quote", "target_quote"} and isinstance(item, str):
+            if key in {"quote", "target_quote", "table_context"} and isinstance(item, str):
                 value[key] = "[redacted]"
+                changed = True
             elif key == "raw_provider_output" and isinstance(item, str):
                 value[key] = "[redacted]"
+                changed = True
             else:
-                _redact_restricted_fields(item)
+                changed = _redact_restricted_fields(item) or changed
     elif isinstance(value, list):
         for item in value:
-            _redact_restricted_fields(item)
+            changed = _redact_restricted_fields(item) or changed
+    return changed
+
+
+def redact_expected_outputs(expected: dict, case) -> dict:
+    """Return expected outputs with unlicensed real-world source quotes removed."""
+    redacted = deepcopy(expected)
+    cohort = case.get("cohort") if isinstance(case, dict) else getattr(case, "cohort", None)
+    provenance = (
+        case.get("provenance") if isinstance(case, dict) else getattr(case, "provenance", None)
+    )
+    if cohort == "real_world" and not quote_redistribution_permitted(provenance):
+        if _redact_restricted_fields(redacted):
+            redacted["redaction"] = {
+                "quotes": "redacted",
+                "reason": "quote_redistribution_not_permitted",
+            }
+    return redacted
 
 
 def _restricted_reason(record: dict, candidates: list[dict]) -> str | None:

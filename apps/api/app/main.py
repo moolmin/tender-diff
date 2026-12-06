@@ -11,6 +11,7 @@ from starlette.responses import JSONResponse
 
 from app.api.analysis import create_analysis_router
 from app.api.config import DocumentAPISettings
+from app.api.evaluations import create_evaluation_router
 from app.api.reconciliation import create_reconciliation_router
 from app.api.router import APIError, create_document_router
 from app.api.security import DocumentAPIBoundary
@@ -104,6 +105,7 @@ def create_app(
             )
         )
         app.include_router(create_analysis_router(api_settings, session_factory=session_factory))
+        app.include_router(create_evaluation_router(api_settings, session_factory=session_factory))
     return app
 
 
