@@ -1,4 +1,3 @@
-import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
 import { ArrowRight, CircleCheck, TriangleAlert } from 'lucide-react';
 import type { ReactNode } from 'react';
@@ -6,39 +5,21 @@ import { CopyButton, Identifier, LineageMarker, Note, SectionHeader } from '@/co
 import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
-import { documentKeys, listDocuments } from '@/features/documents/api';
+import { useDocuments } from '@/features/documents/api';
 import type { DocumentResponse } from '@/features/documents/types';
 import { isPlaced } from '@/features/documents/utils';
-import { getHistory } from '@/features/state/api';
-import { getCoverage, getIssues, getState, reviewKeys } from '@/features/review/api';
+import { useCoverage, useIssues, useStateHistory, useTenderState } from '@/features/review/api';
 import { reviewSearch } from '@/features/review/presentation';
-import { ApiError, nextPageOffset } from '@/lib/api/client';
+import { ApiError } from '@/lib/api/client';
 import { useTender } from './api';
 
 export function TenderOverview({ tenderId }: { tenderId: string }) {
   const tender = useTender(tenderId);
-  const state = useQuery({
-    queryKey: reviewKeys.state(tenderId),
-    queryFn: () => getState(tenderId),
-  });
-  const history = useQuery({
-    queryKey: reviewKeys.history(tenderId),
-    queryFn: () => getHistory(tenderId),
-  });
-  const issues = useQuery({
-    queryKey: reviewKeys.issues(tenderId),
-    queryFn: () => getIssues(tenderId),
-  });
-  const coverage = useQuery({
-    queryKey: reviewKeys.coverage(tenderId),
-    queryFn: () => getCoverage(tenderId),
-  });
-  const documents = useInfiniteQuery({
-    queryKey: documentKeys.list(tenderId),
-    initialPageParam: 0,
-    queryFn: ({ pageParam }) => listDocuments(tenderId, pageParam),
-    getNextPageParam: nextPageOffset,
-  });
+  const state = useTenderState(tenderId);
+  const history = useStateHistory(tenderId);
+  const issues = useIssues(tenderId);
+  const coverage = useCoverage(tenderId);
+  const documents = useDocuments(tenderId);
   const rows = documents.data?.pages[0] ?? [];
   const originals = rows.filter((item) => item.kind === 'original');
   const amendments = rows.filter((item) => item.kind === 'amendment');

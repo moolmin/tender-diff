@@ -1,4 +1,4 @@
-import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQueries, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useRef, useState } from 'react';
 import { ApiError } from '@/lib/api/client';
 import { Button } from '@/components/ui/button';
@@ -21,14 +21,14 @@ import { verificationKeys } from '@/features/verification/api';
 import {
   decideConflict,
   establishBaseline,
-  getConflicts,
-  getCoverage,
   getEffectiveDecision,
-  getIssues,
   getReviewDecisions,
-  getState,
   recordDecision,
   reviewKeys,
+  useConflicts,
+  useCoverage,
+  useIssues,
+  useTenderState,
 } from './api';
 import type { BaselineConflict, BaselineRequest, ConflictRecord } from './types';
 import { ConflictStatus } from './presentation';
@@ -341,25 +341,10 @@ export function ReviewSections({
   const [conflictActions, setConflictActions] = useState<Record<string, string>>({});
   const conflictLocks = useRef(new Set<string>());
   const lock = useRef(false);
-  const state = useQuery({
-    queryKey: reviewKeys.state(tenderId),
-    queryFn: () => getState(tenderId),
-    retry: false,
-    enabled: !!document && !!run,
-  });
-  const conflicts = useQuery({
-    queryKey: reviewKeys.conflicts(tenderId),
-    queryFn: () => getConflicts(tenderId),
-    enabled: !!document && !!run,
-  });
-  const issues = useQuery({
-    queryKey: reviewKeys.issues(tenderId),
-    queryFn: () => getIssues(tenderId),
-  });
-  const coverage = useQuery({
-    queryKey: reviewKeys.coverage(tenderId),
-    queryFn: () => getCoverage(tenderId),
-  });
+  const state = useTenderState(tenderId, { retry: false, enabled: !!document && !!run });
+  const conflicts = useConflicts(tenderId, { enabled: !!document && !!run });
+  const issues = useIssues(tenderId);
+  const coverage = useCoverage(tenderId);
   const decisionQueries = useBaselineDecisionQueries(tenderId, eligibleExecutions);
   const effectiveQueries = useQueries({
     queries: eligibleExecutions.map((item) => ({

@@ -1,3 +1,4 @@
+import { useQuery } from '@tanstack/react-query';
 import { ApiError, apiFetch, apiFetchWithStatus, tenderPath } from '@/lib/api/client';
 import type {
   BaselineConflict,
@@ -8,7 +9,7 @@ import type {
   ReviewIssue,
   State,
 } from './types';
-import { isState } from '@/features/state/api';
+import { getHistory, isState } from '@/features/state/api';
 
 export const reviewKeys = {
   decisions: (t: string, e: string) =>
@@ -88,3 +89,17 @@ export const establishBaseline = (t: string, request: BaselineRequest, conflict_
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ request, ...(conflict_ids ? { conflict_ids } : {}) }),
   });
+
+// Callers pass only the query options they need; keys and fetchers stay owned here.
+type QueryOptions = { enabled?: boolean; retry?: boolean };
+
+export const useTenderState = (t: string, options?: QueryOptions) =>
+  useQuery({ queryKey: reviewKeys.state(t), queryFn: () => getState(t), ...options });
+export const useStateHistory = (t: string) =>
+  useQuery({ queryKey: reviewKeys.history(t), queryFn: () => getHistory(t) });
+export const useConflicts = (t: string, options?: QueryOptions) =>
+  useQuery({ queryKey: reviewKeys.conflicts(t), queryFn: () => getConflicts(t), ...options });
+export const useIssues = (t: string) =>
+  useQuery({ queryKey: reviewKeys.issues(t), queryFn: () => getIssues(t) });
+export const useCoverage = (t: string) =>
+  useQuery({ queryKey: reviewKeys.coverage(t), queryFn: () => getCoverage(t) });

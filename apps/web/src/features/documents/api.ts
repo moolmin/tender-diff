@@ -1,5 +1,5 @@
-import { useIsMutating } from '@tanstack/react-query';
-import { apiFetch, apiFetchWithStatus, tenderPath } from '@/lib/api/client';
+import { useInfiniteQuery, useIsMutating } from '@tanstack/react-query';
+import { apiFetch, apiFetchWithStatus, nextPageOffset, tenderPath } from '@/lib/api/client';
 import type {
   DocumentResponse,
   ExtractionArtifact,
@@ -93,3 +93,31 @@ export function acquireWorkspaceOperation(tenderId: string) {
 export function useWorkspaceBusy(tenderId: string) {
   return useIsMutating({ mutationKey: documentKeys.operation(tenderId) }) > 0;
 }
+
+export const useDocuments = (tenderId: string, options?: { enabled?: boolean }) =>
+  useInfiniteQuery({
+    queryKey: documentKeys.list(tenderId),
+    initialPageParam: 0,
+    queryFn: ({ pageParam }) => listDocuments(tenderId, pageParam),
+    getNextPageParam: nextPageOffset,
+    ...options,
+  });
+
+// An undefined document id keeps the query idle until a document is selected.
+export const useParseRuns = (documentId: string | undefined) =>
+  useInfiniteQuery({
+    queryKey: documentKeys.parseRuns(documentId ?? ''),
+    initialPageParam: 0,
+    queryFn: ({ pageParam }) => listParseRuns(documentId!, pageParam),
+    getNextPageParam: nextPageOffset,
+    enabled: !!documentId,
+  });
+
+export const useExtractionRuns = (documentId: string | undefined) =>
+  useInfiniteQuery({
+    queryKey: documentKeys.extractionRuns(documentId ?? ''),
+    initialPageParam: 0,
+    queryFn: ({ pageParam }) => listExtractionRuns(documentId!, pageParam),
+    getNextPageParam: nextPageOffset,
+    enabled: !!documentId,
+  });

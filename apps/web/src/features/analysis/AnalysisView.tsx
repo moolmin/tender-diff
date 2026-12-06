@@ -1,11 +1,9 @@
 import type { ReactNode } from 'react';
 import type { State } from '@/features/review/types';
-import { useInfiniteQuery } from '@tanstack/react-query';
-import { documentKeys, listExtractionRuns } from '@/features/documents/api';
+import { useExtractionRuns } from '@/features/documents/api';
 import { ChevronRight, FileSearch, ListChecks } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Note } from '@/components/workspace';
-import { nextPageOffset } from '@/lib/api/client';
 import { cn } from '@/lib/utils';
 import { ChangeOperation } from './ChangesView';
 import { Checkbox } from '@/components/ui/checkbox';
@@ -425,12 +423,7 @@ function ProposalRunSelector({
   selected: string[];
   onChange: (ids: string[]) => void;
 }) {
-  const runs = useInfiniteQuery({
-    queryKey: documentKeys.extractionRuns(document.id),
-    initialPageParam: 0,
-    queryFn: ({ pageParam }) => listExtractionRuns(document.id, pageParam),
-    getNextPageParam: nextPageOffset,
-  });
+  const runs = useExtractionRuns(document.id);
   const rows = runs.data?.pages.flat() ?? [];
   return (
     <div className="mb-3 space-y-1.5 text-sm">

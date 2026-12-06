@@ -14,11 +14,11 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import {
-  getConflicts,
   decideConflict,
-  getState,
   recordDecision,
   reviewKeys,
+  useConflicts,
+  useTenderState,
 } from '@/features/review/api';
 import type { ConflictRecord } from '@/features/review/types';
 import { verificationKeys } from '@/features/verification/api';
@@ -103,11 +103,7 @@ export function AmendmentReconciliation({
     queryFn: () => listAllDocuments(tenderId),
     retry: false,
   });
-  const stateQuery = useQuery({
-    queryKey: reviewKeys.state(tenderId),
-    queryFn: () => getState(tenderId),
-    retry: false,
-  });
+  const stateQuery = useTenderState(tenderId, { retry: false });
   const [supersede, setSupersede] = useState(false);
   const [confirmedBlockerIds, setConfirmedBlockerIds] = useState<string[]>();
   const [blockerSetChanged, setBlockerSetChanged] = useState(false);
@@ -553,12 +549,7 @@ export function AmendmentReconciliation({
     resending.current = recovery;
     applyMutation.mutate(body);
   };
-  const conflictsQuery = useQuery({
-    queryKey: reviewKeys.conflicts(tenderId),
-    queryFn: () => getConflicts(tenderId),
-    enabled: conflictsVisible,
-    retry: false,
-  });
+  const conflictsQuery = useConflicts(tenderId, { enabled: conflictsVisible, retry: false });
   const saveConflict = async (
     conflict: ConflictRecord,
     action: string,

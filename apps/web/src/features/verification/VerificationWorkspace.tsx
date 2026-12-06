@@ -24,12 +24,11 @@ import {
 import {
   acquireWorkspaceOperation,
   documentContentUrl,
-  documentKeys,
-  listDocuments,
-  listExtractionRuns,
-  listParseRuns,
   loadExtractionArtifact,
   WorkspaceBusyError,
+  useDocuments,
+  useExtractionRuns,
+  useParseRuns,
   useWorkspaceBusy,
 } from '@/features/documents/api';
 import type { Candidate, ExtractionArtifact, Proposal } from '@/features/documents/types';
@@ -123,28 +122,11 @@ export function VerificationWorkspace({ tenderId, search }: { tenderId: string; 
   const busy = useWorkspaceBusy(tenderId);
   const [actionMessage, setActionMessage] = useState('');
   const [trigger, setTrigger] = useState<HTMLElement | null>(null);
-  const documentsQuery = useInfiniteQuery({
-    queryKey: documentKeys.list(tenderId),
-    initialPageParam: 0,
-    queryFn: ({ pageParam }) => listDocuments(tenderId, pageParam),
-    getNextPageParam: nextPageOffset,
-  });
+  const documentsQuery = useDocuments(tenderId);
   const documents = documentsQuery.data?.pages.flat() ?? [];
   const document = documents.find((item) => item.id === search.document);
-  const parseQuery = useInfiniteQuery({
-    queryKey: documentKeys.parseRuns(document?.id ?? ''),
-    initialPageParam: 0,
-    queryFn: ({ pageParam }) => listParseRuns(document!.id, pageParam),
-    getNextPageParam: nextPageOffset,
-    enabled: !!document,
-  });
-  const extractionQuery = useInfiniteQuery({
-    queryKey: documentKeys.extractionRuns(document?.id ?? ''),
-    initialPageParam: 0,
-    queryFn: ({ pageParam }) => listExtractionRuns(document!.id, pageParam),
-    getNextPageParam: nextPageOffset,
-    enabled: !!document,
-  });
+  const parseQuery = useParseRuns(document?.id);
+  const extractionQuery = useExtractionRuns(document?.id);
   const parseRuns = (parseQuery.data?.pages.flat() ?? []).filter(
     (item) => item.outcome !== 'failed' && !!item.artifact_sha256,
   );
