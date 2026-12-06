@@ -123,9 +123,22 @@ function groupRows(
     mode === 'extraction' ? base?.[cohort]?.[split] : base?.[condition]?.[cohort]?.[split];
   return node?.[view];
 }
-function metricCell(metric: MetricValue | any, missing: boolean) {
-  if (metric === 'not_applicable' || (metric === undefined && missing))
+function metricCell(
+  metric: MetricValue | any,
+  missing: boolean,
+  caseCount?: number,
+  nodeMissing = false,
+) {
+  if (nodeMissing || caseCount === 0)
+    return <span className="text-muted-foreground">No scored cases</span>;
+  if (metric === 'not_applicable')
     return <span className="text-muted-foreground">Not applicable</span>;
+  if (metric === undefined)
+    return (
+      <span className="text-muted-foreground">
+        {missing ? 'Not applicable' : 'No metric recorded'}
+      </span>
+    );
   if (metric == null)
     return (
       <Tooltip>
@@ -343,15 +356,18 @@ function Comparison({ run, mode }: { run: RunDetail; mode: Mode }) {
                             : candidate.key === 'baseline_unassisted'
                               ? 'llm_only_baseline'
                               : 'tenderdiff';
-                        const candidateAggregate = groupRows(
-                          run.aggregates,
-                          mode,
-                          candidateMethod,
-                          candidate.key,
-                          cohort,
-                          split,
-                          view,
-                        );
+                        const candidateAggregate =
+                          candidate.key === column.key
+                            ? aggregate
+                            : groupRows(
+                                run.aggregates,
+                                mode,
+                                candidateMethod,
+                                candidate.key,
+                                cohort,
+                                split,
+                                view,
+                              );
                         return key === 'execution_coverage'
                           ? candidateAggregate?.execution_coverage !== undefined
                           : getPath(candidateAggregate?.metrics, key) !== undefined;
@@ -361,7 +377,12 @@ function Comparison({ run, mode }: { run: RunDetail; mode: Mode }) {
                           key={column.key}
                           className={column.key.includes('oracle') ? 'text-muted-foreground' : ''}
                         >
-                          {metricCell(metric, metric === undefined && metricExists)}
+                          {metricCell(
+                            metric,
+                            metric === undefined && metricExists,
+                            aggregate?.case_count,
+                            aggregate === undefined,
+                          )}
                         </td>
                       );
                     })}
@@ -393,7 +414,7 @@ function Comparison({ run, mode }: { run: RunDetail; mode: Mode }) {
                       {columns.map((column) => {
                         const method =
                           column.key === 'baseline_unassisted' ? 'llm_only_baseline' : 'tenderdiff';
-                        const m = groupRows(
+                        const aggregate = groupRows(
                           run.aggregates,
                           mode,
                           method,
@@ -401,26 +422,36 @@ function Comparison({ run, mode }: { run: RunDetail; mode: Mode }) {
                           cohort,
                           split,
                           view,
-                        )?.metrics?.[key];
+                        );
+                        const m = aggregate?.metrics?.[key];
                         const metricExists = columns.some((candidate) => {
                           const candidateMethod =
                             candidate.key === 'baseline_unassisted'
                               ? 'llm_only_baseline'
                               : 'tenderdiff';
-                          return (
-                            groupRows(
-                              run.aggregates,
-                              mode,
-                              candidateMethod,
-                              candidate.key,
-                              cohort,
-                              split,
-                              view,
-                            )?.metrics?.[key] !== undefined
-                          );
+                          const candidateAggregate =
+                            candidate.key === column.key
+                              ? aggregate
+                              : groupRows(
+                                  run.aggregates,
+                                  mode,
+                                  candidateMethod,
+                                  candidate.key,
+                                  cohort,
+                                  split,
+                                  view,
+                                );
+                          return candidateAggregate?.metrics?.[key] !== undefined;
                         });
                         return (
-                          <td key={column.key}>{metricCell(m, m === undefined && metricExists)}</td>
+                          <td key={column.key}>
+                            {metricCell(
+                              m,
+                              m === undefined && metricExists,
+                              aggregate?.case_count,
+                              aggregate === undefined,
+                            )}
+                          </td>
                         );
                       })}
                     </tr>
@@ -468,22 +499,29 @@ function Comparison({ run, mode }: { run: RunDetail; mode: Mode }) {
                             <th scope="row" className="text-left font-medium">
                               {readable(key)}
                             </th>
-                            {diagnosticColumns.map((column) => (
-                              <td key={column.key}>
-                                {metricCell(
-                                  groupRows(
-                                    run.aggregates,
-                                    mode,
-                                    'tenderdiff',
-                                    column.key,
-                                    cohort,
-                                    split,
-                                    view,
-                                  )?.metrics?.[`candidate_diagnostics.${key}`],
-                                  false,
-                                )}
-                              </td>
-                            ))}
+                            {diagnosticColumns.map((column) =>
+                              (() => {
+                                const aggregate = groupRows(
+                                  run.aggregates,
+                                  mode,
+                                  'tenderdiff',
+                                  column.key,
+                                  cohort,
+                                  split,
+                                  view,
+                                );
+                                return (
+                                  <td key={column.key}>
+                                    {metricCell(
+                                      aggregate?.metrics?.[`candidate_diagnostics.${key}`],
+                                      false,
+                                      aggregate?.case_count,
+                                      aggregate === undefined,
+                                    )}
+                                  </td>
+                                );
+                              })(),
+                            )}
                           </tr>
                         ),
                       )}

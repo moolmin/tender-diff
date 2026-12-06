@@ -92,6 +92,44 @@ export type CaseRecord = {
   decision_provenance: any;
   score: Record<string, any> | null;
   phase9_score: Record<string, any> | null;
+  outcomes: {
+    status: 'available' | 'unavailable';
+    reason?:
+      | 'dataset_unavailable'
+      | 'fingerprint_mismatch'
+      | 'scoring_version_mismatch'
+      | 'prediction_unavailable'
+      | 'prediction_unparseable'
+      | 'score_mismatch'
+      | null;
+    documents?: {
+      document_id: string;
+      produced: boolean;
+      items: {
+        index: number;
+        name: string;
+        status: string;
+        outcome: string;
+        expected_key: string | null;
+        value_match: string | null;
+      }[];
+      missing_keys: string[];
+    }[];
+    issues?: {
+      index: number;
+      document_id: string;
+      outcome: string;
+      silent: boolean;
+      flag_index: number | null;
+    }[];
+    expected_items?: { collection: string; index: number; outcome: string }[];
+    predicted_items?: {
+      collection: string;
+      index: number;
+      outcome: string;
+      expected: { collection: string; index: number } | null;
+    }[];
+  };
   redaction: Record<string, any> | null;
   latency: any;
   parsing_duration_seconds: number | null;

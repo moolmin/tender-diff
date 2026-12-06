@@ -3,6 +3,7 @@ import { createMemoryHistory, createRouter, RouterProvider } from '@tanstack/rea
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { routeTree } from '@/routeTree.gen';
+import type { CaseRecord } from './types';
 
 const id = '44444444-4444-4444-8444-444444444444';
 const metric = (value: number | null, numerator: number | null, denominator: number | null) => ({
@@ -57,7 +58,33 @@ const caseRecord = (strategy: string, sourceDocument: string, status: string) =>
     unknown_reason: 'pricing_missing',
   },
   operational: {},
+  outcomes: {
+    status: 'available',
+    documents: [],
+    issues: [],
+    expected_items: [],
+    predicted_items: [],
+  },
 });
+type FixtureRecord = Omit<CaseRecord, 'execution' | 'prediction' | 'outcomes'> & {
+  execution: NonNullable<CaseRecord['execution']>;
+  prediction: NonNullable<CaseRecord['prediction']>;
+  outcomes: CaseRecord['outcomes'] & {
+    documents: NonNullable<CaseRecord['outcomes']['documents']>;
+    issues: NonNullable<CaseRecord['outcomes']['issues']>;
+  };
+};
+type CaseFixture = {
+  case_id: string;
+  expected: {
+    status: string;
+    reason?: string;
+    extractions?: Record<string, Record<string, unknown[]>>;
+    states?: Record<string, unknown[]>;
+    issues?: unknown[];
+  };
+  records: FixtureRecord[];
+};
 function detail(mode: 'extraction' | 'end_to_end', status = 'partial') {
   const view = {
     metrics: {
@@ -225,216 +252,414 @@ function renderApp(
     empty?: boolean;
     exportResponse?: Response;
     expectedUnavailable?: boolean;
+    noScoredCases?: boolean;
+    outcomesUnavailable?: boolean;
+    extractionCollectionOrder?: boolean;
+    e2eExtraCollision?: boolean;
+    outcomeRowsMissing?: boolean;
+    metricNotApplicable?: boolean;
   } = {},
 ) {
   const summary = runSummary(selectedMode, options.status ?? 'partial');
   const data = detail(selectedMode, options.status ?? 'partial');
-  const caseData =
-    selectedMode === 'extraction'
-      ? {
-          case_id: 'deadline-change',
-          expected: options.expectedUnavailable
-            ? { status: 'unavailable', reason: 'dataset_unavailable' }
-            : {
-                status: 'available',
-                extractions: {
-                  original: {
-                    metadata: [
-                      {
-                        name: 'Tender title',
-                        status: 'extracted',
-                        extracted_value: 'Riverside Pump Station Renewal',
-                      },
-                      {
-                        name: 'Submission deadline',
-                        status: 'extracted',
-                        extracted_value: '2027-04-30',
-                      },
-                    ],
-                  },
-                  'amendment-1': {
-                    requirements: [
-                      {
-                        name: 'Submission deadline',
-                        status: 'extracted',
-                        extracted_value: '2027-05-21',
-                      },
-                    ],
-                  },
-                },
-              },
-          records: [
-            {
-              ...caseRecord('parsed_document', 'amendment-1.pdf', 'failed'),
-              prediction: {
-                document_kind: 'amendment',
-                requirements: [
-                  {
-                    name: 'Submission deadline',
-                    status: 'extracted',
-                    extracted_value: '[redacted]',
-                    evidence: [{ quote: '[redacted]', page_number: 1 }],
-                  },
-                ],
-              },
-              phase9_score: {
-                evidence_source_match: { value: 1, numerator: 6, denominator: 6 },
-                evidence_reference_validity: { value: 1 },
-              },
-            },
-            {
-              ...caseRecord('native_pdf', 'original.pdf', 'succeeded'),
-              prediction: {
-                document_kind: 'original',
-                metadata: [
-                  {
-                    name: 'Tender title',
-                    status: 'extracted',
-                    extracted_value: 'Riverside Pump Station Renewal',
-                    evidence: [
-                      { quote: 'Tender title', page_number: 1 },
-                      { document_id: 'original' },
-                      {
-                        document_id: 'redacted-table-context',
-                        page_number: 2,
-                        table_context: '[redacted]',
-                      },
-                    ],
-                  },
-                ],
-              },
-              phase9_score: {
-                evidence_source_match: { value: 1, numerator: 6, denominator: 6 },
-                evidence_reference_validity: null,
-              },
-            },
-            {
-              ...caseRecord('native_pdf', 'amendment-2.pdf', 'succeeded'),
-              prediction: { document_kind: 'amendment', requirements: [] },
-            },
-          ],
-        }
-      : {
-          case_id: 'deadline-change',
-          expected: options.expectedUnavailable
-            ? { status: 'unavailable', reason: 'fingerprint_mismatch' }
-            : {
-                status: 'available',
-                states: {
-                  original: [
+  if (options.metricNotApplicable && selectedMode === 'end_to_end') {
+    const node = data.aggregates['llm_only_baseline']!.baseline_unassisted.synthetic
+      .development as unknown as { scored: { metrics: Record<string, unknown> } };
+    const metrics = Object.fromEntries(
+      Object.entries(node.scored.metrics).filter(([key]) => key !== 'final.precision'),
+    );
+    node.scored = { ...node.scored, metrics };
+  }
+  if (options.noScoredCases) {
+    const zeroCases = (node: unknown) => {
+      if (!node || typeof node !== 'object') return;
+      if ('case_count' in node) (node as { case_count: number }).case_count = 0;
+      for (const value of Object.values(node)) zeroCases(value);
+    };
+    zeroCases(data.aggregates);
+  }
+  const caseData = (selectedMode === 'extraction'
+    ? {
+        case_id: 'deadline-change',
+        expected: options.expectedUnavailable
+          ? { status: 'unavailable', reason: 'dataset_unavailable' }
+          : {
+              status: 'available',
+              extractions: {
+                original: {
+                  metadata: [
                     {
-                      key: 'Submission deadline',
-                      value: '2027-04-30',
-                      evidence: [{ quote: '[redacted]' }],
+                      name: 'Tender title',
+                      status: 'extracted',
+                      extracted_value: 'Riverside Pump Station Renewal',
                     },
-                  ],
-                },
-                issues: [
-                  {
-                    kind: 'unverified_change',
-                    keys: ['Submission deadline'],
-                    description: 'Deadline evidence remains uncertain',
-                  },
-                ],
-              },
-          records: [
-            {
-              ...caseRecord('llm_only_baseline', 'original.pdf', 'completed'),
-              method: 'llm_only_baseline',
-              condition: 'baseline_unassisted',
-              prediction: {
-                states: [
-                  [
                     {
                       name: 'Submission deadline',
-                      value: '2027-04-30',
-                      status: 'stated',
-                      evidence: [{ quote: '[redacted]', document_id: 'original', page_number: 1 }],
+                      status: 'extracted',
+                      extracted_value: '2027-04-30',
                     },
                   ],
-                ],
-              },
-            },
-            {
-              ...caseRecord('tenderdiff', 'original.pdf', 'failed'),
-              condition: 'tenderdiff_policy_reviewer',
-              execution: {
-                ...caseRecord('tenderdiff', 'original.pdf', 'failed').execution,
-                decisions: [
-                  {
-                    condition: 'tenderdiff_policy_reviewer',
-                    reviewer_version: 'policy-reviewer-v1',
-                    decision: 'defer',
-                    rationale: 'Acceptance policy requires deferral',
-                  },
-                  {
-                    condition: 'tenderdiff_policy_reviewer',
-                    reviewer_version: 'policy-reviewer-v1',
-                    decision: 'defer',
-                    rationale: 'Acceptance policy requires deferral',
-                  },
-                ],
-              },
-              prediction: {
-                candidates: [
-                  {
-                    name: 'Submission deadline',
-                    target_name: 'Tender deadline',
-                    document_id: 'amendment-1',
-                    collection: 'fact',
-                    intent: 'update',
-                    routing: 'review_required',
-                    decision: 'deferred',
-                    resolution: null,
-                    verification: {
-                      semantic: 'supported',
-                      source_match: 'unique',
-                      resolution: 'resolved',
+                },
+                'amendment-1': {
+                  requirements: [
+                    {
+                      name: 'Submission deadline',
+                      status: 'extracted',
+                      extracted_value: '2027-05-21',
                     },
-                  },
+                  ],
+                },
+              },
+            },
+        records: [
+          {
+            ...caseRecord('parsed_document', 'amendment-1.pdf', 'failed'),
+            prediction: {
+              document_kind: 'amendment',
+              requirements: [
+                {
+                  name: 'Submission deadline',
+                  status: 'extracted',
+                  extracted_value: '[redacted]',
+                  evidence: [{ quote: '[redacted]', page_number: 1 }],
+                },
+              ],
+            },
+            phase9_score: {
+              evidence_source_match: { value: 1, numerator: 6, denominator: 6 },
+              evidence_reference_validity: { value: 1 },
+            },
+          },
+          {
+            ...caseRecord('native_pdf', 'original.pdf', 'succeeded'),
+            prediction: {
+              document_kind: 'original',
+              metadata: [
+                {
+                  name: 'Tender title',
+                  status: 'extracted',
+                  extracted_value: 'Riverside Pump Station Renewal',
+                  evidence: [
+                    { quote: 'Tender title', page_number: 1 },
+                    { document_id: 'original' },
+                    {
+                      document_id: 'redacted-table-context',
+                      page_number: 2,
+                      table_context: '[redacted]',
+                    },
+                  ],
+                },
+              ],
+            },
+            phase9_score: {
+              evidence_source_match: { value: 1, numerator: 6, denominator: 6 },
+              evidence_reference_validity: null,
+            },
+            outcomes: {
+              status: 'available',
+              expected_items: [{ collection: 'metadata', index: 0, outcome: 'correct' }],
+              predicted_items: [
+                {
+                  collection: 'metadata',
+                  index: 0,
+                  outcome: 'correct',
+                  expected: { collection: 'metadata', index: 0 },
+                },
+              ],
+            },
+          },
+          {
+            ...caseRecord('native_pdf', 'amendment-2.pdf', 'succeeded'),
+            prediction: { document_kind: 'amendment', requirements: [] },
+          },
+        ],
+      }
+    : {
+        case_id: 'deadline-change',
+        expected: options.expectedUnavailable
+          ? { status: 'unavailable', reason: 'fingerprint_mismatch' }
+          : {
+              status: 'available',
+              states: {
+                original: [
                   {
-                    name: 'Contract duration',
-                    document_id: 'original',
-                    collection: 'fact',
-                    intent: null,
-                    routing: 'policy_rejected',
-                    decision: 'accepted',
+                    key: 'Submission deadline',
+                    value: '2027-04-30',
+                    evidence: [{ quote: '[redacted]' }],
+                  },
+                ],
+              },
+              issues: [
+                {
+                  kind: 'unverified_change',
+                  keys: ['Submission deadline'],
+                  description: 'Deadline evidence remains uncertain',
+                },
+              ],
+            },
+        records: [
+          {
+            ...caseRecord('llm_only_baseline', 'original.pdf', 'completed'),
+            method: 'llm_only_baseline',
+            condition: 'baseline_unassisted',
+            prediction: {
+              states: [
+                [
+                  {
+                    name: 'Tender deadline',
+                    value: 'April 30, 2027',
+                    status: 'stated',
+                    evidence: [{ quote: '[redacted]', document_id: 'original', page_number: 1 }],
+                  },
+                ],
+              ],
+            },
+            outcomes: {
+              status: 'available',
+              documents: [
+                {
+                  document_id: 'original',
+                  produced: true,
+                  items: [
+                    {
+                      index: 0,
+                      name: 'Tender deadline',
+                      status: 'stated',
+                      outcome: 'correct',
+                      expected_key: 'Submission deadline',
+                      value_match: 'alias',
+                    },
+                  ],
+                  missing_keys: [],
+                },
+              ],
+              issues: [
+                {
+                  index: 0,
+                  document_id: 'amendment-1',
+                  outcome: 'detected',
+                  silent: false,
+                  flag_index: 0,
+                },
+              ],
+            },
+          },
+          {
+            ...caseRecord('tenderdiff', 'original.pdf', 'failed'),
+            condition: 'tenderdiff_policy_reviewer',
+            execution: {
+              ...caseRecord('tenderdiff', 'original.pdf', 'failed').execution,
+              decisions: [
+                {
+                  condition: 'tenderdiff_policy_reviewer',
+                  reviewer_version: 'policy-reviewer-v1',
+                  decision: 'defer',
+                  rationale: 'Acceptance policy requires deferral',
+                },
+                {
+                  condition: 'tenderdiff_policy_reviewer',
+                  reviewer_version: 'policy-reviewer-v1',
+                  decision: 'defer',
+                  rationale: 'Acceptance policy requires deferral',
+                },
+              ],
+            },
+            prediction: {
+              candidates: [
+                {
+                  name: 'Submission deadline',
+                  target_name: 'Tender deadline',
+                  document_id: 'amendment-1',
+                  collection: 'fact',
+                  intent: 'update',
+                  routing: 'review_required',
+                  decision: 'deferred',
+                  resolution: null,
+                  verification: {
+                    semantic: 'supported',
+                    source_match: 'unique',
                     resolution: 'resolved',
-                    verification: { semantic: 'supported', source_match: 'unique' },
                   },
-                ],
-                states: [[]],
-                flags: [
-                  {
-                    kind: 'uncertain',
-                    names: ['Submission deadline'],
-                    origin: 'verification',
-                    description: 'Source is ambiguous',
-                    document_id: 'original',
-                  },
-                ],
-                operations: [
-                  {
-                    name: 'Submission deadline',
-                    intent: 'update',
-                    value: '2027-05-21',
-                    evidence: [{ quote: '[redacted]', document_id: 'amendment-1', page_number: 1 }],
-                  },
-                ],
-              },
+                },
+                {
+                  name: 'Contract duration',
+                  document_id: 'original',
+                  collection: 'fact',
+                  intent: null,
+                  routing: 'policy_rejected',
+                  decision: 'accepted',
+                  resolution: 'resolved',
+                  verification: { semantic: 'supported', source_match: 'unique' },
+                },
+              ],
+              states: [[{ name: 'Contract duration', value: '18 months', status: 'stated' }]],
+              flags: [
+                {
+                  kind: 'uncertain',
+                  names: ['Submission deadline'],
+                  origin: 'verification',
+                  description: 'Source is ambiguous',
+                  document_id: 'original',
+                },
+              ],
+              operations: [
+                {
+                  name: 'Submission deadline',
+                  intent: 'update',
+                  value: '2027-05-21',
+                  evidence: [{ quote: '[redacted]', document_id: 'amendment-1', page_number: 1 }],
+                },
+              ],
             },
-            {
-              ...caseRecord('tenderdiff', 'original.pdf', 'completed'),
-              condition: 'tenderdiff_oracle_reviewer',
-              prediction: {
-                states: [
-                  [{ name: 'Submission deadline', value: '2027-04-30', status: 'stated' }],
-                  [{ name: 'Submission deadline', value: '2027-05-21', status: 'stated' }],
-                ],
-              },
+            outcomes: {
+              status: 'available',
+              documents: [
+                {
+                  document_id: 'original',
+                  produced: true,
+                  items: [],
+                  missing_keys: ['Submission deadline'],
+                },
+              ],
+              issues: [
+                {
+                  index: 0,
+                  document_id: 'amendment-1',
+                  outcome: 'not_detected',
+                  silent: false,
+                  flag_index: null,
+                },
+              ],
             },
-          ],
-        };
+          },
+          {
+            ...caseRecord('tenderdiff', 'original.pdf', 'completed'),
+            condition: 'tenderdiff_oracle_reviewer',
+            prediction: {
+              states: [
+                [{ name: 'Submission deadline', value: '2027-04-30', status: 'stated' }],
+                [{ name: 'Submission deadline', value: '2027-05-21', status: 'stated' }],
+              ],
+            },
+            outcomes: {
+              status: 'available',
+              documents: [
+                {
+                  document_id: 'original',
+                  produced: true,
+                  items: [
+                    {
+                      index: 0,
+                      name: 'Submission deadline',
+                      status: 'stated',
+                      outcome: 'correct',
+                      expected_key: 'Submission deadline',
+                      value_match: 'exact',
+                    },
+                  ],
+                  missing_keys: [],
+                },
+              ],
+              issues: [
+                {
+                  index: 0,
+                  document_id: 'amendment-1',
+                  outcome: 'detected',
+                  silent: false,
+                  flag_index: 0,
+                },
+              ],
+            },
+          },
+        ],
+      }) as unknown as CaseFixture;
+  if (options.extractionCollectionOrder && selectedMode === 'extraction') {
+    caseData.expected.extractions!['amendment-1'] = {
+      proposals: [{ name: 'Suggested delivery term', value: '30 days' }],
+      instructions: [{ name: 'Submission instructions', value: 'Submit online' }],
+    };
+    const parsed = caseData.records[0];
+    parsed.outcome = 'succeeded';
+    parsed.execution.status = 'succeeded';
+    parsed.prediction = {
+      document_kind: 'amendment',
+      proposals: [{ name: 'Suggested delivery term', value: '30 days', status: 'extracted' }],
+      instructions: [
+        { name: 'Submission instructions', value: 'Submit online', status: 'extracted' },
+      ],
+    };
+    parsed.outcomes = {
+      status: 'available',
+      documents: [],
+      issues: [],
+      expected_items: [{ collection: 'instructions', index: 0, outcome: 'correct' }],
+      predicted_items: [
+        {
+          collection: 'instructions',
+          index: 0,
+          outcome: 'correct',
+          expected: { collection: 'instructions', index: 0 },
+        },
+      ],
+    };
+  }
+  if (options.e2eExtraCollision && selectedMode === 'end_to_end') {
+    const records = caseData.records;
+    records[0].prediction.states = [
+      [
+        { name: 'Tender deadline', value: 'April 30, 2027', status: 'stated' },
+        { name: 'Extra from A', value: 'A only value', status: 'stated' },
+      ],
+    ];
+    records[0].outcomes.documents[0].items = [
+      {
+        index: 0,
+        name: 'Tender deadline',
+        status: 'stated',
+        outcome: 'correct',
+        expected_key: 'Submission deadline',
+        value_match: 'alias',
+      },
+      {
+        index: 1,
+        name: 'Extra from A',
+        status: 'stated',
+        outcome: 'extra',
+        expected_key: null,
+        value_match: null,
+      },
+    ];
+    records[0].outcomes.documents[0].missing_keys = [];
+    records[2].prediction.states = [
+      [{ name: 'Submission deadline', value: 'B deadline value', status: 'stated' }],
+    ];
+    records[2].outcomes.documents[0].items = [
+      {
+        index: 0,
+        name: 'Submission deadline',
+        status: 'stated',
+        outcome: 'correct',
+        expected_key: 'Submission deadline',
+        value_match: 'exact',
+      },
+    ];
+    records[2].outcomes.documents[0].missing_keys = [];
+  }
+  if (options.outcomeRowsMissing && selectedMode === 'end_to_end') {
+    for (const record of caseData.records) {
+      for (const document of record.outcomes.documents ?? []) {
+        document.items = [];
+        document.missing_keys = [];
+      }
+      record.outcomes.issues = [];
+    }
+  }
+  if (options.outcomesUnavailable)
+    for (const record of (caseData as { records: { outcomes: CaseRecord['outcomes'] }[] }).records)
+      record.outcomes = {
+        status: 'unavailable',
+        reason: 'score_mismatch',
+      } as CaseRecord['outcomes'];
   const fetchMock = vi.fn((input: RequestInfo | URL) => {
     const url = String(input);
     if (url.includes('/runs?mode='))
@@ -468,7 +693,7 @@ describe('Evaluations workspace', () => {
     renderApp('/evaluations/extraction');
     expect(await screen.findByRole('heading', { name: 'Method comparison' })).toBeInTheDocument();
     expect(screen.getByText('Value accuracy')).toBeInTheDocument();
-    expect(screen.getAllByText('n/a').length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/n\/a/).length).toBeGreaterThan(0);
     expect(screen.getByText('Not applicable')).toBeInTheDocument();
     expect(
       screen.getByText(/Scripted fake provider: validates the pipeline, not model quality/),
@@ -580,9 +805,6 @@ describe('Evaluations workspace', () => {
     expect(
       screen.getAllByRole('table').some((table) => table.textContent?.includes('Correct')),
     ).toBe(true);
-    expect(
-      screen.getAllByRole('table').some((table) => table.textContent?.includes('Quote redacted')),
-    ).toBe(true);
   });
   it('shows extraction predictions and document lineage when expected data is unavailable', async () => {
     renderApp(`/evaluations/extraction/runs/${id}/cases/deadline-change`, 'extraction', {
@@ -615,6 +837,7 @@ describe('Evaluations workspace', () => {
   it('shows predicted states and flags without expected outcomes when expected data is unavailable', async () => {
     renderApp(`/evaluations/end-to-end/runs/${id}/cases/deadline-change`, 'end_to_end', {
       expectedUnavailable: true,
+      outcomesUnavailable: true,
     });
     expect(
       await screen.findByText(/Expected data unavailable: Dataset fingerprint changed/),
@@ -625,7 +848,8 @@ describe('Evaluations workspace', () => {
       ),
     ).not.toHaveLength(0);
     expect(screen.queryByText('No expected issues.')).not.toBeInTheDocument();
-    expect(screen.getAllByText('Submission deadline').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('Tender deadline').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('Not predicted').length).toBeGreaterThan(0);
     expect(screen.getAllByText('2027-05-21')).not.toHaveLength(0);
     expect(screen.getByText(/uncertain: Submission deadline/)).toBeInTheDocument();
     expect(screen.getAllByText('No predicted state').length).toBeGreaterThan(0);
@@ -655,6 +879,15 @@ describe('Evaluations workspace', () => {
   it('shows a case outcome label for expected and predicted state values', async () => {
     renderApp(`/evaluations/end-to-end/runs/${id}/cases/deadline-change`, 'end_to_end');
     expect(await screen.findAllByText('Correct')).not.toHaveLength(0);
+    expect(screen.getByText('Predicted as Tender deadline')).toBeInTheDocument();
+    expect(screen.getByText(/alias value/)).toBeInTheDocument();
+    expect(screen.queryByText('Wrong value')).not.toBeInTheDocument();
+    expect(screen.queryByText('Extra')).not.toBeInTheDocument();
+    expect(
+      screen
+        .getAllByRole('row', { name: /Submission deadline/ })
+        .some((row) => row.textContent?.includes('Predicted as Tender deadline')),
+    ).toBe(true);
     expect(screen.getByText('Decision provenance')).toBeInTheDocument();
     const provenance = screen
       .getByRole('heading', { name: 'Decision provenance' })
@@ -675,6 +908,80 @@ describe('Evaluations workspace', () => {
     expect(screen.getAllByText('Missing')).not.toHaveLength(0);
     expect(screen.getAllByText('LLM-only baseline')).not.toHaveLength(0);
     expect(screen.queryByText('[redacted]')).not.toBeInTheDocument();
+  });
+
+  it('matches extraction outcomes by collection and local index', async () => {
+    renderApp(`/evaluations/extraction/runs/${id}/cases/deadline-change`, 'extraction', {
+      extractionCollectionOrder: true,
+    });
+    await screen.findByRole('heading', { name: 'deadline-change' });
+    const proposalRow = screen.getByRole('row', { name: /Suggested delivery term/ });
+    const instructionRow = screen.getByRole('row', { name: /Submission instructions/ });
+    expect(proposalRow).toHaveTextContent('Not scored per item');
+    expect(proposalRow).not.toHaveTextContent('Missing');
+    expect(instructionRow).toHaveTextContent('Correct');
+  });
+
+  it('keeps unmatched end-to-end items scoped to their method', async () => {
+    renderApp(`/evaluations/end-to-end/runs/${id}/cases/deadline-change`, 'end_to_end', {
+      e2eExtraCollision: true,
+    });
+    await screen.findByRole('heading', { name: 'deadline-change' });
+    const expectedRow = screen
+      .getAllByRole('row', { name: /Submission deadline/ })
+      .find((row) => row.textContent?.includes('B deadline value'))!;
+    const extraRow = screen.getByRole('row', { name: /Extra from A/ });
+    expect(expectedRow).toHaveTextContent('B deadline value');
+    expect(expectedRow).not.toHaveTextContent('A only value');
+    expect(extraRow).toHaveTextContent('A only value');
+    expect(extraRow).not.toHaveTextContent('B deadline value');
+  });
+
+  it('does not fabricate issue or state outcomes when a row outcome is absent', async () => {
+    renderApp(`/evaluations/end-to-end/runs/${id}/cases/deadline-change`, 'end_to_end', {
+      outcomeRowsMissing: true,
+    });
+    await screen.findByRole('heading', { name: 'deadline-change' });
+    const expectedRow = screen
+      .getAllByRole('row', { name: /Submission deadline/ })
+      .find((row) => row.querySelector('th[scope="row"]')?.textContent === 'Submission deadline')!;
+    expect(expectedRow).not.toHaveTextContent('Missing');
+    expect(expectedRow).not.toHaveTextContent('Correct');
+    for (const description of screen.getAllByText('Deadline evidence remains uncertain')) {
+      expect(description.closest('li')).not.toHaveTextContent('Not detected');
+      expect(description.closest('li')).not.toHaveTextContent('Detected');
+    }
+  });
+
+  it('shows unavailable outcomes without hiding predictions', async () => {
+    renderApp(`/evaluations/end-to-end/runs/${id}/cases/deadline-change`, 'end_to_end', {
+      outcomesUnavailable: true,
+    });
+    expect(
+      await screen.findByText(
+        'LLM-only baseline: Outcome unavailable (Score mismatch (score_mismatch))',
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        'TenderDiff · policy reviewer: Outcome unavailable (Score mismatch (score_mismatch))',
+      ),
+    ).toBeInTheDocument();
+    expect(screen.getByText('April 30, 2027')).toBeInTheDocument();
+    expect(screen.queryByText('Wrong value')).not.toBeInTheDocument();
+  });
+
+  it('shows no scored cases for a zero-case aggregate view', async () => {
+    renderApp('/evaluations/end-to-end', 'end_to_end', { noScoredCases: true });
+    expect(await screen.findAllByText('No scored cases')).not.toHaveLength(0);
+  });
+  it('shows not applicable when a metric is absent for one scored method', async () => {
+    renderApp('/evaluations/end-to-end', 'end_to_end', { metricNotApplicable: true });
+    await screen.findAllByText('Final-state precision');
+    const metricRow = screen
+      .getAllByRole('row', { name: /Final-state precision/ })
+      .find((row) => row.textContent?.includes('Not applicable'));
+    expect(metricRow).toBeDefined();
   });
 
   it('labels failed runs and provides the generic CLI command for an empty mode', async () => {

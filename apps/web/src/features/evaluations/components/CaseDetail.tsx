@@ -18,6 +18,19 @@ const expectedReason = (reason: string) =>
     : reason === 'fingerprint_mismatch'
       ? 'Dataset fingerprint changed (fingerprint_mismatch)'
       : reason;
+const outcomeReason = (reason: string) => {
+  const labels: Record<string, string> = {
+    dataset_unavailable: 'Dataset unavailable',
+    fingerprint_mismatch: 'Dataset fingerprint changed',
+    scoring_version_mismatch: 'Scoring version mismatch',
+    prediction_unavailable: 'Prediction unavailable',
+    prediction_unparseable: 'Prediction unparseable',
+    score_mismatch: 'Score mismatch',
+  };
+  return `${labels[reason] ?? reason.replaceAll('_', ' ')} (${reason})`;
+};
+const recordMethodLabel = (record: CaseRecord) =>
+  methodLabel(record.condition ?? record.strategy ?? record.method ?? 'Method not recorded');
 function Value({ value, missing = false }: { value: any; missing?: boolean }) {
   if (isRedacted(value))
     return (
@@ -51,17 +64,17 @@ function Outcome({ value }: { value: string }) {
     </span>
   );
 }
-function outcome(expected: any, prediction: any) {
-  if (
-    prediction?.status === 'uncertain' ||
-    isRedacted(expected) ||
-    isRedacted(prediction?.value ?? prediction?.extracted_value)
-  )
-    return 'Uncertain (flagged)';
-  if (!prediction) return expected == null ? 'Extra' : 'Missing';
-  if (expected == null) return 'Extra';
-  return expected === (prediction.value ?? prediction.extracted_value) ? 'Correct' : 'Wrong value';
-}
+const outcomeLabel: Record<string, string> = {
+  correct: 'Correct',
+  incorrect: 'Wrong value',
+  missing: 'Missing',
+  extra: 'Extra',
+  duplicate: 'Duplicate',
+  not_scored: 'Uncertain (flagged)',
+  detected: 'Detected',
+  not_detected: 'Not detected',
+  silently_resolved: 'Silently resolved',
+};
 function redactTree(value: any): any {
   if (isRedacted(value)) return 'Quote redacted';
   if (Array.isArray(value)) return value.map(redactTree);
@@ -358,15 +371,41 @@ function EndToEnd({ data }: { data: any }) {
     <>
       <section className="space-y-3">
         <SectionHeader title="Expected and predicted state" />
+        {records.map(
+          (record, index) =>
+            record.outcomes?.status === 'unavailable' && (
+              <p key={index} className="text-sm text-muted-foreground">
+                {recordMethodLabel(record)}: Outcome unavailable (
+                {outcomeReason(record.outcomes.reason ?? 'reason unavailable')})
+              </p>
+            ),
+        )}
         {entries.map(([document, rows], docIndex) => {
           const methods = records.map((record) => {
             const states = record.prediction?.states;
             return Array.isArray(states) ? (states[docIndex] ?? []) : [];
           });
-          const names = [
+          const outcomeDocs = records.map((record) =>
+            record.outcomes?.documents?.find((item) => item.document_id === document),
+          );
+          const names: string[] = [
             ...new Set([
-              ...(Array.isArray(rows) ? rows.map((row) => row.key) : []),
-              ...methods.flatMap((state) => state.map((item: Obj) => item.name)),
+              ...(Array.isArray(rows) ? rows.map((row) => row.key as string) : []),
+              ...(!expectedAvailable
+                ? methods.flatMap((state) => state.map((item: Obj) => item.name))
+                : []),
+              ...outcomeDocs.flatMap((doc, methodIndex) =>
+                (doc?.items ?? [])
+                  .filter((item) => !expectedAvailable || !item.expected_key)
+                  .map((item) =>
+                    expectedAvailable ? `@extra:${methodIndex}:${item.index}` : item.name,
+                  ),
+              ),
+              ...records.flatMap((record, index) =>
+                record.outcomes?.status === 'unavailable'
+                  ? methods[index].map((item: Obj) => item.name)
+                  : [],
+              ),
             ]),
           ];
           return (
@@ -410,29 +449,69 @@ function EndToEnd({ data }: { data: any }) {
                     </th>
                   </tr>
                   {names.map((name) => {
+                    const extraMatch = /^@extra:(\d+):(\d+)$/.exec(name);
+                    const extraMethodIndex = extraMatch ? Number(extraMatch[1]) : null;
+                    const extraIndex = extraMatch ? Number(extraMatch[2]) : null;
+                    const extraPrediction =
+                      extraMethodIndex === null
+                        ? undefined
+                        : methods[extraMethodIndex][extraIndex!];
                     const expected = rows?.find((row) => row.key === name);
                     return (
                       <tr key={`${document}:${name}`}>
                         <th scope="row" className="text-left">
-                          {name}
+                          {extraPrediction?.name ?? name}
                         </th>
                         {expectedAvailable ? (
-                          <td>
-                            <Value value={expected?.value} />
-                          </td>
+                          <td>{extraIndex === null ? <Value value={expected?.value} /> : '—'}</td>
                         ) : null}
                         {records.map((record, methodIndex) => {
-                          const prediction = methods[methodIndex].find(
-                            (item: Obj) => item.name === name,
+                          if (extraMethodIndex !== null && extraMethodIndex !== methodIndex)
+                            return <td key={`${record.method}:${record.condition ?? ''}`} />;
+                          const documentOutcome = outcomeDocs[methodIndex];
+                          const itemOutcome = documentOutcome?.items?.find((item: Obj) =>
+                            extraIndex === null
+                              ? expectedAvailable
+                                ? item.expected_key === name
+                                : item.name === name
+                              : item.index === extraIndex,
                           );
+                          const isMissing =
+                            extraIndex === null && documentOutcome?.missing_keys.includes(name);
+                          const unavailable = record.outcomes?.status === 'unavailable';
+                          const prediction =
+                            extraIndex !== null
+                              ? methods[methodIndex][extraIndex]
+                              : methods[methodIndex].find(
+                                  (item: Obj) =>
+                                    (itemOutcome &&
+                                      item.name === itemOutcome.name &&
+                                      itemOutcome.expected_key === name) ||
+                                    (unavailable && item.name === name),
+                                );
                           return (
                             <td key={`${record.method}:${record.condition ?? ''}`}>
-                              <Value
-                                value={prediction?.value}
-                                missing={!prediction && expectedAvailable}
-                              />{' '}
-                              {expectedAvailable && (
-                                <Outcome value={outcome(expected?.value, prediction)} />
+                              {(!unavailable && !documentOutcome?.produced) ||
+                              (unavailable && methods[methodIndex].length === 0) ? (
+                                <span>No predicted state</span>
+                              ) : (
+                                <>
+                                  <Value value={prediction?.value} missing={!prediction} />{' '}
+                                  {!unavailable && itemOutcome && (
+                                    <>
+                                      <Outcome
+                                        value={`${outcomeLabel[itemOutcome.outcome]}${itemOutcome.value_match === 'alias' ? ' · alias value' : itemOutcome.value_match === 'normalized' ? ' · normalized' : ''}`}
+                                      />
+                                      {itemOutcome.expected_key &&
+                                        itemOutcome.name !== itemOutcome.expected_key && (
+                                          <span className="ml-1 text-xs text-muted-foreground">
+                                            Predicted as {itemOutcome.name}
+                                          </span>
+                                        )}
+                                    </>
+                                  )}
+                                  {!unavailable && isMissing && <Outcome value="Missing" />}
+                                </>
                               )}
                             </td>
                           );
@@ -502,15 +581,15 @@ function EndToEnd({ data }: { data: any }) {
               ) : (data.expected.issues ?? []).length ? (
                 <ul className="space-y-1">
                   {data.expected.issues.map((issue: Obj, i: number) => {
-                    const detected = (record.prediction?.flags ?? []).some(
-                      (flag: Obj) =>
-                        flag.kind === issue.kind &&
-                        (issue.keys ?? []).some((key: string) => (flag.names ?? []).includes(key)),
-                    );
+                    const issueOutcome = record.outcomes?.issues?.[i];
                     return (
                       <li key={i} className="flex justify-between gap-2 text-sm">
                         {issue.description ?? issue.kind}
-                        <Outcome value={detected ? 'Detected' : 'Not detected'} />
+                        {record.outcomes?.status !== 'unavailable' &&
+                          issueOutcome &&
+                          outcomeLabel[issueOutcome.outcome] && (
+                            <Outcome value={outcomeLabel[issueOutcome.outcome]} />
+                          )}
                       </li>
                     );
                   })}
@@ -602,6 +681,15 @@ function Extraction({ data }: { data: any }) {
   let amendmentOrder = 0;
   return (
     <div className="space-y-6">
+      {records.map(
+        (record, index) =>
+          record.outcomes?.status === 'unavailable' && (
+            <p key={index} className="text-sm text-muted-foreground">
+              {recordMethodLabel(record)}: Outcome unavailable (
+              {outcomeReason(record.outcomes.reason ?? 'reason unavailable')})
+            </p>
+          ),
+      )}
       {sections.map(({ document, kind, records: documentRecords }, index) => {
         const recordGroups = new Map<string, CaseRecord[]>();
         for (const record of documentRecords) {
@@ -672,13 +760,28 @@ function Extraction({ data }: { data: any }) {
                         })()}
                       {expectedAvailable &&
                         expected.map((item: Obj, rowIndex: number) => {
-                          const candidatesForRows = groupedRecords.flatMap((record) =>
-                            candidates(record.prediction),
+                          const record = groupedRecords[0];
+                          const localIndex = expected
+                            .slice(0, rowIndex)
+                            .filter(
+                              (candidate: Obj) => candidate.collection === item.collection,
+                            ).length;
+                          const itemOutcome = record?.outcomes?.expected_items?.find(
+                            (outcome) =>
+                              outcome.collection === item.collection &&
+                              outcome.index === localIndex,
                           );
-                          const prediction = candidatesForRows.find(
-                            (candidate) =>
-                              (candidate.name ?? candidate.key) === (item.name ?? item.key),
+                          const matchedPrediction = record?.outcomes?.predicted_items?.find(
+                            (outcome) =>
+                              outcome.expected?.collection === item.collection &&
+                              outcome.expected != null &&
+                              outcome.expected.index === localIndex,
                           );
+                          const prediction = matchedPrediction
+                            ? record?.prediction?.[matchedPrediction.collection]?.[
+                                matchedPrediction.index
+                              ]
+                            : undefined;
                           return (
                             <tr key={`${item.name ?? item.key ?? item.collection}:${rowIndex}`}>
                               <th scope="row" className="text-left">
@@ -696,14 +799,47 @@ function Extraction({ data }: { data: any }) {
                               <td>{prediction?.status ?? 'Not predicted'}</td>
                               {expectedAvailable && (
                                 <td>
-                                  <Outcome
-                                    value={outcome(item.extracted_value ?? item.value, prediction)}
-                                  />
+                                  {record?.outcomes?.status === 'unavailable'
+                                    ? null
+                                    : !['metadata', 'requirements', 'instructions'].includes(
+                                          item.collection,
+                                        )
+                                      ? 'Not scored per item'
+                                      : itemOutcome &&
+                                        outcomeLabel[itemOutcome.outcome] && (
+                                          <Outcome value={outcomeLabel[itemOutcome.outcome]} />
+                                        )}
                                 </td>
                               )}
                             </tr>
                           );
                         })}
+                      {expectedAvailable &&
+                        (groupedRecords[0]?.outcomes?.predicted_items ?? [])
+                          .filter(
+                            (item) => item.outcome === 'extra' || item.outcome === 'duplicate',
+                          )
+                          .map((item) => {
+                            const prediction =
+                              groupedRecords[0]?.prediction?.[item.collection]?.[item.index];
+                            return (
+                              <tr key={`${item.collection}:${item.index}`}>
+                                <th scope="row" className="text-left">
+                                  {prediction?.name ?? prediction?.key ?? item.collection}
+                                </th>
+                                <td>—</td>
+                                <td>
+                                  <Value value={prediction?.extracted_value ?? prediction?.value} />
+                                </td>
+                                <td>{prediction?.status ?? 'Not recorded'}</td>
+                                <td>
+                                  {outcomeLabel[item.outcome] && (
+                                    <Outcome value={outcomeLabel[item.outcome]} />
+                                  )}
+                                </td>
+                              </tr>
+                            );
+                          })}
                     </tbody>
                   </table>
                 </div>
