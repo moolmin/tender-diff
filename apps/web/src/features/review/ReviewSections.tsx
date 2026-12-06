@@ -900,7 +900,7 @@ export function ReviewSections({
           {baselineConflicts.length ? (
             <ul className="space-y-2 text-sm">
               {baselineConflicts.map((item) => (
-                <li key={item.id} className="break-words">
+                <li key={item.id} className="wrap-break-word">
                   {String(item.snapshot.field_key ?? '')} · <ConflictStatus status={item.status} />{' '}
                   · {snapshotPaths(item)}
                 </li>
@@ -944,7 +944,10 @@ export function ReviewSections({
           ) : (
             <ul className="space-y-1.5 text-sm">
               {(coverage.data ?? []).map((item) => (
-                <li key={item.source_document_id} className="break-words text-foreground-secondary">
+                <li
+                  key={item.source_document_id}
+                  className="wrap-break-word text-foreground-secondary"
+                >
                   Coverage unknown · {item.source_document_id} · {item.reason}
                 </li>
               ))}

@@ -83,7 +83,7 @@ export function PersistedEvidence({
                           <figcaption className="mb-1.5 text-xs text-muted-foreground">
                             Stored evidence quote
                           </figcaption>
-                          <blockquote className="text-sm leading-6 break-words whitespace-pre-wrap">
+                          <blockquote className="text-sm leading-6 wrap-break-word whitespace-pre-wrap">
                             {span.quote}
                           </blockquote>
                         </figure>
@@ -104,7 +104,7 @@ export function PersistedEvidence({
                                     kind={doc.data.kind}
                                     order={doc.data.amendment_order}
                                   />
-                                  <span className="min-w-0 break-words">
+                                  <span className="min-w-0 wrap-break-word">
                                     {doc.data.filename} · {doc.data.kind}
                                   </span>
                                 </span>

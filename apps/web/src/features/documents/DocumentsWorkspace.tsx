@@ -763,7 +763,7 @@ function DocumentDetail({
           <div className="flex min-w-0 items-start gap-3">
             <LineageMarker kind={document.kind} order={document.amendment_order} size="lg" />
             <div className="min-w-0">
-              <h2 className="leading-8 font-semibold break-words">{document.filename}</h2>
+              <h2 className="leading-8 font-semibold wrap-break-word">{document.filename}</h2>
               <p className="mt-0.5 flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground">
                 <span>{documentLabel(document)}</span>
                 <span aria-hidden="true">·</span>

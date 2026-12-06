@@ -8,6 +8,7 @@ import {
   CircleX,
 } from 'lucide-react';
 import { SectionHeader } from '@/components/workspace';
+import { cn } from '@/lib/utils';
 import type { Mode, RunDetail, RunMethod } from '../types';
 import { methodLabel, methodLabelClass } from './labels';
 
@@ -123,7 +124,7 @@ export function CaseList({ run, mode }: { run: RunDetail; mode: Mode }) {
       </div>
       <ul
         aria-label="Evaluation cases"
-        className="mt-2 divide-y divide-border-subtle border-b border-border-subtle"
+        className="mt-2 divide-y divide-border-subtle border-b border-border-subtle @3xl:mt-0"
       >
         {run.cases.map((item) => (
           <li key={item.case_id}>
@@ -135,10 +136,15 @@ export function CaseList({ run, mode }: { run: RunDetail; mode: Mode }) {
                 caseId: item.case_id,
               }}
               search={{ run: run.id }}
-              className="grid grid-cols-[minmax(0,1fr)_1rem] gap-x-4 px-3 py-3 hover:bg-surface-hover focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none @3xl:grid-cols-[minmax(10rem,1fr)_minmax(0,3fr)_1rem]"
+              className={cn(
+                'group grid grid-cols-[minmax(0,1fr)_1rem] items-center gap-x-4 px-3 py-3',
+                'transition-colors hover:bg-surface-hover/60 focus-visible:bg-surface-hover/60',
+                'focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none focus-visible:ring-inset',
+                '@3xl:grid-cols-[minmax(10rem,1fr)_minmax(0,3fr)_1rem]',
+              )}
             >
               <span className="min-w-0">
-                <span className="block font-medium break-words">{item.case_id}</span>
+                <span className="block font-medium wrap-break-word">{item.case_id}</span>
                 <span className="mt-1 block w-fit max-w-full rounded-full bg-muted px-2 py-0.5 text-xs wrap-anywhere text-muted-foreground">
                   {item.cohort ?? 'Cohort unknown'} / {item.split ?? 'Split unknown'}
                 </span>
@@ -147,7 +153,10 @@ export function CaseList({ run, mode }: { run: RunDetail; mode: Mode }) {
                 {grouped(item.methods, mode).map((method) => (
                   <span
                     key={method.key}
-                    className="grid min-w-0 grid-cols-[minmax(0,1fr)_7.5rem] items-start gap-x-2 text-xs @md:grid-cols-[minmax(0,1fr)_7.5rem_minmax(0,1.5fr)]"
+                    className={cn(
+                      'grid min-w-0 grid-cols-[minmax(0,1fr)_7.5rem] items-start gap-x-2 text-xs',
+                      '@md:grid-cols-[minmax(0,1fr)_7.5rem_minmax(0,1.5fr)]',
+                    )}
                   >
                     <span
                       className={`min-w-0 font-medium break-normal ${methodLabelClass(method.id)}`}
@@ -163,7 +172,13 @@ export function CaseList({ run, mode }: { run: RunDetail; mode: Mode }) {
               </span>
               <ChevronRight
                 aria-hidden="true"
-                className="col-start-2 row-start-1 size-4 text-muted-foreground @3xl:col-start-3"
+                strokeWidth={1.75}
+                className={cn(
+                  'col-start-2 row-start-1 size-4 text-muted-foreground/50',
+                  'transition-[color,translate] group-hover:translate-x-0.5 group-hover:text-foreground-secondary',
+                  'motion-reduce:transition-none motion-reduce:group-hover:translate-x-0',
+                  '@3xl:col-start-3',
+                )}
               />
             </Link>
           </li>

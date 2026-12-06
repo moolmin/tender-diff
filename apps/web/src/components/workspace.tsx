@@ -218,7 +218,7 @@ export function EmptyState({
       )}
       <Heading className="font-medium">{title}</Heading>
       {children && (
-        <p className="mt-1 max-w-sm text-sm break-words text-muted-foreground">{children}</p>
+        <p className="mt-1 max-w-sm text-sm wrap-break-word text-muted-foreground">{children}</p>
       )}
       {action && <div className="mt-4">{action}</div>}
     </section>

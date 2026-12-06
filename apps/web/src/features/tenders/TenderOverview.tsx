@@ -315,7 +315,7 @@ export function TenderOverview({ tenderId }: { tenderId: string }) {
             ) : coverageSummary?.length ? (
               <ul className="mt-1 space-y-1 text-sm text-foreground-secondary">
                 {coverageSummary.map(({ status, reason, count }) => (
-                  <li key={`${status}:${reason}`} className="break-words">
+                  <li key={`${status}:${reason}`} className="wrap-break-word">
                     Coverage {status} for {count} {count === 1 ? 'document' : 'documents'} ·{' '}
                     {reason}
                   </li>

@@ -42,7 +42,7 @@ function Value({ value, missing = false }: { value: any; missing?: boolean }) {
   if (missing) return <span className="text-muted-foreground">Not predicted</span>;
   if (value == null) return <span className="text-muted-foreground">Unknown</span>;
   return (
-    <span className="break-words">
+    <span className="wrap-break-word">
       {typeof value === 'object' ? JSON.stringify(value) : String(value)}
     </span>
   );

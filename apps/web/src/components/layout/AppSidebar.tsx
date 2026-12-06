@@ -30,7 +30,10 @@ export function AppSidebar() {
       <SidebarHeader className="h-12 justify-center px-3 group-data-[collapsible=icon]:px-2">
         <Link
           to="/tenders"
-          className="flex h-8 items-center gap-2 rounded-md px-2 focus-visible:ring-2 focus-visible:ring-sidebar-ring focus-visible:outline-none"
+          className={cn(
+            'flex h-8 items-center gap-2 rounded-md px-2',
+            'focus-visible:ring-2 focus-visible:ring-sidebar-ring focus-visible:outline-none',
+          )}
         >
           <img
             src="/brand/mark.svg"

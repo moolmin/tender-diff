@@ -307,7 +307,7 @@ function Comparison({ run, mode }: { run: RunDetail; mode: Mode }) {
             />
           </div>
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[40rem] table-fixed text-sm">
+            <table className="w-full min-w-160 table-fixed text-sm">
               <colgroup>
                 <col className="w-52" />
                 <col span={columns.length} />
@@ -534,7 +534,7 @@ function Comparison({ run, mode }: { run: RunDetail; mode: Mode }) {
                   />
                 </div>
                 <div className="overflow-x-auto">
-                  <table className="w-full min-w-[32rem] table-fixed text-sm">
+                  <table className="w-full min-w-lg table-fixed text-sm">
                     <colgroup>
                       <col className="w-52" />
                       <col span={diagnosticColumns.length} />

@@ -25,6 +25,7 @@ import { getHistory } from '@/features/state/api';
 import { ApiError } from '@/lib/api/client';
 import { getState, reviewKeys } from '@/features/review/api';
 import { ReviewLink } from '@/features/review/presentation';
+import { cn } from '@/lib/utils';
 import type { State } from '@/features/review/types';
 import type { Analysis } from './types';
 import { analysisKeys, analyze } from './api';
@@ -253,7 +254,10 @@ export function ComparisonWorkspace({
               to={view === 'changes' ? '/tenders/$tenderId/analysis' : '/tenders/$tenderId/changes'}
               params={{ tenderId }}
               search={linkSearch}
-              className="inline-flex min-h-8 items-center gap-1 rounded-sm font-medium text-primary hover:underline focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+              className={cn(
+                'inline-flex min-h-8 items-center gap-1 rounded-sm font-medium text-primary',
+                'hover:underline focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none',
+              )}
             >
               View {view === 'changes' ? 'analysis' : 'changes'}
               <ArrowRight aria-hidden="true" className="size-3.5" />

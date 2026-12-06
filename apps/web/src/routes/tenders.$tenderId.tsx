@@ -162,7 +162,7 @@ function TenderWorkspace() {
           <h1
             ref={heading}
             tabIndex={-1}
-            className="text-2xl font-semibold tracking-tight break-words"
+            className="text-2xl font-semibold tracking-tight wrap-break-word"
           >
             {item.title}
           </h1>

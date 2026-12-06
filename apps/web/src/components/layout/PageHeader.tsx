@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 import { Info } from 'lucide-react';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
+import { cn } from '@/lib/utils';
 
 type PageHeaderProps = {
   title: string;
@@ -22,7 +23,12 @@ export function PageHeader({ title, description, actions }: PageHeaderProps) {
               <button
                 type="button"
                 aria-label={`About ${title}`}
-                className="cursor-help rounded-sm text-muted-foreground transition-colors hover:text-foreground-secondary focus-visible:text-foreground-secondary focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+                className={cn(
+                  'rounded-sm',
+                  'cursor-help text-muted-foreground transition-colors',
+                  'hover:text-foreground-secondary focus-visible:text-foreground-secondary',
+                  'focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none',
+                )}
               >
                 <Info aria-hidden="true" className="size-4" />
               </button>

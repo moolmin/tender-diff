@@ -83,7 +83,7 @@ function RunOption({
         </span>
         <Status value={run.status} />
       </span>
-      <span className="max-w-full text-xs break-words text-muted-foreground">
+      <span className="max-w-full text-xs wrap-break-word text-muted-foreground">
         {runDateTime(run.created_at)} · {providerLabel(run.provider_kind)}
       </span>
       {includeFullId && <span className="sr-only">Full run ID {run.id}</span>}
@@ -189,7 +189,14 @@ export function EvaluationsModePage({ mode }: { mode: Mode }) {
                 onFocus={(event) =>
                   event.currentTarget.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
                 }
-                className="relative inline-flex h-10 items-center px-2 text-sm whitespace-nowrap text-muted-foreground after:absolute after:inset-x-2 after:-bottom-px after:h-0.5 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none focus-visible:ring-inset aria-[current=page]:font-semibold aria-[current=page]:text-accent-foreground aria-[current=page]:after:bg-primary"
+                className={cn(
+                  'relative inline-flex h-10 items-center px-2 text-sm whitespace-nowrap',
+                  'text-muted-foreground after:absolute after:inset-x-2 after:-bottom-px after:h-0.5',
+                  'hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring',
+                  'focus-visible:outline-none focus-visible:ring-inset',
+                  'aria-[current=page]:font-semibold aria-[current=page]:text-accent-foreground',
+                  'aria-[current=page]:after:bg-primary',
+                )}
               >
                 {m.label}
               </Link>
@@ -313,17 +320,17 @@ export function EvaluationsModePage({ mode }: { mode: Mode }) {
                   </div>
                   <div className="min-w-0">
                     <dt className="text-xs text-muted-foreground">Dataset</dt>
-                    <dd className="mt-1 break-words">
+                    <dd className="mt-1 wrap-break-word">
                       {runQuery.data.dataset.id} · v{runQuery.data.dataset.version}
                     </dd>
                   </div>
                   <div className="min-w-0">
                     <dt className="text-xs text-muted-foreground">Protocol</dt>
-                    <dd className="mt-1 break-words">{runQuery.data.protocol_version}</dd>
+                    <dd className="mt-1 wrap-break-word">{runQuery.data.protocol_version}</dd>
                   </div>
                   <div className="min-w-0">
                     <dt className="text-xs text-muted-foreground">Scoring</dt>
-                    <dd className="mt-1 break-words">{runQuery.data.scoring_version}</dd>
+                    <dd className="mt-1 wrap-break-word">{runQuery.data.scoring_version}</dd>
                   </div>
                   <div>
                     <dt className="text-xs text-muted-foreground">Created</dt>
@@ -347,7 +354,7 @@ export function EvaluationsModePage({ mode }: { mode: Mode }) {
                             ),
                           ),
                         ].map((pair) => (
-                          <div key={pair} className="break-words">
+                          <div key={pair} className="wrap-break-word">
                             {pair}
                           </div>
                         ))
@@ -403,7 +410,7 @@ export function EvaluationsModePage({ mode }: { mode: Mode }) {
                         <h4 className="text-xs font-medium text-foreground-secondary">
                           Limitations ({runQuery.data.limitations.length})
                         </h4>
-                        <ol className="mt-2 list-decimal space-y-1 pl-5 text-xs leading-5 break-words text-muted-foreground">
+                        <ol className="mt-2 list-decimal space-y-1 pl-5 text-xs leading-5 wrap-break-word text-muted-foreground">
                           {runQuery.data.limitations.map((limitation, i) => (
                             <li key={i}>
                               {typeof limitation === 'string'

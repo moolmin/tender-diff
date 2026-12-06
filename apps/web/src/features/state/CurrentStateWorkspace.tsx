@@ -386,7 +386,7 @@ function StateTable({
                   <th scope="row" className="pl-4 text-left font-medium">
                     {name(row)}
                   </th>
-                  <td className="break-words">{displayValue(row.value)}</td>
+                  <td className="wrap-break-word">{displayValue(row.value)}</td>
                   <td className="text-xs text-muted-foreground">{row.value.kind}</td>
                   <td>
                     <Identifier value={row.id} />

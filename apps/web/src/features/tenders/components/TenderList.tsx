@@ -328,7 +328,7 @@ function TenderRow({ tender }: { tender: TenderListItem }) {
             'focus-visible:after:rounded-sm focus-visible:after:ring-2 focus-visible:after:ring-ring focus-visible:after:ring-inset',
           )}
         >
-          <TruncatedText className="break-words md:truncate">{tender.title}</TruncatedText>
+          <TruncatedText className="wrap-break-word md:truncate">{tender.title}</TruncatedText>
         </Link>
         <span
           className={cn(
