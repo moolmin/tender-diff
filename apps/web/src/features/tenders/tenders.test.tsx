@@ -71,21 +71,21 @@ afterEach(() => vi.unstubAllGlobals());
 
 describe('tender list (F1)', () => {
   it('shows top-level pages without a breadcrumb', async () => {
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json([])));
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json({ runs: [] })));
     renderApp('/evaluations');
     expect(await screen.findByRole('heading', { name: 'Evaluations' })).toBeInTheDocument();
     expect(screen.queryByRole('navigation', { name: 'Breadcrumb' })).not.toBeInTheDocument();
   });
 
   it('explains the page from an info icon beside the title', async () => {
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json([])));
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json({ runs: [] })));
     const user = userEvent.setup();
     renderApp('/evaluations');
     await screen.findByRole('heading', { name: 'Evaluations' });
     expect(screen.queryByText(/LLM-only baseline/)).not.toBeInTheDocument();
     await user.hover(screen.getByRole('button', { name: 'About Evaluations' }));
     expect(await screen.findByRole('tooltip')).toHaveTextContent(
-      "Evaluate TenderDiff's evidence-first approach against an LLM-only baseline.",
+      'Experiment runs are produced by the evaluation CLI',
     );
   });
 

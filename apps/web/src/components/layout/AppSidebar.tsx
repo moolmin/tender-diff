@@ -51,7 +51,11 @@ export function AppSidebar() {
                 <SidebarMenuItem key={to}>
                   <SidebarMenuButton
                     asChild
-                    isActive={to === '/tenders' ? pathname.startsWith('/tenders') : pathname === to}
+                    isActive={
+                      to === '/tenders'
+                        ? pathname.startsWith('/tenders')
+                        : pathname.startsWith('/evaluations')
+                    }
                     tooltip={label}
                     className={cn(
                       'px-3 text-muted-foreground',
@@ -63,7 +67,11 @@ export function AppSidebar() {
                       to={to}
                       activeOptions={{ exact: true }}
                       aria-current={
-                        (to === '/tenders' ? pathname.startsWith('/tenders') : pathname === to)
+                        (
+                          to === '/tenders'
+                            ? pathname.startsWith('/tenders')
+                            : pathname.startsWith('/evaluations')
+                        )
                           ? 'page'
                           : undefined
                       }
