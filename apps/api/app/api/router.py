@@ -99,7 +99,17 @@ def _run_response(run) -> ParseRunResponse:
     return parse_run_response(run)
 
 
-def create_document_router(settings: DocumentAPISettings) -> APIRouter:
+def create_document_router(
+    settings: DocumentAPISettings, *, session_factory=None, storage=None, extraction_provider=None
+) -> APIRouter:
+    def factory():
+        return session_factory if session_factory is not None else get_session_factory()
+
+    blob_storage = storage
+
+    def active_storage():
+        return blob_storage if blob_storage is not None else _storage()
+
     router = APIRouter(
         prefix="/api", tags=["documents"], max_body_size=settings.request_body_limit_bytes
     )
@@ -190,6 +200,8 @@ def create_document_router(settings: DocumentAPISettings) -> APIRouter:
                     kind,
                     amendment_order,
                     published_at,
+                    session_factory,
+                    blob_storage,
                 )
                 response = document_response(result.document)
                 return Response(
@@ -240,7 +252,7 @@ def create_document_router(settings: DocumentAPISettings) -> APIRouter:
         limit: Annotated[int, Query(ge=1, le=100)] = 20,
         offset: Annotated[int, Query(ge=0)] = 0,
     ) -> list[DocumentResponse]:
-        with get_session_factory()() as session:
+        with factory()() as session:
             if TenderRepository(session).get(tender_id) is None:
                 raise APIError(404, "tender_not_found", "Tender does not exist")
             return [
@@ -275,7 +287,7 @@ def create_document_router(settings: DocumentAPISettings) -> APIRouter:
         body: AmendmentOrderRequest = _AMENDMENT_ORDER_BODY,
     ) -> DocumentResponse:
         try:
-            with get_session_factory()() as session:
+            with factory()() as session:
                 document = confirm_amendment_order(
                     session,
                     tender_id=tender_id,
@@ -308,7 +320,7 @@ def create_document_router(settings: DocumentAPISettings) -> APIRouter:
         responses={404: {"model": ErrorResponse}},
     )
     def get_document(document_id: UUID) -> DocumentResponse:
-        with get_session_factory()() as session:
+        with factory()() as session:
             document = SourceDocumentRepository(session).get_by_id(document_id)
         if document is None:
             raise APIError(404, "document_not_found", "Document does not exist")
@@ -331,7 +343,7 @@ def create_document_router(settings: DocumentAPISettings) -> APIRouter:
     )
     def get_document_content(document_id: UUID) -> Response:
         try:
-            with get_session_factory()() as session:
+            with factory()() as session:
                 document = SourceDocumentRepository(session).get_by_id(document_id)
         except SQLAlchemyError as exc:
             logger.exception("Source document lookup failed")
@@ -339,7 +351,7 @@ def create_document_router(settings: DocumentAPISettings) -> APIRouter:
         if document is None:
             raise APIError(404, "document_not_found", "Document does not exist")
         try:
-            content = _storage().read_verified(
+            content = active_storage().read_verified(
                 document.content_sha256,
                 max_bytes=DocumentStorageSettings().max_file_size_bytes,
             )
@@ -389,9 +401,7 @@ def create_document_router(settings: DocumentAPISettings) -> APIRouter:
         ),
     )
     def create_parse_run(document_id: UUID) -> ParseRunResponse:
-        service = DocumentParsingService(
-            get_session_factory(), _storage(), _service_settings(settings)
-        )
+        service = DocumentParsingService(factory(), active_storage(), _service_settings(settings))
         try:
             return _run_response(service.parse(document_id).run)
         except SourceDocumentNotFoundError as exc:
@@ -410,7 +420,7 @@ def create_document_router(settings: DocumentAPISettings) -> APIRouter:
         limit: Annotated[int, Query(ge=1, le=100)] = 20,
         offset: Annotated[int, Query(ge=0)] = 0,
     ) -> list[ParseRunResponse]:
-        with get_session_factory()() as session:
+        with factory()() as session:
             if SourceDocumentRepository(session).get_by_id(document_id) is None:
                 raise APIError(404, "document_not_found", "Document does not exist")
             runs = DocumentParseRunRepository(session).history(
@@ -424,7 +434,7 @@ def create_document_router(settings: DocumentAPISettings) -> APIRouter:
         responses={404: {"model": ErrorResponse}},
     )
     def get_parse_run(run_id: UUID) -> ParseRunResponse:
-        with get_session_factory()() as session:
+        with factory()() as session:
             run = DocumentParseRunRepository(session).get(run_id)
         if run is None:
             raise APIError(404, "parse_run_not_found", "Parse run does not exist")
@@ -450,15 +460,13 @@ def create_document_router(settings: DocumentAPISettings) -> APIRouter:
         ),
     )
     def get_artifact(run_id: UUID) -> Response:
-        with get_session_factory()() as session:
+        with factory()() as session:
             run = DocumentParseRunRepository(session).get(run_id)
         if run is None:
             raise APIError(404, "parse_run_not_found", "Parse run does not exist")
         if run.artifact_sha256 is None:
             raise APIError(409, "artifact_unavailable", "This parse run has no artifact")
-        service = DocumentParsingService(
-            get_session_factory(), _storage(), _service_settings(settings)
-        )
+        service = DocumentParsingService(factory(), active_storage(), _service_settings(settings))
         try:
             content = service.load_artifact_bytes(run)
         except ParseArtifactIntegrityError as exc:
@@ -480,17 +488,17 @@ def create_document_router(settings: DocumentAPISettings) -> APIRouter:
     def create_extraction_run(document_id: UUID) -> ExtractionRunResponse:
         if not settings.extraction_enabled:
             raise APIError(503, "extraction_disabled", "Procurement extraction is disabled")
-        try:
-            llm_settings = LLMSettings()
-            provider = OpenAIExtractionProvider(llm_settings)
-        except ExtractionConfigurationError as exc:
-            logger.info("Extraction provider configuration is incomplete: %s", exc.code)
-            provider = None
-        except ValidationError:
-            logger.info("Extraction provider settings failed validation")
-            provider = None
+        provider = extraction_provider
+        if provider is None:
+            try:
+                llm_settings = LLMSettings()
+                provider = OpenAIExtractionProvider(llm_settings)
+            except ExtractionConfigurationError as exc:
+                logger.info("Extraction provider configuration is incomplete: %s", exc.code)
+            except ValidationError:
+                logger.info("Extraction provider settings failed validation")
         service = ProcurementExtractionService(
-            get_session_factory(), _storage(), provider, _service_settings(settings)
+            factory(), active_storage(), provider, _service_settings(settings)
         )
         try:
             result = service.extract(document_id)
@@ -523,7 +531,7 @@ def create_document_router(settings: DocumentAPISettings) -> APIRouter:
         limit: Annotated[int, Query(ge=1, le=100)] = 20,
         offset: Annotated[int, Query(ge=0)] = 0,
     ) -> list[ExtractionRunResponse]:
-        with get_session_factory()() as session:
+        with factory()() as session:
             if SourceDocumentRepository(session).get_by_id(document_id) is None:
                 raise APIError(404, "document_not_found", "Document does not exist")
             runs = ExtractionRunRepository(session).history(document_id, limit=limit, offset=offset)
@@ -535,7 +543,7 @@ def create_document_router(settings: DocumentAPISettings) -> APIRouter:
         responses={404: {"model": ErrorResponse}},
     )
     def get_extraction_run(run_id: UUID) -> ExtractionRunResponse:
-        with get_session_factory()() as session:
+        with factory()() as session:
             run = ExtractionRunRepository(session).get(run_id)
         if run is None:
             raise APIError(404, "extraction_run_not_found", "Extraction run does not exist")
@@ -554,7 +562,7 @@ def create_document_router(settings: DocumentAPISettings) -> APIRouter:
         ),
     )
     def get_extraction_artifact(run_id: UUID) -> Response:
-        with get_session_factory()() as session:
+        with factory()() as session:
             run = ExtractionRunRepository(session).get(run_id)
             source = (
                 SourceDocumentRepository(session).get_by_id(run.source_document_id)
@@ -574,7 +582,7 @@ def create_document_router(settings: DocumentAPISettings) -> APIRouter:
         ):
             raise APIError(409, "artifact_unavailable", "Verified artifact is unavailable")
         service = ProcurementExtractionService(
-            get_session_factory(), _storage(), None, _service_settings(settings)
+            factory(), active_storage(), None, _service_settings(settings)
         )
         try:
             content = service.load_artifact_bytes(run)
@@ -586,20 +594,36 @@ def create_document_router(settings: DocumentAPISettings) -> APIRouter:
     return router
 
 
-def _storage():
+def _default_storage():
     from app.documents.storage import LocalBlobStorage
 
     settings = DocumentStorageSettings()
     return LocalBlobStorage(settings.root)
 
 
-def _ingest(tender_id, source, filename, mime_type, kind, amendment_order, published_at):
+def _storage():
+    return _default_storage()
+
+
+def _ingest(
+    tender_id,
+    source,
+    filename,
+    mime_type,
+    kind,
+    amendment_order,
+    published_at,
+    session_factory=None,
+    storage=None,
+):
     storage_settings = DocumentStorageSettings()
-    with get_session_factory()() as session:
+    session_factory = session_factory if session_factory is not None else get_session_factory()
+    storage = storage if storage is not None else _storage()
+    with session_factory() as session:
         if TenderRepository(session).get(tender_id) is None:
             raise TenderNotFoundError("Target tender does not exist")
-    with get_session_factory()() as session, session.begin():
-        result = DocumentIngestionService(session, _storage(), storage_settings).ingest(
+    with session_factory() as session, session.begin():
+        result = DocumentIngestionService(session, storage, storage_settings).ingest(
             source,
             tender_id=tender_id,
             kind=kind,

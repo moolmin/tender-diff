@@ -19,7 +19,13 @@ class DocumentAPIBoundary:
         if scope["type"] != "http" or not (
             path in {"/api/tenders", "/api/tenders/"}
             or path.startswith(
-                ("/api/tenders/", "/api/documents/", "/api/parse-runs/", "/api/extraction-runs/")
+                (
+                    "/api/tenders/",
+                    "/api/documents/",
+                    "/api/parse-runs/",
+                    "/api/extraction-runs/",
+                    "/api/evaluations/",
+                )
             )
         ):
             await self.app(scope, receive, send)

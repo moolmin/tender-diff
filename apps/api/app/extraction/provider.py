@@ -157,6 +157,81 @@ class ExtractionResult:
     metadata: ExtractionMetadata
 
 
+def openai_error_code(exc: Exception) -> tuple[str, str]:
+    """Return the stable public code and stage for a terminal OpenAI SDK error."""
+    from openai import (
+        APIConnectionError,
+        APIStatusError,
+        APITimeoutError,
+        AuthenticationError,
+        BadRequestError,
+        InternalServerError,
+        PermissionDeniedError,
+        RateLimitError,
+    )
+
+    if isinstance(exc, AuthenticationError):
+        return "authentication_failed", "provider_request"
+    if isinstance(exc, PermissionDeniedError):
+        return "authorization_failed", "provider_request"
+    if isinstance(exc, RateLimitError):
+        return (
+            "quota_exhausted" if exc.code == "insufficient_quota" else "rate_limited"
+        ), "provider_request"
+    if isinstance(exc, BadRequestError):
+        return "provider_rejected_request", "provider_request"
+    if isinstance(exc, APITimeoutError):
+        return "provider_timeout", "provider_request"
+    if isinstance(exc, APIConnectionError):
+        return "network_failure", "provider_request"
+    if isinstance(exc, (InternalServerError, APIStatusError)):
+        return "provider_failure", "provider_request"
+    return "provider_failure", "provider_request"
+
+
+def openai_context_limit_error(exc: Exception) -> bool:
+    """Recognize provider request rejections that explicitly report context overflow."""
+    from openai import BadRequestError
+
+    if not isinstance(exc, BadRequestError):
+        return False
+    message = str(getattr(exc, "body", None) or exc).casefold()
+    return any(term in message for term in ("context length", "context_length", "maximum context"))
+
+
+def openai_response_metadata(
+    response: Any,
+    *,
+    requested_model: str,
+    duration: float,
+    request_timeout_seconds: float,
+    retry_limit: int,
+    max_output_tokens: int,
+    input_size_bytes: int,
+    max_input_size_bytes: int,
+) -> dict:
+    usage = response.usage
+    return {
+        "provider": "openai",
+        "requested_model": requested_model,
+        "actual_model": response.model,
+        "response_id": response.id,
+        "request_id": getattr(response, "_request_id", None),
+        "input_tokens": usage.input_tokens if usage else None,
+        "output_tokens": usage.output_tokens if usage else None,
+        "cached_input_tokens": usage.input_tokens_details.cached_tokens if usage else None,
+        "reasoning_tokens": usage.output_tokens_details.reasoning_tokens if usage else None,
+        "total_tokens": usage.total_tokens if usage else None,
+        "duration_seconds": duration,
+        "outcome": "completed",
+        "request_timeout_seconds": request_timeout_seconds,
+        "retry_limit": retry_limit,
+        "max_output_tokens": max_output_tokens,
+        "input_size_bytes": input_size_bytes,
+        "max_input_size_bytes": max_input_size_bytes,
+    }
+
+
 class ExtractionProvider(Protocol):
     def extract(self, request: ExtractionRequest) -> ExtractionResult: ...
 
@@ -388,46 +463,35 @@ class OpenAIExtractionProvider:
                 store=False,
                 tools=[],
             )
-        except AuthenticationError:
-            raise ExtractionProviderError("authentication_failed") from None
-        except PermissionDeniedError:
-            raise ExtractionProviderError("authorization_failed") from None
-        except RateLimitError as exc:
-            code = "quota_exhausted" if exc.code == "insufficient_quota" else "rate_limited"
+        except (
+            AuthenticationError,
+            PermissionDeniedError,
+            RateLimitError,
+            BadRequestError,
+            APITimeoutError,
+            APIConnectionError,
+            InternalServerError,
+            APIStatusError,
+        ) as exc:
+            code, _ = openai_error_code(exc)
+            if code == "provider_rejected_request":
+                raise ExtractionRequestError(code) from None
             raise ExtractionProviderError(code) from None
-        except BadRequestError:
-            raise ExtractionRequestError("provider_rejected_request") from None
-        except APITimeoutError:
-            raise ExtractionProviderError("provider_timeout") from None
-        except APIConnectionError:
-            raise ExtractionProviderError("network_failure") from None
-        except InternalServerError:
-            raise ExtractionProviderError("provider_failure") from None
-        except APIStatusError:
-            raise ExtractionProviderError("provider_failure") from None
         except ValidationError as exc:
             raise ExtractionOutputError("schema_validation", _safe_validation_errors(exc)) from None
 
         duration = time.monotonic() - started
-        usage = response.usage
         metadata = ExtractionMetadata(
-            provider="openai",
-            requested_model=self._settings.model,
-            actual_model=response.model,
-            response_id=response.id,
-            request_id=getattr(response, "_request_id", None),
-            input_tokens=usage.input_tokens if usage else None,
-            output_tokens=usage.output_tokens if usage else None,
-            cached_input_tokens=(usage.input_tokens_details.cached_tokens if usage else None),
-            reasoning_tokens=(usage.output_tokens_details.reasoning_tokens if usage else None),
-            total_tokens=usage.total_tokens if usage else None,
-            duration_seconds=duration,
-            outcome="completed",
-            request_timeout_seconds=self._settings.request_timeout_seconds,
-            retry_limit=self._settings.retry_limit,
-            max_output_tokens=self._settings.max_output_tokens,
-            input_size_bytes=size,
-            max_input_size_bytes=input_limit,
+            **openai_response_metadata(
+                response,
+                requested_model=self._settings.model,
+                duration=duration,
+                request_timeout_seconds=self._settings.request_timeout_seconds,
+                retry_limit=self._settings.retry_limit,
+                max_output_tokens=self._settings.max_output_tokens,
+                input_size_bytes=size,
+                max_input_size_bytes=input_limit,
+            )
         )
         if response.status == "incomplete":
             raise ExtractionIncompleteError(metadata=metadata)

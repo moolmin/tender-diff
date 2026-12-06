@@ -8,6 +8,7 @@ from sqlalchemy import (
     CheckConstraint,
     Date,
     DateTime,
+    ForeignKey,
     ForeignKeyConstraint,
     Index,
     Integer,
@@ -47,6 +48,42 @@ class TenderRecord(Base):
 
     documents: Mapped[list["SourceDocumentRecord"]] = relationship(back_populates="tender")
     states: Mapped[list["TenderStateRecord"]] = relationship(back_populates="tender")
+
+
+class EvaluationRunRecord(Base):
+    __tablename__ = "evaluation_runs"
+    __table_args__ = (
+        CheckConstraint("mode IN ('extraction', 'end_to_end')", name="mode_valid"),
+        CheckConstraint(
+            "dataset_fingerprint ~ '^[0-9a-f]{64}$'", name="dataset_fingerprint_format"
+        ),
+        CheckConstraint("status IN ('completed', 'partial', 'failed')", name="status_valid"),
+        CheckConstraint(
+            "provider_kind IN ('scripted_fake', 'openai', 'mixed')", name="provider_kind_valid"
+        ),
+        CheckConstraint("artifact_sha256 ~ '^[0-9a-f]{64}$'", name="artifact_sha256_format"),
+        CheckConstraint("finished_at >= created_at", name="timestamps_ordered"),
+        Index("ix_evaluation_runs_mode_created_id", "mode", text("created_at DESC"), text("id")),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid, primary_key=True)
+    mode: Mapped[str] = mapped_column(String(16), nullable=False)
+    dataset_id: Mapped[str] = mapped_column(Text, nullable=False)
+    dataset_version: Mapped[str] = mapped_column(Text, nullable=False)
+    dataset_fingerprint: Mapped[str] = mapped_column(String(64), nullable=False)
+    status: Mapped[str] = mapped_column(String(16), nullable=False)
+    provider_kind: Mapped[str] = mapped_column(String(16), nullable=False)
+    protocol_version: Mapped[str] = mapped_column(Text, nullable=False)
+    scoring_version: Mapped[str] = mapped_column(Text, nullable=False)
+    git_revision: Mapped[str | None] = mapped_column(Text)
+    git_dirty: Mapped[bool | None] = mapped_column(nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    finished_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    artifact: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
+    artifact_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    rescored_from_run_id: Mapped[UUID | None] = mapped_column(
+        Uuid, ForeignKey("evaluation_runs.id")
+    )
 
 
 class SourceDocumentRecord(Base):

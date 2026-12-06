@@ -93,6 +93,12 @@ A tender is a versioned record, not a page of forms. Every tender screen shares 
 - Errors state what failed in plain language and provide a retry action only when retry is implemented. Keep error and empty states distinct.
 - Development fixtures must be explicitly labeled, fictional, and guarded from production builds. Never imply that preview content is operational procurement data.
 
+## Evaluations
+
+- Mode tabs follow the tender tab bar and are selected by path; the selected run is URL-owned. Keep provider, cohort, split, protocol, scoring, redaction, and limitations visible as quiet integrity notes.
+- The method comparison is a semantic, horizontally scrollable table grouped by cohort and split. Preserve null as `n/a`, missing method metrics as `Not applicable`, and groups with no cases in the selected view as `No scored cases`; label oracle-assisted results as an upper bound with a tooltip; do not rank or color values as winners.
+- Case results retain a human method or strategy label beside each execution status; extraction rows summarize each strategy across its document records. Case details show expected versus predicted values, evidence, decisions, operations, and execution measures, while raw artifacts stay inside a closed technical disclosure. Case outcomes always pair an icon with a text label and come from the scorer-derived outcomes the API returns; the browser never compares values itself, and an unavailable outcome is stated with its reason rather than inferred. Redacted quotes use a `Quote redacted` marker. Empty mode states explain how CLI runs reach the workspace and show the generic CLI example without an action.
+
 ## Interaction and accessibility
 
 - Use native links for navigation and buttons for actions. In-page navigation links (`Open current state`, `View analysis`) are medium-weight primary text with a trailing arrow where they lead to another tab; suggested next steps are bordered full-width link rows.

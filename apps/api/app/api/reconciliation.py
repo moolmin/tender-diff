@@ -253,7 +253,7 @@ _RESOLVE_BODY = _json_body(ResolveOperationRequest)
 _CONFLICT_DECISION_BODY = _json_body(ConflictDecisionRequest)
 
 
-def create_reconciliation_router(settings) -> APIRouter:
+def create_reconciliation_router(settings, *, session_factory=None, storage=None) -> APIRouter:
     router = APIRouter(
         prefix="/api/tenders/{tender_id}",
         tags=["verification and reconciliation"],
@@ -263,7 +263,12 @@ def create_reconciliation_router(settings) -> APIRouter:
             for status in (400, 403, 404, 409, 413, 415, 422, 500, 503)
         },
     )
-    factory = get_session_factory
+
+    def factory():
+        return session_factory if session_factory is not None else get_session_factory()
+
+    def active_storage():
+        return storage if storage is not None else _storage()
 
     @router.get("/evidence", response_model=EvidenceListResponse)
     def list_evidence(
@@ -315,7 +320,7 @@ def create_reconciliation_router(settings) -> APIRouter:
         except SQLAlchemyError as exc:
             logger.exception("Evidence excerpt retrieval failed")
             raise APIError(503, "persistence_unavailable", "Could not retrieve evidence") from exc
-        parser = DocumentParsingService(factory(), _storage(), _service_settings(settings))
+        parser = DocumentParsingService(factory(), active_storage(), _service_settings(settings))
         parsed = {}
         for document_id, run in runs.items():
             try:
@@ -398,7 +403,7 @@ def create_reconciliation_router(settings) -> APIRouter:
     )
     def verify(tender_id: UUID, request: VerifyRequest = _VERIFY_BODY):
         inputs = request.inputs
-        storage = _storage()
+        storage = active_storage()
         extraction = ProcurementExtractionService(
             factory(), storage, None, _service_settings(settings)
         )

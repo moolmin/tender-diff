@@ -62,6 +62,23 @@ def _evidence_annotations(value: object) -> list[dict]:
     return []
 
 
+def evidence_quote_occurs(path: Path, page_number: int, quote: str) -> bool:
+    """Check a quote against extracted PDF text and table cells on one page."""
+    with pdfplumber.open(path) as pdf:
+        if not 1 <= page_number <= len(pdf.pages):
+            return False
+        page = pdf.pages[page_number - 1]
+        searchable = " ".join(
+            [page.extract_text() or ""]
+            + [
+                " ".join(cell or "" for cell in row)
+                for table in page.extract_tables()
+                for row in table
+            ]
+        )
+    return " ".join(quote.split()) in " ".join(searchable.split())
+
+
 class EvaluationError(ValueError):
     pass
 
@@ -125,19 +142,9 @@ def load_dataset(path: Path) -> EvaluationDataset:
                         if any(item.page_number > len(pdf.pages) for item in annotations):
                             raise EvaluationError(f"Evidence page outside source: {case.case_id}")
                         for item in annotations:
-                            page = pdf.pages[item.page_number - 1]
-                            tables = page.extract_tables()
-                            searchable = " ".join(
-                                [page.extract_text() or ""]
-                                + [
-                                    " ".join(cell or "" for cell in row)
-                                    for table in tables
-                                    for row in table
-                                ]
-                            )
-                            normalized_quote = " ".join((item.quote or "").split())
-                            normalized_source = " ".join(searchable.split())
-                            if item.quote and normalized_quote not in normalized_source:
+                            if item.quote and not evidence_quote_occurs(
+                                source, item.page_number, item.quote
+                            ):
                                 raise EvaluationError(
                                     f"Evidence quote absent from source: {case.case_id}"
                                 )

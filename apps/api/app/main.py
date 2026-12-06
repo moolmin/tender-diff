@@ -11,6 +11,7 @@ from starlette.responses import JSONResponse
 
 from app.api.analysis import create_analysis_router
 from app.api.config import DocumentAPISettings
+from app.api.evaluations import create_evaluation_router
 from app.api.reconciliation import create_reconciliation_router
 from app.api.router import APIError, create_document_router
 from app.api.security import DocumentAPIBoundary
@@ -23,12 +24,19 @@ class HealthResponse(BaseModel):
 
 
 @asynccontextmanager
-async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     yield
-    dispose_database_engine()
+    if getattr(app.state, "session_factory", None) is None:
+        dispose_database_engine()
 
 
-def create_app(settings: DocumentAPISettings | None = None) -> FastAPI:
+def create_app(
+    settings: DocumentAPISettings | None = None,
+    *,
+    session_factory=None,
+    storage=None,
+    extraction_provider=None,
+) -> FastAPI:
     api_settings = settings or DocumentAPISettings()
     app = FastAPI(
         title="TenderDiff API",
@@ -39,6 +47,7 @@ def create_app(settings: DocumentAPISettings | None = None) -> FastAPI:
             "They do not provide authentication or tender-level authorization."
         ),
     )
+    app.state.session_factory = session_factory
 
     @app.exception_handler(APIError)
     async def handle_api_error(_, exc: APIError):
@@ -81,10 +90,22 @@ def create_app(settings: DocumentAPISettings | None = None) -> FastAPI:
             DocumentAPIBoundary,
             capacity=BoundedSemaphore(api_settings.max_concurrent_operations),
         )
-        app.include_router(create_document_router(api_settings))
-        app.include_router(create_tender_router(api_settings))
-        app.include_router(create_reconciliation_router(api_settings))
-        app.include_router(create_analysis_router(api_settings))
+        app.include_router(
+            create_document_router(
+                api_settings,
+                session_factory=session_factory,
+                storage=storage,
+                extraction_provider=extraction_provider,
+            )
+        )
+        app.include_router(create_tender_router(api_settings, session_factory=session_factory))
+        app.include_router(
+            create_reconciliation_router(
+                api_settings, session_factory=session_factory, storage=storage
+            )
+        )
+        app.include_router(create_analysis_router(api_settings, session_factory=session_factory))
+        app.include_router(create_evaluation_router(api_settings, session_factory=session_factory))
     return app
 
 

@@ -36,6 +36,7 @@ def test_persistence_models_register_all_domain_tables() -> None:
         "review_issue_evidence",
         "verification_executions",
         "verification_review_decisions",
+        "evaluation_runs",
     }
 
 

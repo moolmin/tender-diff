@@ -1,0 +1,280 @@
+import { useEffect, useState } from 'react';
+import { Link, useNavigate, useSearch } from '@tanstack/react-router';
+import {
+  CheckCircle2,
+  CircleAlert,
+  CircleDashed,
+  CircleHelp,
+  CircleX,
+  Download,
+} from 'lucide-react';
+import { Button, buttonVariants } from '@/components/ui/button';
+import { PageHeader } from '@/components/layout/PageHeader';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
+import { Skeleton } from '@/components/ui/skeleton';
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
+import { EmptyState, Note, formatDate } from '@/components/workspace';
+import { ApiError } from '@/lib/api/client';
+import { useEvaluationRun, useEvaluationRuns } from './api';
+import type { Mode } from './types';
+import { Comparison } from './components/Comparison';
+import { CaseList } from './components/CaseList';
+import { providerLabel } from './components/labels';
+
+const modes: { value: Mode; label: string }[] = [
+  { value: 'extraction', label: 'Extraction Strategy' },
+  { value: 'end_to_end', label: 'End-to-End Comparison' },
+];
+function Status({ value }: { value: string }) {
+  const icons: Record<string, typeof CircleHelp> = {
+    completed: CheckCircle2,
+    partial: CircleAlert,
+    failed: CircleX,
+    unavailable: CircleDashed,
+  };
+  const Icon = icons[value] ?? CircleHelp;
+  return (
+    <span className="inline-flex items-center gap-1.5 text-xs text-foreground-secondary">
+      <Icon aria-hidden="true" className="size-3.5" />
+      {icons[value] ? value[0].toUpperCase() + value.slice(1) : 'Unknown status'}
+    </span>
+  );
+}
+const runLabel = (id: string) => id.slice(0, 8);
+
+export function EvaluationsModePage({ mode }: { mode: Mode }) {
+  const search = useSearch({ strict: false }) as { run?: string };
+  const navigate = useNavigate({ from: '/evaluations/$mode' });
+  const runs = useEvaluationRuns(mode);
+  const selected = search.run ?? runs.data?.runs[0]?.id;
+  const runQuery = useEvaluationRun(selected);
+  const [exportError, setExportError] = useState(false);
+  const [exporting, setExporting] = useState(false);
+  useEffect(() => {
+    if (!search.run && runs.data?.runs[0]?.id)
+      void navigate({ search: (old) => ({ ...old, run: runs.data!.runs[0]!.id }), replace: true });
+  }, [navigate, runs.data, search.run]);
+  const exportUrl = selected
+    ? `/api/evaluations/runs/${encodeURIComponent(selected)}/export`
+    : undefined;
+  return (
+    <div>
+      <PageHeader
+        title="Evaluations"
+        description="Extraction Strategy compares extraction methods. End-to-End Comparison evaluates resulting tender state and decisions. Experiment runs are produced by the evaluation CLI and inspected here."
+        actions={
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <span tabIndex={!selected ? 0 : undefined}>
+                {exportUrl ? (
+                  <a
+                    href={exportUrl}
+                    aria-disabled={exporting}
+                    className={buttonVariants({ variant: 'outline', size: 'sm' })}
+                    onClick={(event) => {
+                      event.preventDefault();
+                      if (exporting) return;
+                      setExportError(false);
+                      setExporting(true);
+                      void fetch(exportUrl)
+                        .then(async (response) => {
+                          if (!response.ok) throw new Error('Export failed');
+                          const blob = await response.blob();
+                          const disposition = response.headers.get('Content-Disposition');
+                          const filename =
+                            disposition
+                              ?.match(/filename\*?=(?:UTF-8''|"?)([^";]+)/i)?.[1]
+                              ?.replaceAll('"', '')
+                              .trim() || `evaluation-${selected}.json`;
+                          const url = URL.createObjectURL(blob);
+                          const link = document.createElement('a');
+                          link.href = url;
+                          link.download = decodeURIComponent(filename);
+                          link.click();
+                          URL.revokeObjectURL(url);
+                        })
+                        .catch(() => setExportError(true))
+                        .finally(() => setExporting(false));
+                    }}
+                  >
+                    <Download aria-hidden="true" className="size-4" />
+                    Export run
+                  </a>
+                ) : (
+                  <Button variant="outline" size="sm" disabled>
+                    <Download aria-hidden="true" className="size-4" />
+                    Export run
+                  </Button>
+                )}
+              </span>
+            </TooltipTrigger>
+            {!selected && <TooltipContent>Select a run to export.</TooltipContent>}
+          </Tooltip>
+        }
+      />
+      {exportError && (
+        <p role="alert" className="-mt-4 mb-4 text-sm text-destructive">
+          Run export failed. Try again.
+        </p>
+      )}
+      <nav aria-label="Evaluation modes" className="mb-5 border-b">
+        <ul className="flex gap-1">
+          {modes.map((m) => (
+            <li key={m.value}>
+              <Link
+                to="/evaluations/$mode"
+                params={{ mode: m.value === 'end_to_end' ? 'end-to-end' : 'extraction' }}
+                search={{ run: undefined }}
+                activeOptions={{ exact: true, includeSearch: false }}
+                activeProps={{ 'aria-current': 'page' }}
+                className="relative inline-flex h-10 items-center px-2 text-sm text-muted-foreground after:absolute after:inset-x-2 after:-bottom-px after:h-0.5 hover:text-foreground aria-[current=page]:font-semibold aria-[current=page]:text-accent-foreground aria-[current=page]:after:bg-primary"
+              >
+                {m.label}
+              </Link>
+            </li>
+          ))}
+        </ul>
+      </nav>
+      {runs.isPending ? (
+        <div aria-label="Loading evaluations">
+          <Skeleton className="mb-4 h-9 w-full sm:w-96" />
+          <Skeleton className="h-52 w-full" />
+          <Skeleton className="mt-5 h-48 w-full" />
+        </div>
+      ) : runs.isError ? (
+        <section role="alert" className="py-12 text-center">
+          <p>Evaluation runs could not be loaded.</p>
+          <Button variant="outline" className="mt-3" onClick={() => void runs.refetch()}>
+            Retry
+          </Button>
+        </section>
+      ) : runs.data.runs.length === 0 ? (
+        <EmptyState icon={CircleDashed} title="No experiment runs yet">
+          Experiment runs are produced by the evaluation CLI and inspected here.
+          <code className="mt-3 block max-w-full overflow-x-auto rounded bg-muted px-2 py-1 font-mono text-xs">
+            python -m app.evaluation run --mode {mode} &lt;dataset.json&gt; --persist --output
+            .local/phase9/runs
+          </code>
+        </EmptyState>
+      ) : (
+        <>
+          <div className="mb-4 flex flex-wrap items-center gap-2">
+            <Select
+              value={selected}
+              onValueChange={(id) =>
+                void navigate({ search: (old) => ({ ...old, run: id }), replace: true })
+              }
+            >
+              <SelectTrigger aria-label="Experiment run" className="h-8 w-full sm:w-[28rem]">
+                <SelectValue placeholder="Select run" />
+              </SelectTrigger>
+              <SelectContent>
+                {runs.data.runs.map((r) => (
+                  <SelectItem key={r.id} value={r.id}>
+                    <span className="font-mono">{runLabel(r.id)}</span> · {formatDate(r.created_at)}{' '}
+                    ·{' '}
+                    <span className="rounded-full bg-muted px-1.5 py-0.5">
+                      <Status value={r.status} />
+                    </span>{' '}
+                    · {providerLabel(r.provider_kind)}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            <div className="ml-auto flex flex-wrap items-center gap-x-3 text-xs text-muted-foreground">
+              <span aria-live="polite">
+                {runs.data.runs.length} {runs.data.runs.length === 1 ? 'run' : 'runs'}
+              </span>
+              {runQuery.data && (
+                <span>
+                  {runQuery.data.dataset.id} · v{runQuery.data.dataset.version}
+                </span>
+              )}
+            </div>
+          </div>
+          {runQuery.isPending ? (
+            <>
+              <Skeleton className="h-24 w-full" />
+              <Skeleton className="mt-5 h-64 w-full" />
+            </>
+          ) : runQuery.isError ? (
+            <section role="alert" className="py-10 text-center">
+              <h2 className="font-medium">
+                {runQuery.error instanceof ApiError && runQuery.error.status === 404
+                  ? 'Run not found'
+                  : 'Run could not be loaded'}
+              </h2>
+              <p className="mt-1 text-sm text-muted-foreground">
+                The selected experiment run could not be loaded.
+              </p>
+              {runQuery.error instanceof ApiError && runQuery.error.status === 404 ? (
+                <Link
+                  to="/evaluations/$mode"
+                  params={{ mode: mode === 'end_to_end' ? 'end-to-end' : 'extraction' }}
+                  search={{ run: undefined }}
+                  className="mt-4 inline-block text-sm underline"
+                >
+                  Back to Evaluations
+                </Link>
+              ) : (
+                <Button variant="outline" className="mt-3" onClick={() => void runQuery.refetch()}>
+                  Retry
+                </Button>
+              )}
+            </section>
+          ) : (
+            <>
+              <div className="mb-5 space-y-1.5">
+                {runQuery.data.status !== 'completed' && (
+                  <p className="font-medium">
+                    <Status value={runQuery.data.status} />
+                  </p>
+                )}
+                {[
+                  ...new Set(
+                    runQuery.data.cases.map(
+                      (item) =>
+                        `${item.cohort ?? 'Cohort unknown'} · ${item.split ?? 'Split unknown'}`,
+                    ),
+                  ),
+                ].map((pair) => (
+                  <Note key={pair}>{pair}</Note>
+                ))}
+                <Note>
+                  {runQuery.data.provider_kind === 'scripted_fake'
+                    ? 'Scripted fake provider: validates the pipeline, not model quality'
+                    : `Provider: ${providerLabel(runQuery.data.provider_kind)}`}
+                </Note>
+                <Note>
+                  Protocol {runQuery.data.protocol_version} · Scoring{' '}
+                  {runQuery.data.scoring_version}
+                </Note>
+                {(runQuery.data.redaction.redacted_record_count ?? 0) > 0 && (
+                  <Note>
+                    Quotes redacted for {runQuery.data.redaction.redacted_record_count} records;
+                    rescoring unavailable
+                  </Note>
+                )}
+                {runQuery.data.limitations.map((limitation, i) => (
+                  <Note key={i}>
+                    {typeof limitation === 'string' ? limitation : JSON.stringify(limitation)}
+                  </Note>
+                ))}
+              </div>
+              <div className="space-y-8">
+                <Comparison run={runQuery.data} mode={mode} />
+                <CaseList run={runQuery.data} mode={mode} />
+              </div>
+            </>
+          )}
+        </>
+      )}
+    </div>
+  );
+}

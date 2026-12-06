@@ -60,7 +60,10 @@ def _response(tender: Tender) -> TenderResponse:
     return TenderResponse.model_validate(tender.model_dump())
 
 
-def create_tender_router(settings: DocumentAPISettings) -> APIRouter:
+def create_tender_router(settings: DocumentAPISettings, *, session_factory=None) -> APIRouter:
+    def factory():
+        return session_factory if session_factory is not None else get_session_factory()
+
     router = APIRouter(prefix="/api/tenders", tags=["tenders"])
 
     @router.post(
@@ -88,7 +91,7 @@ def create_tender_router(settings: DocumentAPISettings) -> APIRouter:
             created_at=datetime.now(UTC),
         )
         try:
-            with get_session_factory()() as session, session.begin():
+            with factory()() as session, session.begin():
                 TenderRepository(session).add(tender)
         except SQLAlchemyError as exc:
             raise APIError(503, "persistence_unavailable", "Could not create tender") from exc
@@ -104,7 +107,7 @@ def create_tender_router(settings: DocumentAPISettings) -> APIRouter:
         offset: Annotated[int, Query(ge=0)] = 0,
     ) -> list[TenderListItem]:
         try:
-            with get_session_factory()() as session:
+            with factory()() as session:
                 tenders = TenderRepository(session).list(limit, offset)
         except SQLAlchemyError as exc:
             raise APIError(503, "persistence_unavailable", "Could not list tenders") from exc
@@ -124,7 +127,7 @@ def create_tender_router(settings: DocumentAPISettings) -> APIRouter:
     )
     def get_tender(tender_id: UUID) -> TenderResponse | Response:
         try:
-            with get_session_factory()() as session:
+            with factory()() as session:
                 tender = TenderRepository(session).get(tender_id)
         except SQLAlchemyError as exc:
             raise APIError(503, "persistence_unavailable", "Could not retrieve tender") from exc

@@ -6,7 +6,7 @@ TenderDiff aims to maintain an auditable view of a tender as original procuremen
 
 ## Status
 
-Early development. The Phase 7 backend provides deterministic evidence verification, append-only human review decisions, baseline initialization, explicitly ordered amendment reconciliation (including later confirmation of an unknown amendment order), and authoritative state/history reconstruction. Effective review authorization supports explicit inline supersession. Deterministic change analysis classifies materiality and produces evidence-backed summaries and derived action items. Typed APIs support these workflows for trusted local use. They have no authentication or resource authorization; OCR is assessed but not executed; coverage remains unknown without an explicit processing selection; and no real-world accuracy claims have been established. The web app (Phase 8) provides a tender workspace over these APIs: tender management, document registration and processing, source PDF access, verification and evidence inspection, original review and baseline, amendment reconciliation, current state and revision history, changes and derived analysis, and a tender overview. Real-world evaluation is planned for Phase 9. See [Local document API](docs/document-api.md) for API behavior and the security boundary.
+Early development. The Phase 7 backend provides deterministic evidence verification, append-only human review decisions, baseline initialization, explicitly ordered amendment reconciliation (including later confirmation of an unknown amendment order), and authoritative state/history reconstruction. Effective review authorization supports explicit inline supersession. Deterministic change analysis classifies materiality and produces evidence-backed summaries and derived action items. Typed APIs support these workflows for trusted local use. They have no authentication or resource authorization; OCR is assessed but not executed; coverage remains unknown without an explicit processing selection; and no real-world accuracy claims have been established. The web app (Phase 8) provides a tender workspace over these APIs: tender management, document registration and processing, source PDF access, verification and evidence inspection, original review and baseline, amendment reconciliation, current state and revision history, changes and derived analysis, and a tender overview. Phase 9 adds an evaluation harness with Extraction Strategy and End-to-End Comparison modes, versioned run persistence with rescoring and export, a read-only evaluation API, and the Evaluations workspace. Both modes have completed synthetic functional validation with deterministic fake providers; real-world and live-model empirical evaluation remains pending (see the [evaluation guide](docs/evaluation.md)). See [Local document API](docs/document-api.md) for API behavior and the security boundary.
 
 ## Getting started
 
@@ -50,6 +50,13 @@ Open [http://localhost:5173](http://localhost:5173). The root route redirects to
 - API docs: [http://127.0.0.1:8000/docs](http://127.0.0.1:8000/docs)
 
 The API exposes health checks by default; trusted-local document endpoints are disabled unless `DOCUMENT_API_ENABLED=true`. The default health endpoint does not require a database or model API key. To override the browser-facing API base URL or configure local PostgreSQL, copy `.env.example` to `.env` at the repository root. Variables prefixed with `VITE_` are public browser configuration; never place secrets in them. The local Vite proxy is not a production deployment configuration.
+
+#### Evaluations
+
+1. Start PostgreSQL with `make db-up`.
+2. Apply migrations with `make db-migrate`.
+3. Generate offline evaluation runs with the [evaluation guide](docs/evaluation.md).
+4. Open [http://localhost:5173/evaluations](http://localhost:5173/evaluations).
 
 ### Synthetic lifecycle validation
 
