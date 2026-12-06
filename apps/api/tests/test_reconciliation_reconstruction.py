@@ -1,4 +1,4 @@
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 from test_reconciliation_operations import case
@@ -34,6 +34,7 @@ from app.reconciliation.reconstruction import (
     RevisionMembership,
     UnresolvedOperation,
     _application_id,
+    _next_facts,
     reconstruct_state,
 )
 from app.verification.models import CandidateReference, VerificationInputs
@@ -49,6 +50,28 @@ def _processing(source_id, *, outcome=ParsingStatus.SUCCESS, ocr=OCRAssessmentSt
         ocr_assessment=ocr,
         extraction_coverage=CoverageStatus.COMPLETE,
     )
+
+
+def test_next_facts_uses_canonical_id_order_after_reidentification():
+    tender_id = uuid4()
+    state_id = UUID("00000000-0000-0000-0000-000000000099")
+    evidence_id = uuid4()
+    facts = tuple(
+        AcceptedFact(
+            id=UUID(f"00000000-0000-0000-0000-{index:012d}"),
+            tender_id=tender_id,
+            field_name=f"metadata-{index}",
+            value=TextValue(value=str(index)),
+            evidence_ids=(evidence_id,),
+        )
+        for index in (3, 4)
+    )
+    derived_ids = tuple(_application_id("fact", str(state_id), str(fact.id)) for fact in facts)
+    assert derived_ids != tuple(sorted(derived_ids))
+
+    next_facts = _next_facts(facts, state_id, tender_id)
+
+    assert tuple(fact.id for fact in next_facts) == tuple(sorted(derived_ids))
 
 
 def test_replay_update_preserves_active_identity_and_old_revision(monkeypatch):

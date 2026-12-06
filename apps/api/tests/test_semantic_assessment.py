@@ -31,6 +31,7 @@ def case(
     status=CandidateStatus.EXTRACTED,
     category=ProcurementCategory.MANDATORY_REQUIREMENT,
     page_status=ParsingStatus.SUCCESS,
+    page_text=None,
 ):
     candidate = InformationCandidate(
         category=category,
@@ -58,7 +59,9 @@ def case(
         source_sha256="b" * 64,
         parse_artifact=ParseArtifactReference(run_id=uuid4(), artifact_sha256="c" * 64),
     )
-    page = ParsedPage(page_number=1, text=quote, status=page_status)
+    page = ParsedPage(
+        page_number=1, text=quote if page_text is None else page_text, status=page_status
+    )
     normalized = normalize_value(
         value, category=category, absent=status == CandidateStatus.EXPLICITLY_ABSENT
     )
@@ -94,6 +97,20 @@ def test_equal_normalized_scalars_are_supported_deterministically(value, quote):
     assert assessment.status == SemanticStatus.SUPPORTED
     assert assessment.rule_id == "normalized-scalar-equality-v1"
     assert assessment == assess_semantics(resolved, match)
+
+
+def test_scalar_quote_with_whitespace_normalized_source_match_remains_supported():
+    resolved, match = case("10 units", "10 units", page_text="10\nunits")
+    assert match.method == "whitespace_normalized"
+    assessment = assess_semantics(resolved, match)
+    assert assessment.status == SemanticStatus.SUPPORTED
+
+
+def test_value_only_scalar_quote_adjacent_to_punctuation_remains_supported():
+    resolved, match = case("USD 5 million", "USD 5 million", page_text="Total: (USD 5 million),")
+    assessment = assess_semantics(resolved, match)
+    assert match.status == SourceMatchStatus.UNIQUE
+    assert assessment.status == SemanticStatus.SUPPORTED
 
 
 @pytest.mark.parametrize(

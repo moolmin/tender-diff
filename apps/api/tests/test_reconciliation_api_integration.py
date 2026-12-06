@@ -296,6 +296,26 @@ def test_verification_review_retrieval_and_cross_tender_rejection(migrated_schem
         assert history.status_code == 200
         assert len(history.json()) == 1
         assert history.json() == jsonable_encoder(stored_decisions)
+        reverified = client.post(
+            f"/api/tenders/{tender_id}/verification-executions",
+            headers={"host": "localhost:8000"},
+            json={"inputs": execution.verification.inputs.model_dump(mode="json")},
+        )
+        assert reverified.status_code == 201
+        reverified_id = reverified.json()["id"]
+        assert reverified_id != created_id
+        new_history = client.get(
+            f"/api/tenders/{tender_id}/verification-executions/{reverified_id}/decisions",
+            headers={"host": "localhost:8000"},
+        )
+        assert new_history.status_code == 200
+        assert new_history.json() == []
+        unchanged_history = client.get(
+            f"/api/tenders/{tender_id}/verification-executions/{created_id}/decisions",
+            headers={"host": "localhost:8000"},
+        )
+        assert unchanged_history.status_code == 200
+        assert unchanged_history.json() == history.json()
         cross_tender = client.post(
             f"/api/tenders/{other_tender.id}/verification-executions",
             headers={"host": "localhost:8000"},
@@ -669,6 +689,45 @@ def test_baseline_api_persists_accepted_lineage_and_retrieves_state(migrated_sch
         encoded_decimal = precise_response.json()["requirements"][0]["value"]["value"]
         assert encoded_decimal == str(precise_value)
         assert precise_response.text.count(str(precise_value)) == 1
+
+
+@pytest.mark.integration
+def test_textual_review_acceptance_builds_baseline_with_quote_offsets_and_lineage(
+    migrated_schema, monkeypatch
+):
+    engine, _ = migrated_schema
+    request, source, run, executions, decisions = baseline_case(monkeypatch, textual=True)
+    monkeypatch.undo()
+    persist_case(engine, request, source, run, executions, decisions)
+    with _client(monkeypatch, engine) as client:
+        response = client.post(
+            f"/api/tenders/{request.tender_id}/baseline",
+            headers={"host": "localhost:8000"},
+            json={"request": request.model_dump(mode="json")},
+        )
+        assert response.status_code == 201
+        result = response.json()["result"]
+        requirement = result["state"]["requirements"][0]
+        assert requirement["value"] == {
+            "kind": "text",
+            "value": "Supplier will provide a staffed help desk",
+        }
+        lineage = next(
+            item for item in result["lineage"] if item["candidate"]["collection"] == "requirements"
+        )
+        evidence = next(item for item in result["evidence"] if item["id"] == lineage["evidence_id"])
+        assert evidence["quote"] == "Supplier will provide a staffed help desk"
+        assert (evidence["location"]["start_offset"], evidence["location"]["end_offset"]) == (
+            0,
+            len(evidence["quote"]),
+        )
+        accepted = next(
+            item
+            for item in request.acceptances
+            if item.verification.candidate.collection == "requirements"
+        )
+        assert lineage["verification_id"] == str(accepted.verification_id)
+        assert lineage["decision_id"] == str(accepted.decision_id)
 
 
 @pytest.mark.integration

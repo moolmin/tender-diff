@@ -13,7 +13,12 @@ from app.evaluation import end_to_end as end_to_end_api
 from app.evaluation.datasets import load_sequence_dataset
 from app.evaluation.end_to_end import refuse_shared_database, run_end_to_end
 from app.evaluation.predictions import MethodCasePrediction
-from app.evaluation.reviewers import oracle_candidate, policy_original, policy_proposal
+from app.evaluation.reviewers import (
+    POLICY_REVIEWER_VERSION,
+    oracle_candidate,
+    policy_original,
+    policy_proposal,
+)
 from app.evaluation.tenderdiff_adapter import (
     ScriptedExtractionProvider,
     _response,
@@ -169,7 +174,7 @@ def test_policy_decisions_do_not_receive_expected_outputs_but_oracle_does():
     dataset = load_sequence_dataset(DATASET_PATH)
     case = dataset.cases[0]
     outputs = [
-        policy_original("eligible_for_human_decision"),
+        policy_original("eligible_for_human_decision", "supported_unique_evidence"),
         policy_proposal(
             status="resolved",
             source_match="unique",
@@ -182,7 +187,7 @@ def test_policy_decisions_do_not_receive_expected_outputs_but_oracle_does():
     ]
     garbage = case.model_copy(update={"expected_states": (), "expected_operations": ()})
     assert outputs == [
-        policy_original("eligible_for_human_decision"),
+        policy_original("eligible_for_human_decision", "supported_unique_evidence"),
         policy_proposal(
             status="resolved",
             source_match="unique",
@@ -206,6 +211,19 @@ def test_policy_decisions_do_not_receive_expected_outputs_but_oracle_does():
         value=expected_item.value,
         document_id=case.documents[0].document_id,
     )
+
+
+def test_policy_reviewer_v2_defers_textual_human_review_and_accepts_deterministic():
+    textual = policy_original(
+        "eligible_for_human_decision", "source_matched_text_requires_human_judgment"
+    )
+    deterministic = policy_original("eligible_for_human_decision", "supported_unique_evidence")
+    assert POLICY_REVIEWER_VERSION == "policy-reviewer-v2"
+    assert (textual.decision, textual.rationale) == (
+        "defer",
+        "Requires human judgment; simulated reviewer defers",
+    )
+    assert deterministic.decision == "accept"
 
 
 def test_canonicalizes_state_and_applied_operations_from_api_responses():

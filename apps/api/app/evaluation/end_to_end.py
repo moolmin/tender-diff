@@ -293,7 +293,7 @@ def run_end_to_end(
         "baseline_unassisted": {"method": "llm_only_baseline", "reviewer": None},
         "tenderdiff_policy_reviewer": {
             "method": "tenderdiff",
-            "reviewer_version": "policy-reviewer-v1",
+            "reviewer_version": "policy-reviewer-v2",
             "label": "simulated evaluation policy, not a product feature",
         },
         "tenderdiff_oracle_reviewer": {
@@ -306,9 +306,11 @@ def run_end_to_end(
     limitations = [
         "V9: amendments target requirements only; metadata facts cannot be amended.",
         "V10: Original-candidate eligibility requires value-only evidence quotes; amendment "
-        "proposals are outside semantic verification scope, so policy-reviewer-v1 may "
+        "proposals are outside semantic verification scope, so policy-reviewer-v2 may "
         "accept nothing.",
-        "policy-reviewer-v1 is a simulated evaluation policy, not a product feature.",
+        "policy-reviewer-v2 is a simulated evaluation policy, not a product feature. Under "
+        "human-review-readiness-v1, v1 and v2 accept the same class; the oracle reviewer may "
+        "accept textual-eligible ground-truth-aligned items as a labelled upper bound.",
         "Oracle reviewer results are oracle-assisted and are not system performance.",
         "Issue matching depends on annotation keys; true negatives are undefined.",
         "Scripted fake runs validate plumbing and are not model results." if not live else "",

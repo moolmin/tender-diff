@@ -11,6 +11,7 @@ from app.api import router as document_api
 from app.api import tenders as tenders_api
 from app.documents.storage import LocalBlobStorage
 from app.evaluation import end_to_end as end_to_end_api
+from app.evaluation import tenderdiff_adapter
 from app.evaluation.datasets import load_sequence_dataset
 from app.evaluation.end_to_end import run_end_to_end
 from app.evaluation.scoring import score_case
@@ -53,6 +54,26 @@ def test_tenderdiff_adapter_uses_sandbox_api_and_captures_snapshots(
                 )
 
     provider = ScriptedExtractionProvider(tenderdiff_outputs(case, DATASET_PATH.parent))
+    verification_collections = {}
+    accepted_metadata_payloads = []
+    original_response = tenderdiff_adapter._response
+
+    def capture_decision_payload(client, record, method, path, **kwargs):
+        response = original_response(client, record, method, path, **kwargs)
+        if method == "post" and path.endswith("/verification-executions"):
+            inputs = kwargs["json"]["inputs"]
+            verification_collections[response["id"]] = inputs["candidate"]["collection"]
+        elif method == "post" and path.endswith("/decisions"):
+            execution_id = path.split("/")[-2]
+            payload = kwargs["json"]
+            if (
+                verification_collections.get(execution_id) == "metadata"
+                and payload["decision"] == "accept"
+            ):
+                accepted_metadata_payloads.append(payload)
+        return response
+
+    monkeypatch.setattr(tenderdiff_adapter, "_response", capture_decision_payload)
     prediction, artifact = run_tenderdiff_case(
         case,
         DATASET_PATH.parent,
@@ -63,7 +84,7 @@ def test_tenderdiff_adapter_uses_sandbox_api_and_captures_snapshots(
         run_id=f"integration-{case_id}-{condition}",
         reviewer_inputs={"case": case} if condition == "tenderdiff_oracle_reviewer" else None,
     )
-    assert artifact["status"] == "completed"
+    assert artifact["status"] == "completed", artifact.get("failure_detail")
     assert not any(key.startswith("failure_") for key in artifact)
     assert list(tmp_path.rglob("blobs/*/*/*"))
     assert artifact["history"] == artifact["snapshots"]
@@ -78,6 +99,9 @@ def test_tenderdiff_adapter_uses_sandbox_api_and_captures_snapshots(
         assert artifact["state_snapshots"][-1] == artifact["history"][-1]
     assert all(decision["condition"] == condition for decision in artifact["decisions"])
     assert all(decision["reviewer_version"] for decision in artifact["decisions"])
+    if condition == "tenderdiff_oracle_reviewer":
+        assert accepted_metadata_payloads
+        assert all("metadata_approval" not in payload for payload in accepted_metadata_payloads)
     assert artifact["decision_histories"]
     assert any(artifact["decision_histories"].values())
     assert len(prediction.states) == len(case.documents)
@@ -111,7 +135,7 @@ def test_oracle_applies_sequential_updates_through_application_services(migrated
             run_id=f"sequential-{condition}",
             reviewer_inputs={"case": case} if condition == "tenderdiff_oracle_reviewer" else None,
         )
-        assert artifact["status"] == "completed"
+        assert artifact["status"] == "completed", artifact.get("failure_detail")
         results[condition] = (prediction, artifact)
     policy, _ = results["tenderdiff_policy_reviewer"]
     oracle, oracle_artifact = results["tenderdiff_oracle_reviewer"]
@@ -162,7 +186,7 @@ def test_oracle_applies_sequential_updates_through_application_services(migrated
         expected_version = (
             "oracle-reviewer-v1"
             if prediction.condition == "tenderdiff_oracle_reviewer"
-            else "policy-reviewer-v1"
+            else "policy-reviewer-v2"
         )
         assert all(d["reviewer_version"] == expected_version for d in artifact["decisions"])
 
@@ -319,7 +343,11 @@ def test_offline_end_to_end_runs_development_cases(migrated_schema, tmp_path, mo
         sandbox_storage_root=tmp_path,
     )
     selected = [case for case in dataset.cases if case.split != "held_out"]
-    assert all(row["prediction"]["execution"] == "completed" for row in artifact["records"])
+    assert all(row["prediction"]["execution"] == "completed" for row in artifact["records"]), [
+        row["prediction"]
+        for row in artifact["records"]
+        if row["prediction"]["execution"] != "completed"
+    ]
     assert len(artifact["records"]) == len(selected) * 3
     assert "aggregates" in artifact
     assert artifact["provider_kind"] == "scripted_fake"

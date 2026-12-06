@@ -3,7 +3,7 @@ from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
 from dataclasses import replace
 from datetime import UTC, datetime
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 from sqlalchemy.orm import Session
@@ -32,13 +32,15 @@ from app.domain.models import (
 from app.extraction.artifacts import canonical_artifact_bytes
 from app.extraction.models import AmendmentProposal
 from app.parsing.config import ParsingConfig
-from app.parsing.models import ParsingStatus
+from app.parsing.models import ParsedPage, ParsingStatus
 from app.parsing.pdfplumber_adapter import parser_metadata
-from app.reconciliation.application import BatchStatus, apply_amendment
+from app.reconciliation.application import BatchStatus, _id, apply_amendment
 from app.reconciliation.conflicts import ConflictReview, ResolutionAction, resolve_conflict
 from app.reconciliation.models import ApplicationPreconditions, StateReference, TargetExpectation
 from app.reconciliation.operations import proposal_fingerprint, resolve_amendment_operation
+from app.verification import match_evidence
 from app.verification.models import CandidateReference
+from app.verification.resolution import ResolvedEvidence
 
 pytest_plugins = ("test_persistence_integration",)
 
@@ -51,14 +53,31 @@ def test_amendment_applies_once_and_preserves_history(monkeypatch, migrated_sche
         monkeypatch, intent=kind, records=True
     )
     monkeypatch.undo()
-    fact = AcceptedFact(
-        id=uuid4(),
-        tender_id=decision.tender_id,
-        field_name="buyer",
-        value=TextValue(value="Agency"),
-        evidence_ids=requirement.evidence_ids,
+    operation_id = _id("operation", str(decision.id), decision.proposal_sha256)
+    next_state_id = _id("state", str(baseline.id), str(operation_id))
+    fact_ids = [UUID(int=index) for index in range(1, 100)]
+    fact_pair = next(
+        (left, right)
+        for index, left in enumerate(fact_ids)
+        for right in fact_ids[index + 1 :]
+        if _id("fact", str(next_state_id), str(left)) > _id("fact", str(next_state_id), str(right))
     )
-    baseline = baseline.model_copy(update={"accepted_facts": (fact,)})
+    facts = tuple(
+        AcceptedFact(
+            id=fact_id,
+            tender_id=decision.tender_id,
+            field_name=field_name,
+            value=TextValue(value=value),
+            evidence_ids=requirement.evidence_ids,
+        )
+        for fact_id, field_name, value in zip(
+            fact_pair,
+            ("buyer", "agency"),
+            ("Agency", "Public Works"),
+            strict=True,
+        )
+    )
+    baseline = baseline.model_copy(update={"accepted_facts": facts})
     parse_ref = decision.verification_inputs.parse_artifact
     parse = ParseRun(
         id=parse_ref.run_id,
@@ -156,6 +175,16 @@ def test_amendment_applies_once_and_preserves_history(monkeypatch, migrated_sche
             is None
         )
 
+    appended_states = []
+    original_append = TenderStateRepository.append
+
+    def capture_append(self, state, *args, **kwargs):
+        if state.version == 2:
+            appended_states.append(state)
+        return original_append(self, state, *args, **kwargs)
+
+    monkeypatch.setattr(TenderStateRepository, "append", capture_append)
+
     def attempt():
         with Session(engine) as session:
             return apply_amendment(
@@ -178,10 +207,21 @@ def test_amendment_applies_once_and_preserves_history(monkeypatch, migrated_sche
         )
         assert next_state.id == result.resulting_state.id
         assert next_state.version == 2 and next_state.as_of_order == 1
-        assert len(next_state.accepted_facts) == 1
-        assert next_state.accepted_facts[0].id != fact.id
-        assert next_state.accepted_facts[0].value == fact.value
-        assert next_state.accepted_facts[0].evidence_ids == fact.evidence_ids
+        assert len(next_state.accepted_facts) == 2
+        assert len(appended_states) == 1
+        assert appended_states[0].accepted_facts == next_state.accepted_facts
+        assert tuple(fact.id for fact in next_state.accepted_facts) == tuple(
+            sorted(fact.id for fact in next_state.accepted_facts)
+        )
+        assert next_state.accepted_facts == tuple(
+            sorted(
+                (
+                    fact.model_copy(update={"id": _id("fact", str(next_state.id), str(fact.id))})
+                    for fact in facts
+                ),
+                key=lambda item: item.id,
+            )
+        )
         if kind == OperationKind.REMOVE:
             assert requirement.id not in next_revisions
         elif kind == OperationKind.UPDATE:
@@ -197,6 +237,108 @@ def test_amendment_applies_once_and_preserves_history(monkeypatch, migrated_sche
             preconditions=(precondition,),
         )
     assert retry.status == BatchStatus.ALREADY_APPLIED
+
+
+@pytest.mark.integration
+def test_whitespace_normalized_amendment_application_preserves_quote_offsets_and_state(
+    monkeypatch, migrated_schema
+):
+    engine, _ = migrated_schema
+    decision, baseline, sources, requirement, run, execution = case(
+        monkeypatch, intent=OperationKind.ADD, records=True
+    )
+    monkeypatch.undo()
+    quote = "Deadline now June"
+    source_match = match_evidence(
+        ResolvedEvidence(
+            inputs=execution.verification.inputs,
+            resolution=execution.verification.resolution,
+            evidence={"quote": quote},
+            page=ParsedPage(
+                page_number=1,
+                text="Deadline\nnow June",
+                status=ParsingStatus.SUCCESS,
+            ),
+        )
+    )
+    verification = execution.verification.model_copy(update={"source_match": source_match})
+    execution = replace(execution, verification=verification)
+    assert execution.verification.source_match.status.value == "unique"
+    assert execution.verification.source_match.method == "whitespace_normalized"
+
+    parse_ref = decision.verification_inputs.parse_artifact
+    parse = ParseRun(
+        id=parse_ref.run_id,
+        source_document_id=decision.source_document_id,
+        source_sha256=decision.source_sha256,
+        metadata=parser_metadata(ParsingConfig()),
+        outcome=ParsingStatus.SUCCESS,
+        artifact_sha256=parse_ref.artifact_sha256,
+        artifact_size_bytes=1,
+        started_at=run.started_at,
+        finished_at=run.finished_at,
+    )
+    with Session(engine) as session, session.begin():
+        TenderRepository(session).add(
+            Tender(
+                id=decision.tender_id, title="Whitespace amendment", created_at=datetime.now(UTC)
+            )
+        )
+        for source in sources:
+            SourceDocumentRepository(session).add(source)
+        EvidenceRepository(session).add(
+            EvidenceSpan(
+                id=requirement.evidence_ids[0],
+                tender_id=decision.tender_id,
+                source_document_id=sources[0].id,
+                quote="Original deadline",
+                location=EvidenceLocation(page=1),
+            )
+        )
+        TenderStateRepository(session).append(
+            baseline,
+            {requirement.id: requirement.evidence_ids[0]},
+            {requirement.id: sources[0].id},
+        )
+        ExtractionRunRepository(session).add(run)
+        DocumentParseRunRepository(session).add(parse)
+        VerificationExecutionRepository(session).add(execution)
+
+    with Session(engine) as session:
+        resolved = resolve_amendment_operation(
+            session, decision=decision, prior_state=baseline, sources=sources
+        )
+        assert resolved.accepted is not None
+        accepted = resolved.accepted
+    expected = StateReference(
+        id=baseline.id, version=baseline.version, as_of_order=baseline.as_of_order
+    )
+    precondition = ApplicationPreconditions(
+        prior_state=expected,
+        operation_id=accepted.operation.id,
+        source_document_id=decision.source_document_id,
+        source_sha256=decision.source_sha256,
+        operation_sha256=accepted.operation_sha256,
+    )
+    with Session(engine) as session:
+        result = apply_amendment(
+            session,
+            tender_id=decision.tender_id,
+            expected=expected,
+            decisions=(decision,),
+            preconditions=(precondition,),
+        )
+    assert result.status == BatchStatus.APPLIED
+    with Session(engine) as session:
+        state = TenderStateRepository(session).get(decision.tender_id)
+        assert state is not None
+        assert len(state.requirements) == 2
+        assert next(item for item in state.requirements if item.id == requirement.id) == requirement
+        added = next(item for item in state.requirements if item.id != requirement.id)
+        evidence = EvidenceRepository(session).list_by_ids(decision.tender_id, added.evidence_ids)
+        assert len(evidence) == 1
+        assert evidence[0].quote == quote
+        assert (evidence[0].location.start_offset, evidence[0].location.end_offset) == (0, 17)
 
 
 @pytest.mark.integration

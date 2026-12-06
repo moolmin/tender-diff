@@ -21,6 +21,7 @@ from app.verification.models import (
     SourceMatchStatus,
 )
 from app.verification.resolution import ResolvedEvidence
+from app.verification.whitespace import whitespace_equivalent
 
 _RULE_ID = "normalized-scalar-equality-v1"
 
@@ -65,7 +66,7 @@ def assess_semantics(resolved: ResolvedEvidence, source_match: SourceMatch) -> S
         or span.page != resolved.page.page_number
         or span.end_offset is None
         or span.start_offset is None
-        or resolved.page.text[span.start_offset : span.end_offset] != quote
+        or not whitespace_equivalent(resolved.page.text[span.start_offset : span.end_offset], quote)
     ):
         return SemanticAssessment(
             status=SemanticStatus.UNASSESSED, diagnostic="matched_quote_unavailable"

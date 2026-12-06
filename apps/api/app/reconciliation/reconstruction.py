@@ -525,14 +525,19 @@ def _target_id(op):
 
 def _next_facts(facts: tuple[AcceptedFact, ...], state_id: UUID, tender_id: UUID):
     return tuple(
-        AcceptedFact(
-            id=_application_id("fact", str(state_id), str(fact.id)),
-            tender_id=tender_id,
-            field_name=fact.field_name,
-            value=fact.value,
-            evidence_ids=fact.evidence_ids,
+        sorted(
+            (
+                AcceptedFact(
+                    id=_application_id("fact", str(state_id), str(fact.id)),
+                    tender_id=tender_id,
+                    field_name=fact.field_name,
+                    value=fact.value,
+                    evidence_ids=fact.evidence_ids,
+                )
+                for fact in facts
+            ),
+            key=lambda item: item.id,
         )
-        for fact in facts
     )
 
 

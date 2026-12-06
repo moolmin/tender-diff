@@ -14,7 +14,8 @@ from app.extraction.normalization import NORMALIZATION_VERSION, NormalizationSta
 from app.verification.models import EvidenceVerification, VerificationInputs
 from app.verification.resolution import ResolvedEvidence
 
-ACCEPTANCE_POLICY_VERSION = "human-review-readiness-v1"
+ACCEPTANCE_POLICY_VERSION = "human-review-readiness-v2"
+TEXTUAL_EVIDENCE_REASON = "source_matched_text_requires_human_judgment"
 
 
 class AcceptancePolicyStatus(StrEnum):
@@ -24,13 +25,24 @@ class AcceptancePolicyStatus(StrEnum):
 
 
 class AcceptancePolicyResult(DomainModel):
-    policy_version: Literal["human-review-readiness-v1"] = ACCEPTANCE_POLICY_VERSION
+    policy_version: Literal["human-review-readiness-v1", "human-review-readiness-v2"] = (
+        ACCEPTANCE_POLICY_VERSION
+    )
     status: AcceptancePolicyStatus
     reason: str = Field(min_length=1)
     inputs: VerificationInputs
     verification_schema_version: Literal["1"]
     verification_policy_version: str = Field(min_length=1)
     verification_implementation_version: str = Field(min_length=1)
+
+    @model_validator(mode="after")
+    def valid_textual_reason(self) -> "AcceptancePolicyResult":
+        if self.reason == TEXTUAL_EVIDENCE_REASON and (
+            self.policy_version != ACCEPTANCE_POLICY_VERSION
+            or self.status != AcceptancePolicyStatus.ELIGIBLE_FOR_HUMAN_DECISION
+        ):
+            raise ValueError("Textual evidence eligibility requires policy v2")
+        return self
 
 
 def evaluate_acceptance_policy(
@@ -80,19 +92,18 @@ def evaluate_acceptance_policy(
         or normalization.get("candidate") != candidate.model_dump(mode="json")
         or resolved.normalization_version != NORMALIZATION_VERSION
         or not isinstance(normalization.get("value"), dict)
-        or normalization["value"].get("status") != NormalizationStatus.NORMALIZED.value
+        or normalization["value"].get("status")
+        not in {
+            NormalizationStatus.NORMALIZED.value,
+            NormalizationStatus.UNSUPPORTED.value,
+        }
     ):
         return _result(
             verification, AcceptancePolicyStatus.REVIEW_REQUIRED, "normalization_unavailable"
         )
     if resolved.resolution.status != "resolved":
         return _result(verification, AcceptancePolicyStatus.REVIEW_REQUIRED, "evidence_unresolved")
-    if (
-        verification.resolution.status != "resolved"
-        or verification.source_match.status != "unique"
-        or verification.semantic.status != "supported"
-        or verification.semantic.rule_id is None
-    ):
+    if verification.resolution.status != "resolved" or verification.source_match.status != "unique":
         return _result(
             verification, AcceptancePolicyStatus.REVIEW_REQUIRED, "verification_not_decisive"
         )
@@ -107,10 +118,28 @@ def evaluate_acceptance_policy(
         return _result(
             verification, AcceptancePolicyStatus.REVIEW_REQUIRED, "evidence_reference_mismatch"
         )
+    if (
+        verification.semantic.status == "supported"
+        and verification.semantic.rule_id is not None
+        and normalization["value"].get("status") == NormalizationStatus.NORMALIZED.value
+    ):
+        return _result(
+            verification,
+            AcceptancePolicyStatus.ELIGIBLE_FOR_HUMAN_DECISION,
+            "supported_unique_evidence",
+        )
+    if (
+        normalization["value"].get("status") == NormalizationStatus.UNSUPPORTED.value
+        and verification.semantic.status == "unsupported"
+        and verification.semantic.diagnostic == "candidate_value_not_normalized"
+    ):
+        return _result(
+            verification,
+            AcceptancePolicyStatus.ELIGIBLE_FOR_HUMAN_DECISION,
+            TEXTUAL_EVIDENCE_REASON,
+        )
     return _result(
-        verification,
-        AcceptancePolicyStatus.ELIGIBLE_FOR_HUMAN_DECISION,
-        "supported_unique_evidence",
+        verification, AcceptancePolicyStatus.REVIEW_REQUIRED, "verification_not_decisive"
     )
 
 
@@ -166,8 +195,18 @@ class HumanReviewDecision(DomainModel):
         if self.decision == HumanDecisionKind.ACCEPT and (
             self.verification.resolution.status != "resolved"
             or self.verification.source_match.status != "unique"
-            or self.verification.semantic.status != "supported"
-            or self.verification.semantic.rule_id is None
+            or not (
+                (
+                    self.verification.semantic.status == "supported"
+                    and self.verification.semantic.rule_id is not None
+                )
+                or (
+                    self.policy.policy_version == "human-review-readiness-v2"
+                    and self.policy.reason == TEXTUAL_EVIDENCE_REASON
+                    and self.verification.semantic.status == "unsupported"
+                    and self.verification.semantic.diagnostic == "candidate_value_not_normalized"
+                )
+            )
             or self.verification.inputs.document_kind != "original"
         ):
             raise ValueError("Acceptance requires resolved, uniquely supported original evidence")
