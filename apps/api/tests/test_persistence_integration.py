@@ -3501,8 +3501,28 @@ def test_real_world_evaluation_persistence_redacts_before_digest_and_blocks_resc
         == hashlib.sha256(canonical_artifact_bytes(stored.artifact)).hexdigest()
     )
     exported = _export_artifact(stored.artifact, stored)
-    assert "X restricted stand-in" not in json.dumps(exported)
-    assert "X amendment stand-in" not in json.dumps(exported)
+    if mode == "extraction":
+        restricted_strings = ("X restricted stand-in", "X amendment stand-in")
+        permitted_strings = ("Y permitted stand-in",)
+    else:
+        restricted_strings = (
+            "restricted evidence stand-in",
+            "restricted response stand-in",
+        )
+        permitted_strings = (
+            "permitted evidence stand-in",
+            "permitted response stand-in",
+        )
+    artifact_text = json.dumps(artifact)
+    exported_text = json.dumps(exported)
+    assert all(value in artifact_text for value in restricted_strings)
+    assert all(value not in exported_text for value in restricted_strings)
+    assert all(value in exported_text for value in permitted_strings)
+    if mode == "end_to_end":
+        restricted_record = next(
+            row for row in exported["records"] if row["case_id"] == "restricted"
+        )
+        assert restricted_record["raw_provider_output"] == "[redacted]"
     dataset_path = (
         Path(__file__).parents[1] / "evaluation" / "synthetic-sequences-v1" / "dataset.json"
     )
