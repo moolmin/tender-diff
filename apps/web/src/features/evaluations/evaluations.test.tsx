@@ -262,6 +262,8 @@ function renderApp(
     unknownScope?: boolean;
     quietCompletedRun?: boolean;
     caveatOrder?: boolean;
+    noMetricRecorded?: boolean;
+    undefinedMetric?: boolean;
   } = {},
 ) {
   const summary = runSummary(selectedMode, options.status ?? 'partial');
@@ -280,6 +282,32 @@ function renderApp(
   if (options.caveatOrder) {
     data.redaction.redacted_record_count = 3;
     data.limitations = ['First limitation: keep this wording.', 'Second limitation, unchanged.'];
+  }
+  if (options.noMetricRecorded) {
+    const extraction = data.aggregates['native_pdf'] as unknown as {
+      synthetic: {
+        development: {
+          scored: { metrics: Record<string, unknown> };
+          all_cases: { metrics: Record<string, unknown> };
+        };
+      };
+    };
+    Reflect.deleteProperty(
+      extraction.synthetic.development.scored.metrics,
+      'unsupported_claim_rate',
+    );
+    Reflect.deleteProperty(
+      extraction.synthetic.development.all_cases.metrics,
+      'unsupported_claim_rate',
+    );
+  }
+  if (options.undefinedMetric && selectedMode === 'end_to_end') {
+    const baseline = data.aggregates['llm_only_baseline'] as unknown as {
+      baseline_unassisted: {
+        synthetic: { development: { scored: { metrics: Record<string, unknown> } } };
+      };
+    };
+    baseline.baseline_unassisted.synthetic.development.scored.metrics['final.precision'] = null;
   }
   if (options.metricNotApplicable && selectedMode === 'end_to_end') {
     const node = data.aggregates['llm_only_baseline']!.baseline_unassisted.synthetic
@@ -749,6 +777,35 @@ describe('Evaluations workspace', () => {
       'Second limitation, unchanged.',
     ]);
   });
+  it('keeps missing metric, undefined metric, macro, and oracle explanations', async () => {
+    renderApp('/evaluations/extraction', 'extraction', { noMetricRecorded: true });
+    await screen.findByRole('heading', { name: 'Method comparison' });
+    expect(await screen.findAllByText('No metric recorded')).not.toHaveLength(0);
+
+    cleanup();
+    renderApp('/evaluations/end-to-end', 'end_to_end', { undefinedMetric: true });
+    await screen.findAllByText('Final-state precision');
+    const undefinedMetric = screen
+      .getAllByRole('row', { name: /Final-state precision/ })[0]
+      ?.querySelector('[tabindex="0"]');
+    expect(undefinedMetric).not.toBeNull();
+    fireEvent.focus(undefinedMetric!);
+    expect(await screen.findByText('undefined: zero denominator')).toBeInTheDocument();
+
+    const macro = screen
+      .getAllByRole('row', { name: /Final-state recall/ })[0]
+      ?.querySelector('[tabindex="0"]');
+    expect(macro).not.toBeNull();
+    fireEvent.focus(macro!);
+    expect(await screen.findByText('Macro: 50.0%')).toBeInTheDocument();
+    const oracleHelp = screen.getAllByRole('button', {
+      name: 'About TenderDiff · oracle reviewer',
+    })[0]!;
+    fireEvent.focus(oracleHelp);
+    expect(
+      await screen.findByText('Uses ground truth; not system performance.'),
+    ).toBeInTheDocument();
+  });
   it('shows unknown scope labels and a truthful empty scope, and omits empty interpretation', async () => {
     renderApp('/evaluations/extraction', 'extraction', { unknownScope: true });
     await screen.findByRole('heading', { name: 'Method comparison' });
@@ -772,10 +829,60 @@ describe('Evaluations workspace', () => {
       'aria-expanded',
       'false',
     );
+    const caseView = screen.getByRole('group', { name: 'Case view' });
+    const scoredButton = screen.getByRole('button', { name: 'Scored' });
+    const allCasesButton = screen.getByRole('button', { name: 'All cases' });
+    expect(caseView).toBeInTheDocument();
+    expect(scoredButton).toHaveAttribute('type', 'button');
+    expect(scoredButton).toHaveAttribute('aria-pressed', 'true');
+    expect(allCasesButton).toHaveAttribute('type', 'button');
+    expect(allCasesButton).toHaveAttribute('aria-pressed', 'false');
+    fireEvent.click(allCasesButton);
+    expect(allCasesButton).toHaveAttribute('aria-pressed', 'true');
+    expect(scoredButton).toHaveAttribute('aria-pressed', 'false');
+    const allMetrics = screen.getByRole('button', { name: 'Show all metrics' });
+    fireEvent.click(allMetrics);
+    expect(screen.getByRole('button', { name: 'Show headline metrics' })).toHaveAttribute(
+      'aria-expanded',
+      'true',
+    );
+    expect(screen.getAllByRole('button', { name: 'About Final-state precision' })).not.toHaveLength(
+      0,
+    );
+    expect(
+      screen.getAllByRole('button', { name: 'About TenderDiff · oracle reviewer' }),
+    ).not.toHaveLength(0);
+    expect(screen.queryByRole('button', { name: 'Metric definition' })).not.toBeInTheDocument();
+    expect(
+      screen
+        .getAllByRole('row', { name: /Final-state precision/ })
+        .some((row) => row.textContent?.includes('50.0% 1/2 n=1')),
+    ).toBe(true);
+    expect(
+      screen.getAllByRole('heading', {
+        name: 'Cohort: synthetic · Split: development',
+        level: 3,
+      }),
+    ).toHaveLength(2);
+    const diagnosticSection = screen.getByRole('heading', { name: 'TenderDiff diagnostics' })
+      .parentElement?.parentElement?.parentElement;
+    const diagnosticTables = Array.from(diagnosticSection?.querySelectorAll('table') ?? []);
+    expect(diagnosticTables).toHaveLength(2);
+    for (const table of diagnosticTables) {
+      expect(
+        Array.from(table.querySelectorAll('thead th')).map((header) => header.textContent),
+      ).not.toContain('LLM-only baseline');
+      expect(table.querySelector('.sr-only')).toBeNull();
+    }
     expect(
       screen.getAllByRole('table').filter((table) => table.textContent?.includes('Review Burden')),
     ).toHaveLength(2);
-    expect(screen.getByRole('group', { name: 'Case view' })).toBeInTheDocument();
+    for (const table of screen.getAllByRole('table')) {
+      expect(table).toHaveClass('table-fixed');
+      expect(table.querySelector('colgroup col')).toHaveClass('w-52');
+      expect(table.querySelector('colgroup col[span]')).toHaveClass('w-48');
+    }
+    expect(screen.queryByText('No baseline counterpart')).not.toBeInTheDocument();
     expect(screen.queryByText('tenderdiff_policy_reviewer')).not.toBeInTheDocument();
   });
   it('renders aggregate cohort and repeated strategy rows without React key warnings', async () => {
