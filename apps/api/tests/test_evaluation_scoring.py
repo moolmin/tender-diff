@@ -131,6 +131,43 @@ def test_macro_excludes_undefined_case_and_reports_contributors():
     assert recall["contributing_case_count"] == 1
 
 
+def test_aggregate_handles_per_document_metrics_across_different_sequence_lengths():
+    cases = load_sequence_dataset(DATA / "dataset.json").cases
+    pair = next(
+        (short, long)
+        for short in cases
+        for long in cases
+        if short.cohort == long.cohort
+        and short.split == long.split
+        and len(short.documents) < len(long.documents)
+        and long.expected_states[len(short.documents)]
+    )
+    short, long = pair
+    scores = []
+    for case in pair:
+        prediction = MethodCasePrediction(
+            case_id=case.case_id,
+            method="llm_only_baseline",
+            condition="baseline_unassisted",
+            execution="completed",
+            states=tuple(
+                tuple(
+                    PredictedItem(name=item.key, value=item.value, status="stated")
+                    for item in state
+                )
+                for state in case.expected_states
+            ),
+        )
+        scores.append(score_case(case, prediction, {}))
+    group = aggregate(scores, list(pair))["llm_only_baseline"]["baseline_unassisted"][long.cohort][
+        long.split
+    ]["scored"]
+    metric = group["metrics"][f"snapshots.{len(short.documents)}.recall"]
+    extra_state_count = len(long.expected_states[len(short.documents)])
+    assert metric["macro"]["contributing_case_count"] == 1
+    assert metric["micro"] == Metric.of(extra_state_count, extra_state_count)
+
+
 def test_alias_duplicate_and_uncertain_handling():
     case = _case()
     expected = case.expected_states[0][0]

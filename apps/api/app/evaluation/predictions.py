@@ -43,8 +43,10 @@ class CandidateDiagnostic(FrozenModel):
     name: str
     target_name: str | None = None
     value: str | None = None
-    intent: Literal["add", "update", "remove"] | None = None
+    intent: Literal["add", "update", "remove", "clarify", "unresolved"] | None = None
     routing: str
+    resolution: str | None = None
+    verification: dict | None = None
     decision: Literal["accepted", "deferred", "rejected", "none"]
 
 

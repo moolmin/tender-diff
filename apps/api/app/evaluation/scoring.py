@@ -597,10 +597,10 @@ def _metric_paths(value: Any, prefix: tuple[str, ...] = ()) -> set[tuple[str, ..
 
 def _metric_at(value: Any, path: tuple[str, ...]) -> Metric | None:
     for part in path:
-        if isinstance(value, list):
-            value = value[int(part)]
-        else:
-            value = value[part]
+        try:
+            value = value[int(part)] if isinstance(value, list) else value[part]
+        except (IndexError, KeyError):
+            return None
     return value if isinstance(value, Metric) else None
 
 

@@ -19,6 +19,7 @@ Phase 9 investigates a hypothesis: that the evidence-first architecture gives me
 - **V5 — Orchestration lives in routers.** Verification, decisions, baseline, resolve, and apply own their transactions inside the closures in `app/api/reconciliation.py` and `app/api/router.py`. Calling domain functions directly would reimplement persistence and transaction rules. `tests/test_backend_workflow_e2e_integration.py` drives the full chain in-process with `TestClient` by substituting the session factory and storage. `httpx` is a dev dependency.
 - **V6 — State shape.** `TenderState` holds `requirements` (`id`, `name`, `value`, `evidence_ids`; no category) and `accepted_facts`; `GET /history` returns every snapshot, `GET /evidence` the evidence spans.
 - **V9 — Metadata cannot be amended.** Baseline establishment stores accepted `metadata` candidates as `accepted_facts` (`field_name`, text value) and `requirements` candidates as `requirements`; resolution and application select targets only from `prior_state.requirements`. A deadline extracted as metadata therefore cannot be updated by any amendment. Phase 9 records this as an observed limitation (failure origin `reconciliation`) and does not change the domain model to manufacture evaluation scenarios. Original candidates are eligible only when semantic verification is `supported` with a rule id and the source match is unique.
+- **V10 — Eligibility needs value-only quotes; proposals are outside semantic scope** (observed in 9.5 against PostgreSQL). Semantic verification normalizes the evidence quote itself, so `2027-05-14` can be `supported` but `Submission deadline: 2027-05-14.` is `unsupported`. Amendment proposals are always `unsupported (proposal_out_of_scope)` and routed `rejected_for_policy`. With the hand-written scripted predictions of `synthetic-sequences-v1` (sentence-level quotes), no original candidate is eligible: under `policy-reviewer-v1` TenderDiff accepts nothing, and the oracle reviewer can only accept amendment additions. This is recorded as genuine product behavior; the dataset, scripted predictions, product policy, and `policy-reviewer-v1` are not changed to alter it. Integration tests exercise baseline and sequential updates with a test-only value-only quote fixture.
 - **V7 — Real-world data.** Four CanadaBuys PDFs (solicitation 1000420930) exist only under Git-ignored `.local/`; automated access returned HTTP 403; redistribution and external-processing rights are unsettled; one partial, unreviewed draft annotation exists. No human annotator is available in this phase.
 - **V8 — Frontend.** `/evaluations` ("Evaluations" in the sidebar) is a placeholder. No evaluation API exists.
 
@@ -159,12 +160,17 @@ Each milestone: Codex implementer through Herdr, fresh read-only Codex reviewer,
 | 9.2 | Shared scorer `reliability-scoring-v1` with hand-computed tests | high | contributes to items 3, 8 |
 | 9.3 | Mode A over sequence datasets reusing `run_experiment`; Phase 9 scores; pricing-based cost | medium | contributes to item 4 |
 | 9.4 | LLM-only baseline: prompt, schema, provider, canonicalization, fake | medium | contributes to item 2 ("define") |
-| 9.5 | TenderDiff adapter, sandbox isolation, policy and oracle reviewers, run orchestration, `evaluation_runs` persistence, rescore, export | high | items 3, 4 |
-| 9.6 | Read-only evaluation API | medium | contributes to items 5, 6, 7 |
-| 9.7 | Experiments workspace | medium | items 5, 6 |
-| 9.8 | Documentation, live-run instructions and cost estimate, synthetic lifecycle validation, roadmap | low | item 7 |
+| 9.5 | TenderDiff adapter over the real API, sandbox isolation, policy and oracle reviewers, end-to-end run orchestration (CLI) | high | item 3 |
+| 9.6 | `evaluation_runs` persistence, rescore, reproducible export | high | items 4, 7 (export) |
+| 9.7 | Read-only evaluation API | medium | contributes to items 5, 6 |
+| 9.8 | Experiments workspace | medium | items 5, 6 |
+| 9.9 | Documentation, live-run instructions and cost estimate, synthetic lifecycle validation, roadmap | low | item 7 |
 
 Critical failure modes in the synthetic dataset: deadline change; repeated modification of one requirement across amendments; later supersession; addition; removal; unaffected preservation; contradictory instructions; ambiguous reference; duplicate amendment; similar but distinct requirements; metadata-only change; equivalent wording; quote present but not supporting the claim; missing information; table content. Provider failure, partial execution, and invalid evidence are exercised through scripted predictions and fault injection rather than dataset cases.
+
+Item numbers in the table refer to the original eight roadmap items. Items 1, 2, and 8 were later split in ROADMAP.md so that completed definition and metric work can be checked while the human-annotation and live-run parts stay open.
+
+The original 9.5 scope was split into 9.5 (execution) and 9.6 (persistence and export) during implementation; later milestones were renumbered.
 
 Item 2 ("define **and run**") and item 8 ("evaluate ...") remain open until real comparative runs exist; offline scripted runs validate the machinery only. The Deferred Real-World Validation item remains open.
 

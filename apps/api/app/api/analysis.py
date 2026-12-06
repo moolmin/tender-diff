@@ -77,9 +77,11 @@ class AnalysisResponse(BaseModel):
     proposal_selection: ProposalSelectionResponse
 
 
-def create_analysis_router(settings: DocumentAPISettings) -> APIRouter:
+def create_analysis_router(settings: DocumentAPISettings, *, session_factory=None) -> APIRouter:
     router = APIRouter(prefix="/api", tags=["analysis"])
-    factory = get_session_factory
+
+    def factory():
+        return session_factory if session_factory is not None else get_session_factory()
 
     @router.post(
         "/tenders/{tender_id}/analysis",
