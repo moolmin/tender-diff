@@ -19,7 +19,7 @@ import {
 } from '@/components/ui/select';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
-import { EmptyState, Note, formatDate } from '@/components/workspace';
+import { CopyButton, EmptyState, Identifier, Note, formatDate } from '@/components/workspace';
 import { ApiError } from '@/lib/api/client';
 import { useEvaluationRun, useEvaluationRuns } from './api';
 import type { Mode } from './types';
@@ -187,15 +187,10 @@ export function EvaluationsModePage({ mode }: { mode: Mode }) {
                 ))}
               </SelectContent>
             </Select>
-            <div className="ml-auto flex flex-wrap items-center gap-x-3 text-xs text-muted-foreground">
+            <div className="ml-auto text-xs text-muted-foreground">
               <span aria-live="polite">
                 {runs.data.runs.length} {runs.data.runs.length === 1 ? 'run' : 'runs'}
               </span>
-              {runQuery.data && (
-                <span>
-                  {runQuery.data.dataset.id} · v{runQuery.data.dataset.version}
-                </span>
-              )}
             </div>
           </div>
           {runQuery.isPending ? (
@@ -230,43 +225,112 @@ export function EvaluationsModePage({ mode }: { mode: Mode }) {
             </section>
           ) : (
             <>
-              <div className="mb-5 space-y-1.5">
-                {runQuery.data.status !== 'completed' && (
-                  <p className="font-medium">
-                    <Status value={runQuery.data.status} />
-                  </p>
+              <section
+                aria-labelledby="run-context-heading"
+                className="mb-5 rounded-lg border bg-card p-4"
+              >
+                <h2 id="run-context-heading" className="mb-3 font-semibold">
+                  Run context
+                </h2>
+                <dl className="grid min-w-0 grid-cols-2 gap-x-6 gap-y-3 sm:grid-cols-3 lg:grid-cols-4">
+                  <div className="min-w-0">
+                    <dt className="text-xs text-muted-foreground">Run</dt>
+                    <dd className="mt-1 flex min-w-0 items-center gap-1">
+                      <Identifier value={runQuery.data.id} />
+                      <CopyButton value={runQuery.data.id} label="run ID" />
+                    </dd>
+                  </div>
+                  <div>
+                    <dt className="text-xs text-muted-foreground">Status</dt>
+                    <dd className="mt-1">
+                      <Status value={runQuery.data.status} />
+                    </dd>
+                  </div>
+                  <div>
+                    <dt className="text-xs text-muted-foreground">Provider</dt>
+                    <dd className="mt-1">{providerLabel(runQuery.data.provider_kind)}</dd>
+                  </div>
+                  <div className="min-w-0">
+                    <dt className="text-xs text-muted-foreground">Dataset</dt>
+                    <dd className="mt-1 break-words">
+                      {runQuery.data.dataset.id} · v{runQuery.data.dataset.version}
+                    </dd>
+                  </div>
+                  <div className="min-w-0">
+                    <dt className="text-xs text-muted-foreground">Protocol</dt>
+                    <dd className="mt-1 break-words">{runQuery.data.protocol_version}</dd>
+                  </div>
+                  <div className="min-w-0">
+                    <dt className="text-xs text-muted-foreground">Scoring</dt>
+                    <dd className="mt-1 break-words">{runQuery.data.scoring_version}</dd>
+                  </div>
+                  <div>
+                    <dt className="text-xs text-muted-foreground">Created</dt>
+                    <dd className="mt-1">
+                      <time dateTime={runQuery.data.created_at}>
+                        {formatDate(runQuery.data.created_at)}
+                      </time>
+                    </dd>
+                  </div>
+                  <div className="col-span-2 min-w-0 sm:col-span-3 lg:col-span-1">
+                    <dt className="text-xs text-muted-foreground">Scope</dt>
+                    <dd className="mt-1 space-y-1">
+                      {runQuery.data.cases.length === 0 ? (
+                        <span>No cases recorded</span>
+                      ) : (
+                        [
+                          ...new Set(
+                            runQuery.data.cases.map(
+                              (item) =>
+                                `${item.cohort ?? 'Cohort unknown'} · ${item.split ?? 'Split unknown'}`,
+                            ),
+                          ),
+                        ].map((pair) => (
+                          <div key={pair} className="break-words">
+                            {pair}
+                          </div>
+                        ))
+                      )}
+                    </dd>
+                  </div>
+                </dl>
+                {(runQuery.data.provider_kind === 'scripted_fake' ||
+                  (runQuery.data.redaction.redacted_record_count ?? 0) > 0 ||
+                  runQuery.data.status !== 'completed' ||
+                  runQuery.data.limitations.length > 0) && (
+                  <section
+                    aria-labelledby="run-interpretation-heading"
+                    className="mt-4 border-t pt-3"
+                  >
+                    <h3 id="run-interpretation-heading" className="mb-2 font-medium">
+                      Interpretation
+                    </h3>
+                    <div className="space-y-1.5">
+                      {runQuery.data.provider_kind === 'scripted_fake' && (
+                        <Note>
+                          Scripted fake provider: validates the pipeline, not model quality
+                        </Note>
+                      )}
+                      {(runQuery.data.redaction.redacted_record_count ?? 0) > 0 && (
+                        <Note>
+                          Quotes redacted for {runQuery.data.redaction.redacted_record_count}{' '}
+                          records; rescoring unavailable
+                        </Note>
+                      )}
+                      {runQuery.data.status !== 'completed' && (
+                        <Note>
+                          Run status: <Status value={runQuery.data.status} />
+                        </Note>
+                      )}
+                      {runQuery.data.limitations.map((limitation, i) => (
+                        <Note key={i}>
+                          {typeof limitation === 'string' ? limitation : JSON.stringify(limitation)}
+                        </Note>
+                      ))}
+                    </div>
+                  </section>
                 )}
-                {[
-                  ...new Set(
-                    runQuery.data.cases.map(
-                      (item) =>
-                        `${item.cohort ?? 'Cohort unknown'} · ${item.split ?? 'Split unknown'}`,
-                    ),
-                  ),
-                ].map((pair) => (
-                  <Note key={pair}>{pair}</Note>
-                ))}
-                <Note>
-                  {runQuery.data.provider_kind === 'scripted_fake'
-                    ? 'Scripted fake provider: validates the pipeline, not model quality'
-                    : `Provider: ${providerLabel(runQuery.data.provider_kind)}`}
-                </Note>
-                <Note>
-                  Protocol {runQuery.data.protocol_version} · Scoring{' '}
-                  {runQuery.data.scoring_version}
-                </Note>
-                {(runQuery.data.redaction.redacted_record_count ?? 0) > 0 && (
-                  <Note>
-                    Quotes redacted for {runQuery.data.redaction.redacted_record_count} records;
-                    rescoring unavailable
-                  </Note>
-                )}
-                {runQuery.data.limitations.map((limitation, i) => (
-                  <Note key={i}>
-                    {typeof limitation === 'string' ? limitation : JSON.stringify(limitation)}
-                  </Note>
-                ))}
-              </div>
+              </section>
               <div className="space-y-8">
                 <Comparison run={runQuery.data} mode={mode} />
                 <CaseList run={runQuery.data} mode={mode} />

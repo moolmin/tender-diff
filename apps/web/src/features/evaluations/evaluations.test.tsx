@@ -258,10 +258,29 @@ function renderApp(
     e2eExtraCollision?: boolean;
     outcomeRowsMissing?: boolean;
     metricNotApplicable?: boolean;
+    noCases?: boolean;
+    unknownScope?: boolean;
+    quietCompletedRun?: boolean;
+    caveatOrder?: boolean;
   } = {},
 ) {
   const summary = runSummary(selectedMode, options.status ?? 'partial');
   const data = detail(selectedMode, options.status ?? 'partial');
+  if (options.noCases) data.cases = [];
+  if (options.unknownScope) {
+    const scopedCase = data.cases[0] as { cohort: string | null; split: string | null };
+    scopedCase.cohort = null;
+    scopedCase.split = null;
+  }
+  if (options.quietCompletedRun) {
+    data.status = 'completed';
+    data.provider_kind = 'native';
+    data.limitations = [];
+  }
+  if (options.caveatOrder) {
+    data.redaction.redacted_record_count = 3;
+    data.limitations = ['First limitation: keep this wording.', 'Second limitation, unchanged.'];
+  }
   if (options.metricNotApplicable && selectedMode === 'end_to_end') {
     const node = data.aggregates['llm_only_baseline']!.baseline_unassisted.synthetic
       .development as unknown as { scored: { metrics: Record<string, unknown> } };
@@ -698,12 +717,50 @@ describe('Evaluations workspace', () => {
     expect(
       screen.getByText(/Scripted fake provider: validates the pipeline, not model quality/),
     ).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Run context' })).toBeInTheDocument();
+    expect(screen.getByText(id)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Copy run ID' })).toBeInTheDocument();
+    expect(screen.getByText('synthetic-sequences-v1 · v2')).toBeInTheDocument();
+    expect(screen.getByText('p1')).toBeInTheDocument();
+    expect(screen.getByText('s1')).toBeInTheDocument();
+    expect(screen.getByText('synthetic · development')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Interpretation' })).toBeInTheDocument();
+    expect(screen.getByText('Dec 1, 2026').closest('time')).toHaveAttribute(
+      'dateTime',
+      '2026-12-01T00:00:00Z',
+    );
     expect(screen.getByText('V9 synthetic data only')).toBeInTheDocument();
     const caseLink = screen.getByRole('link', { name: /deadline-change/ });
     expect(caseLink).toHaveAttribute('href', expect.stringContaining(`run=${id}`));
     expect(caseLink).toHaveTextContent('90.0% 9/10');
     expect(caseLink).toHaveTextContent('Precision (2 of 3 documents)');
     expect(caseLink).not.toHaveTextContent('100.0% 6/6');
+  });
+  it('preserves caveat order and verbatim limitation text', async () => {
+    renderApp('/evaluations/extraction', 'extraction', { caveatOrder: true });
+    await screen.findByRole('heading', { name: 'Method comparison' });
+    const caveats = screen.getByRole('heading', { name: 'Interpretation' }).parentElement!;
+    const visibleNotes = Array.from(caveats.querySelectorAll('p')).map((note) => note.textContent);
+    expect(visibleNotes).toEqual([
+      'Scripted fake provider: validates the pipeline, not model quality',
+      'Quotes redacted for 3 records; rescoring unavailable',
+      'Run status: Partial',
+      'First limitation: keep this wording.',
+      'Second limitation, unchanged.',
+    ]);
+  });
+  it('shows unknown scope labels and a truthful empty scope, and omits empty interpretation', async () => {
+    renderApp('/evaluations/extraction', 'extraction', { unknownScope: true });
+    await screen.findByRole('heading', { name: 'Method comparison' });
+    expect(screen.getByText('Cohort unknown · Split unknown')).toBeInTheDocument();
+
+    cleanup();
+    renderApp('/evaluations/extraction', 'extraction', {
+      noCases: true,
+      quietCompletedRun: true,
+    });
+    await screen.findByText('No cases recorded');
+    expect(screen.queryByRole('heading', { name: 'Interpretation' })).not.toBeInTheDocument();
   });
   it('shows end-to-end methods and the oracle upper-bound label', async () => {
     renderApp('/evaluations/end-to-end', 'end_to_end');

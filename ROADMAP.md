@@ -187,6 +187,15 @@ Empirical evaluation depends on three open gates: human-reviewed annotation of r
 
 The real-world extraction comparison is part of Extraction Strategy and is assessed separately from the End-to-End comparison. It requires extraction instructions aligned with the approved annotation scope. Empirical evaluation does not block subsequent phases.
 
+### Evaluations Workspace Refinement
+
+A presentation-only refinement of the Phase 9 Evaluations workspace, part of the product UI/UX refinement initiative. It keeps stored scoring outcomes authoritative, every caveat visible, and the distinct undefined, not-applicable, unavailable, and zero states; API contracts are unchanged. Conventions are recorded in [DESIGN.md](DESIGN.md#evaluations).
+
+- [x] Present the selected run's identity, dataset, protocol, scoring, and scope as a labelled run context with grouped interpretation caveats
+- [ ] Improve method comparison readability: aligned cohort tables, clearer view controls, and secondary fractions and sample counts
+- [ ] Make case results scannable with a compact per-method status and headline-metric grid
+- [ ] Validate responsive layouts, keyboard navigation, focus, and accessible names in a browser
+
 ### Phase 10 — Release
 
 - [ ] Document architecture and engineering decisions
