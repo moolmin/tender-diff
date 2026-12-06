@@ -261,6 +261,7 @@ function renderApp(
     noCases?: boolean;
     unknownScope?: boolean;
     longCohortSplit?: boolean;
+    multipleRuns?: boolean;
     quietCompletedRun?: boolean;
     caveatOrder?: boolean;
     limitationsOnly?: boolean;
@@ -272,6 +273,20 @@ function renderApp(
 ) {
   const summary = runSummary(selectedMode, options.status ?? 'partial');
   const data = detail(selectedMode, options.status ?? 'partial');
+  const alternateId = '55555555-5555-4555-8555-555555555555';
+  const alternateSummary = {
+    ...summary,
+    id: alternateId,
+    status: 'failed',
+    provider_kind: 'native',
+    created_at: '2026-11-30T12:30:00Z',
+  };
+  const alternateData = {
+    ...data,
+    id: alternateId,
+    status: 'failed',
+    provider_kind: 'native',
+  };
   if (options.structuredCaseSummaries && selectedMode === 'end_to_end') {
     const methods = data.cases[0]!.methods as unknown as RunMethod[];
     methods[0]!.metrics['operations.f1'] = 'not_applicable';
@@ -736,7 +751,13 @@ function renderApp(
   const fetchMock = vi.fn((input: RequestInfo | URL) => {
     const url = String(input);
     if (url.includes('/runs?mode='))
-      return Promise.resolve(Response.json({ runs: options.empty ? [] : [summary] }));
+      return Promise.resolve(
+        Response.json({
+          runs: options.empty ? [] : [summary, ...(options.multipleRuns ? [alternateSummary] : [])],
+        }),
+      );
+    if (url.endsWith(`/runs/${alternateId}`))
+      return Promise.resolve(Response.json({ run: alternateData }));
     if (url.endsWith(`/runs/${id}`)) return Promise.resolve(Response.json({ run: data }));
     if (url.endsWith(`/runs/${id}/export`))
       return Promise.resolve(options.exportResponse ?? new Response('{}', { status: 503 }));
@@ -986,7 +1007,7 @@ describe('Evaluations workspace', () => {
     for (const table of screen.getAllByRole('table')) {
       expect(table).toHaveClass('table-fixed');
       expect(table.querySelector('colgroup col')).toHaveClass('w-52');
-      expect(table.querySelector('colgroup col[span]')).toHaveClass('w-48');
+      expect(table.querySelector('colgroup col[span]')).not.toHaveClass('w-48');
     }
     expect(screen.queryByText('No baseline counterpart')).not.toBeInTheDocument();
     expect(screen.queryByText('tenderdiff_policy_reviewer')).not.toBeInTheDocument();
@@ -1270,5 +1291,24 @@ describe('Evaluations workspace', () => {
     renderApp('/evaluations/extraction');
     const nav = await screen.findByRole('link', { name: 'Evaluations' });
     await waitFor(() => expect(nav).toHaveAttribute('aria-current', 'page'));
+  });
+  it('updates the run query and selector value when another run is selected', async () => {
+    const { router } = renderApp('/evaluations/extraction', 'extraction', { multipleRuns: true });
+    await screen.findByRole('heading', { name: 'Method comparison' });
+    const trigger = screen.getByRole('combobox', { name: 'Experiment run' });
+    fireEvent.click(trigger);
+    fireEvent.click(
+      await screen.findByRole('option', { name: /55555555-5555-4555-8555-555555555555/ }),
+    );
+
+    await waitFor(() =>
+      expect(router.state.location.search).toMatchObject({
+        run: '55555555-5555-4555-8555-555555555555',
+      }),
+    );
+    await waitFor(() => expect(trigger).toHaveTextContent('55555555'));
+    expect(trigger).toHaveTextContent('Failed');
+    expect(trigger).toHaveTextContent('Nov 30, 2026, 12:30 UTC');
+    expect(trigger).toHaveTextContent('Native');
   });
 });
