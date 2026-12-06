@@ -49,3 +49,9 @@ export async function apiFetchWithStatus<T>(
 export async function apiFetch<T>(path: string, init: RequestInit = {}): Promise<T> {
   return (await apiFetchWithStatus<T>(path, init)).data;
 }
+
+export const tenderPath = (tenderId: string) => `/api/tenders/${encodeURIComponent(tenderId)}`;
+
+// List endpoints are offset-paginated with limit=100; a short page means the last page.
+export const nextPageOffset = (lastPage: unknown[], _pages: unknown, offset: number) =>
+  lastPage.length === 100 ? offset + 100 : undefined;

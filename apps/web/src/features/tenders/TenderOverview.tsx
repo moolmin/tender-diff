@@ -8,10 +8,11 @@ import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import { documentKeys, listDocuments } from '@/features/documents/api';
 import type { DocumentResponse } from '@/features/documents/types';
+import { isPlaced } from '@/features/documents/utils';
 import { getHistory } from '@/features/state/api';
 import { getCoverage, getIssues, getState, reviewKeys } from '@/features/review/api';
 import { reviewSearch } from '@/features/review/presentation';
-import { ApiError } from '@/lib/api/client';
+import { ApiError, nextPageOffset } from '@/lib/api/client';
 import { useTender } from './api';
 
 export function TenderOverview({ tenderId }: { tenderId: string }) {
@@ -36,7 +37,7 @@ export function TenderOverview({ tenderId }: { tenderId: string }) {
     queryKey: documentKeys.list(tenderId),
     initialPageParam: 0,
     queryFn: ({ pageParam }) => listDocuments(tenderId, pageParam),
-    getNextPageParam: (page, _pages, offset) => (page.length === 100 ? offset + 100 : undefined),
+    getNextPageParam: nextPageOffset,
   });
   const rows = documents.data?.pages[0] ?? [];
   const originals = rows.filter((item) => item.kind === 'original');
@@ -406,10 +407,6 @@ function NextStep({
       </Link>
     </li>
   );
-}
-
-function isPlaced(document: DocumentResponse) {
-  return document.kind === 'original' || document.amendment_order !== null;
 }
 
 // Same tree as the Documents list: amendments one level under the original, joined by an

@@ -22,7 +22,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { documentKeys, listDocuments } from '@/features/documents/api';
 import { PersistedEvidence } from '@/features/state/PersistedEvidence';
 import { getHistory } from '@/features/state/api';
-import { ApiError } from '@/lib/api/client';
+import { ApiError, nextPageOffset } from '@/lib/api/client';
 import { getState, reviewKeys } from '@/features/review/api';
 import { ReviewLink } from '@/features/review/presentation';
 import { cn } from '@/lib/utils';
@@ -82,8 +82,7 @@ export function ComparisonWorkspace({
     queryKey: documentKeys.list(tenderId),
     initialPageParam: 0,
     queryFn: ({ pageParam }) => listDocuments(tenderId, pageParam),
-    getNextPageParam: (lastPage, _pages, offset) =>
-      lastPage.length === 100 ? offset + 100 : undefined,
+    getNextPageParam: nextPageOffset,
     enabled: view === 'analysis',
   });
   const amendments = (docs.data?.pages.flat() ?? []).filter((d) => d.kind === 'amendment');

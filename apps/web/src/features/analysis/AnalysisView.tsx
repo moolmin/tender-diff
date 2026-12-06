@@ -5,6 +5,7 @@ import { documentKeys, listExtractionRuns } from '@/features/documents/api';
 import { ChevronRight, FileSearch, ListChecks } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Note } from '@/components/workspace';
+import { nextPageOffset } from '@/lib/api/client';
 import { cn } from '@/lib/utils';
 import { ChangeOperation } from './ChangesView';
 import { Checkbox } from '@/components/ui/checkbox';
@@ -428,7 +429,7 @@ function ProposalRunSelector({
     queryKey: documentKeys.extractionRuns(document.id),
     initialPageParam: 0,
     queryFn: ({ pageParam }) => listExtractionRuns(document.id, pageParam),
-    getNextPageParam: (page, _pages, offset) => (page.length === 100 ? offset + 100 : undefined),
+    getNextPageParam: nextPageOffset,
   });
   const rows = runs.data?.pages.flat() ?? [];
   return (

@@ -1,10 +1,8 @@
-import { ApiError, apiFetch } from '@/lib/api/client';
+import { ApiError, apiFetch, tenderPath } from '@/lib/api/client';
+import { isRecord as obj } from '@/lib/utils';
 import type { Analysis } from './types';
 
-const base = (t: string) => `/api/tenders/${encodeURIComponent(t)}`;
 export const analysisKeys = { prefix: (t: string) => ['tenders', t, 'analysis'] as const };
-const obj = (x: unknown): x is Record<string, unknown> =>
-  !!x && typeof x === 'object' && !Array.isArray(x);
 const strings = (x: unknown) => Array.isArray(x) && x.every((item) => typeof item === 'string');
 const coverage = (x: unknown) =>
   obj(x) && ['complete', 'incomplete', 'unknown'].includes(String(x.status)) && strings(x.reasons);
@@ -90,7 +88,7 @@ export async function analyze(
   to: string,
   runs: string[],
 ): Promise<Analysis> {
-  const x: unknown = await apiFetch(`${base(t)}/analysis`, {
+  const x: unknown = await apiFetch(`${tenderPath(t)}/analysis`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({

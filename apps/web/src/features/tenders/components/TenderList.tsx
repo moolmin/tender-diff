@@ -25,7 +25,8 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
-import { EmptyState, formatDate } from '@/components/workspace';
+import { EmptyState } from '@/components/workspace';
+import { formatDate } from '@/lib/format';
 import { cn } from '@/lib/utils';
 import type { TenderListItem, TenderStage } from '../types';
 

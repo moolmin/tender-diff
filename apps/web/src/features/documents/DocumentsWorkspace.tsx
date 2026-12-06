@@ -1,10 +1,4 @@
-import {
-  useInfiniteQuery,
-  useMutation,
-  useIsMutating,
-  useQuery,
-  useQueryClient,
-} from '@tanstack/react-query';
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from '@tanstack/react-router';
 import { useRef, useState, type FormEvent } from 'react';
 import {
@@ -16,7 +10,7 @@ import {
   FileText,
   Upload,
 } from 'lucide-react';
-import { ApiError } from '@/lib/api/client';
+import { ApiError, nextPageOffset } from '@/lib/api/client';
 import { Button } from '@/components/ui/button';
 import { Calendar } from '@/components/ui/calendar';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
@@ -53,7 +47,9 @@ import {
   runExtraction,
   runParsing,
   WorkspaceBusyError,
+  useWorkspaceBusy,
 } from './api';
+import { isPlaced } from './utils';
 import type {
   Candidate,
   DocumentResponse,
@@ -114,10 +110,6 @@ function errorMessage(error: unknown, action: string) {
     : 'The request was interrupted; the outcome is unknown.';
 }
 
-function useWorkspaceBusy(tenderId: string) {
-  return useIsMutating({ mutationKey: documentKeys.operation(tenderId) }) > 0;
-}
-
 export function DocumentsWorkspace({
   tenderId,
   documentId,
@@ -131,8 +123,7 @@ export function DocumentsWorkspace({
     queryKey: documentKeys.list(tenderId),
     initialPageParam: 0,
     queryFn: ({ pageParam }) => listDocuments(tenderId, pageParam),
-    getNextPageParam: (lastPage, _pages, offset) =>
-      lastPage.length === 100 ? offset + 100 : undefined,
+    getNextPageParam: nextPageOffset,
   });
   const workspaceBusy = useWorkspaceBusy(tenderId);
   const [notice, setNotice] = useState('');
@@ -611,10 +602,6 @@ function formatBytes(bytes: number) {
   return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
 }
 
-function isPlaced(document: DocumentResponse) {
-  return document.kind === 'original' || document.amendment_order !== null;
-}
-
 function documentLabel(document: DocumentResponse) {
   if (document.kind === 'original') return 'Original';
   return document.amendment_order === null
@@ -645,15 +632,13 @@ function DocumentDetail({
     queryKey: documentKeys.parseRuns(document.id),
     initialPageParam: 0,
     queryFn: ({ pageParam }) => listParseRuns(document.id, pageParam),
-    getNextPageParam: (lastPage, _pages, offset) =>
-      lastPage.length === 100 ? offset + 100 : undefined,
+    getNextPageParam: nextPageOffset,
   });
   const extractionRuns = useInfiniteQuery({
     queryKey: documentKeys.extractionRuns(document.id),
     initialPageParam: 0,
     queryFn: ({ pageParam }) => listExtractionRuns(document.id, pageParam),
-    getNextPageParam: (lastPage, _pages, offset) =>
-      lastPage.length === 100 ? offset + 100 : undefined,
+    getNextPageParam: nextPageOffset,
   });
   const artifact = useQuery<ExtractionArtifact>({
     queryKey: documentKeys.artifact(selectedRun),

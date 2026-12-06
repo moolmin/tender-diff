@@ -1,10 +1,11 @@
 import { createFileRoute } from '@tanstack/react-router';
+import { optionalString } from '@/lib/search-params';
 import { CurrentStateWorkspace } from '@/features/state/CurrentStateWorkspace';
 
 function validateSearch(search: Record<string, unknown>) {
   return {
-    revision: typeof search.revision === 'string' ? search.revision : undefined,
-    item: typeof search.item === 'string' ? search.item : undefined,
+    revision: optionalString(search.revision),
+    item: optionalString(search.item),
   };
 }
 

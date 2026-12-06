@@ -1,14 +1,8 @@
-import {
-  useInfiniteQuery,
-  useMutation,
-  useIsMutating,
-  useQuery,
-  useQueryClient,
-} from '@tanstack/react-query';
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from '@tanstack/react-router';
 import { useRef, useState } from 'react';
 import { FileSearch, FileText } from 'lucide-react';
-import { ApiError } from '@/lib/api/client';
+import { ApiError, nextPageOffset } from '@/lib/api/client';
 import { Button } from '@/components/ui/button';
 import { Label } from '@/components/ui/label';
 import {
@@ -36,6 +30,7 @@ import {
   listParseRuns,
   loadExtractionArtifact,
   WorkspaceBusyError,
+  useWorkspaceBusy,
 } from '@/features/documents/api';
 import type { Candidate, ExtractionArtifact, Proposal } from '@/features/documents/types';
 import { DecisionForm, ReviewSections } from '@/features/review/ReviewSections';
@@ -125,15 +120,14 @@ const inputsPath = (inputs: VerificationInputs) =>
 export function VerificationWorkspace({ tenderId, search }: { tenderId: string; search: Search }) {
   const navigate = useNavigate({ from: '/tenders/$tenderId/review' });
   const client = useQueryClient();
-  const busy = useIsMutating({ mutationKey: operationKey(tenderId) }) > 0;
+  const busy = useWorkspaceBusy(tenderId);
   const [actionMessage, setActionMessage] = useState('');
   const [trigger, setTrigger] = useState<HTMLElement | null>(null);
   const documentsQuery = useInfiniteQuery({
     queryKey: documentKeys.list(tenderId),
     initialPageParam: 0,
     queryFn: ({ pageParam }) => listDocuments(tenderId, pageParam),
-    getNextPageParam: (lastPage, _pages, offset) =>
-      lastPage.length === 100 ? offset + 100 : undefined,
+    getNextPageParam: nextPageOffset,
   });
   const documents = documentsQuery.data?.pages.flat() ?? [];
   const document = documents.find((item) => item.id === search.document);
@@ -141,16 +135,14 @@ export function VerificationWorkspace({ tenderId, search }: { tenderId: string; 
     queryKey: documentKeys.parseRuns(document?.id ?? ''),
     initialPageParam: 0,
     queryFn: ({ pageParam }) => listParseRuns(document!.id, pageParam),
-    getNextPageParam: (lastPage, _pages, offset) =>
-      lastPage.length === 100 ? offset + 100 : undefined,
+    getNextPageParam: nextPageOffset,
     enabled: !!document,
   });
   const extractionQuery = useInfiniteQuery({
     queryKey: documentKeys.extractionRuns(document?.id ?? ''),
     initialPageParam: 0,
     queryFn: ({ pageParam }) => listExtractionRuns(document!.id, pageParam),
-    getNextPageParam: (lastPage, _pages, offset) =>
-      lastPage.length === 100 ? offset + 100 : undefined,
+    getNextPageParam: nextPageOffset,
     enabled: !!document,
   });
   const parseRuns = (parseQuery.data?.pages.flat() ?? []).filter(
@@ -165,8 +157,7 @@ export function VerificationWorkspace({ tenderId, search }: { tenderId: string; 
     queryKey: verificationKeys.history(tenderId, selectedRun?.id ?? ''),
     initialPageParam: 0,
     queryFn: ({ pageParam }) => listExecutions(tenderId, selectedRun!.id, pageParam),
-    getNextPageParam: (lastPage, _pages, lastPageParam) =>
-      lastPage.length === 100 ? lastPageParam + 100 : undefined,
+    getNextPageParam: nextPageOffset,
     enabled: !!selectedRun,
   });
   const historyRows = history.data?.pages.flat() ?? [];

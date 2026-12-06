@@ -19,7 +19,8 @@ import {
 } from '@/components/ui/select';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
-import { CopyButton, EmptyState, Identifier, formatDate } from '@/components/workspace';
+import { CopyButton, EmptyState, Identifier } from '@/components/workspace';
+import { formatDate } from '@/lib/format';
 import { ApiError } from '@/lib/api/client';
 import { cn } from '@/lib/utils';
 import { useEvaluationRun, useEvaluationRuns } from './api';

@@ -1,9 +1,8 @@
-import { ApiError, apiFetch } from '@/lib/api/client';
+import { ApiError, apiFetch, tenderPath } from '@/lib/api/client';
+import { isRecord as record } from '@/lib/utils';
 import type { State } from '@/features/review/types';
 import type { DocumentResponse } from '@/features/documents/types';
 
-const base = (t: string) => `/api/tenders/${encodeURIComponent(t)}`;
-const record = (x: unknown): x is Record<string, unknown> => !!x && typeof x === 'object';
 const value = (x: unknown) =>
   record(x) &&
   ((x.kind === 'boolean' && typeof x.value === 'boolean') ||
@@ -36,7 +35,7 @@ function invalid(): never {
   throw new ApiError(200, 'invalid_response', 'The response body is invalid.');
 }
 export async function getHistory(t: string) {
-  const data: unknown = await apiFetch(`${base(t)}/history`);
+  const data: unknown = await apiFetch(`${tenderPath(t)}/history`);
   if (!Array.isArray(data) || !data.every(isState)) invalid();
   return data;
 }
@@ -66,7 +65,7 @@ export async function getEvidence(
 ): Promise<{ evidence: EvidenceSpan[]; missing_ids: string[] }> {
   const results = await Promise.all(
     chunks(ids).map(async (group) => {
-      const data: unknown = await apiFetch(`${base(t)}/evidence?${idsQuery(group)}`);
+      const data: unknown = await apiFetch(`${tenderPath(t)}/evidence?${idsQuery(group)}`);
       if (!record(data) || !Array.isArray(data.evidence) || !Array.isArray(data.missing_ids))
         invalid();
       return data as { evidence: EvidenceSpan[]; missing_ids: string[] };
@@ -125,7 +124,7 @@ export async function getEvidenceExcerpts(
   // Sequential on purpose: excerpts share the processing capacity gate (default 1 slot),
   // so parallel chunks would be refused with 503 processing_capacity_exhausted.
   for (const group of chunks(ids)) {
-    const data: unknown = await apiFetch(`${base(t)}/evidence/excerpts?${idsQuery(group)}`);
+    const data: unknown = await apiFetch(`${tenderPath(t)}/evidence/excerpts?${idsQuery(group)}`);
     if (
       !record(data) ||
       !Array.isArray(data.items) ||

@@ -1,5 +1,5 @@
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { apiFetch } from '@/lib/api/client';
+import { apiFetch, nextPageOffset, tenderPath } from '@/lib/api/client';
 import type { CreateTenderInput, Tender, TenderListItem } from './types';
 import { ApiError } from '@/lib/api/client';
 
@@ -11,7 +11,7 @@ export const tenderKeys = {
 
 export const listTenders = (offset = 0) =>
   apiFetch<TenderListItem[]>(`/api/tenders?limit=100&offset=${offset}`);
-export const getTender = (id: string) => apiFetch<Tender>(`/api/tenders/${encodeURIComponent(id)}`);
+export const getTender = (id: string) => apiFetch<Tender>(tenderPath(id));
 export const createTender = (input: CreateTenderInput) =>
   apiFetch<Tender>('/api/tenders', {
     method: 'POST',
@@ -24,7 +24,7 @@ export function useTenders() {
     queryKey: tenderKeys.list(),
     queryFn: ({ pageParam }) => listTenders(pageParam),
     initialPageParam: 0,
-    getNextPageParam: (page, pages) => (page.length === 100 ? pages.length * 100 : undefined),
+    getNextPageParam: nextPageOffset,
   });
 }
 

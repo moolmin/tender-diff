@@ -1,10 +1,11 @@
 import { createFileRoute } from '@tanstack/react-router';
+import { optionalString } from '@/lib/search-params';
 import { ComparisonWorkspace } from '@/features/analysis/ComparisonWorkspace';
 function validateSearch(search: Record<string, unknown>) {
   return {
-    from: typeof search.from === 'string' ? search.from : undefined,
-    to: typeof search.to === 'string' ? search.to : undefined,
-    inspect: typeof search.inspect === 'string' ? search.inspect : undefined,
+    from: optionalString(search.from),
+    to: optionalString(search.to),
+    inspect: optionalString(search.inspect),
   };
 }
 export const Route = createFileRoute('/tenders/$tenderId/changes')({

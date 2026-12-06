@@ -6,7 +6,8 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { Button } from '@/components/ui/button';
 import { useTender } from '@/features/tenders/api';
 import { ApiError } from '@/lib/api/client';
-import { CopyButton, formatDate, Identifier, TintedIcon } from '@/components/workspace';
+import { CopyButton, Identifier, TintedIcon } from '@/components/workspace';
+import { formatDate } from '@/lib/format';
 import { cn } from '@/lib/utils';
 
 const tabs = [
