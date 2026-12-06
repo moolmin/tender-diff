@@ -127,7 +127,7 @@ export function TenderOverview({ tenderId }: { tenderId: string }) {
                 </div>
               )
             ) : (
-              <dl className="divide-y divide-border-subtle rounded-lg border bg-card text-sm">
+              <dl className="divide-y divide-border-subtle rounded-lg border bg-card text-sm shadow-panel">
                 <Property label="Revision">
                   <span className="font-medium">v{state.data.version}</span>
                   <span className="text-muted-foreground">
@@ -206,7 +206,7 @@ export function TenderOverview({ tenderId }: { tenderId: string }) {
                     No documents registered.
                   </p>
                 ) : (
-                  <ol className="rounded-lg border bg-card py-1">
+                  <ol className="rounded-lg border bg-card py-1 shadow-panel">
                     {rows.slice(0, 5).map((item, index, shown) => (
                       <DocumentRow
                         key={item.id}
@@ -375,7 +375,7 @@ function NextStep({
         params={{ tenderId }}
         search={search as never}
         className={cn(
-          'group flex min-h-11 items-center justify-between gap-3 rounded-lg border bg-card px-3 py-2 text-sm font-medium',
+          'group flex min-h-11 items-center justify-between gap-3 rounded-lg border bg-card px-3 py-2 text-sm font-medium shadow-panel',
           'transition-colors hover:bg-surface-hover',
           'focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none',
         )}

@@ -180,7 +180,7 @@ export function ChangesView({
                       tabIndex={-1}
                       aria-labelledby={`${cardId(e.change_id)}-title`}
                       className={cn(
-                        'scroll-mt-4 overflow-hidden rounded-lg border bg-card',
+                        'scroll-mt-4 overflow-hidden rounded-lg border bg-card shadow-panel',
                         'focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none',
                       )}
                     >

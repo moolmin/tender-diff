@@ -246,7 +246,7 @@ export function DocumentsWorkspace({
             Register an original PDF or an amendment to begin this tender’s document history.
           </EmptyState>
         ) : (
-          <div className="mt-3 overflow-x-auto rounded-lg border bg-card">
+          <div className="mt-3 overflow-x-auto rounded-lg border bg-card shadow-panel">
             <table className="w-full min-w-175 text-left text-sm">
               <thead>
                 <tr>

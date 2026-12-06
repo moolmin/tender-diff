@@ -296,7 +296,7 @@ export function EvaluationsModePage({ mode }: { mode: Mode }) {
             <>
               <section
                 aria-labelledby="run-context-heading"
-                className="mb-5 rounded-lg border bg-card p-4"
+                className="mb-5 rounded-lg border bg-card p-4 shadow-panel"
               >
                 <h2 id="run-context-heading" className="mb-3 font-semibold">
                   Run context

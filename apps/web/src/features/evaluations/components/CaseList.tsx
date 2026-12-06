@@ -97,9 +97,14 @@ function MetricResult({ metric }: { metric: HeadlineMetric }) {
   return (
     <span className="block min-w-0">
       {metric.label && <span className="text-muted-foreground">{metric.label} </span>}
-      <span className="font-medium tabular-nums">{metric.value}</span>
+      <span className="text-sm font-medium tabular-nums @md:text-xs">{metric.value}</span>
       {metric.fraction && <span className="text-muted-foreground"> {metric.fraction}</span>}
-      {metric.context && <span className="text-muted-foreground"> · {metric.context}</span>}
+      {metric.context && (
+        <span className="block text-muted-foreground @md:inline">
+          <span className="hidden @md:inline"> · </span>
+          {metric.context}
+        </span>
+      )}
     </span>
   );
 }
@@ -137,10 +142,10 @@ export function CaseList({ run, mode }: { run: RunDetail; mode: Mode }) {
               }}
               search={{ run: run.id }}
               className={cn(
-                'group grid grid-cols-[minmax(0,1fr)_1rem] items-center gap-x-4 px-3 py-3',
+                'group grid grid-cols-1 items-center gap-x-4 px-3 py-3',
                 'transition-colors hover:bg-surface-hover/60 focus-visible:bg-surface-hover/60',
                 'focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none focus-visible:ring-inset',
-                '@3xl:grid-cols-[minmax(10rem,1fr)_minmax(0,3fr)_1rem]',
+                'md:grid-cols-[minmax(0,1fr)_1rem] @3xl:grid-cols-[minmax(10rem,1fr)_minmax(0,3fr)_1rem]',
               )}
             >
               <span className="min-w-0">
@@ -149,13 +154,13 @@ export function CaseList({ run, mode }: { run: RunDetail; mode: Mode }) {
                   {item.cohort ?? 'Cohort unknown'} / {item.split ?? 'Split unknown'}
                 </span>
               </span>
-              <span className="col-span-2 mt-2 flex min-w-0 flex-col gap-1 @3xl:col-span-1 @3xl:mt-0">
+              <span className="mt-3 flex min-w-0 flex-col gap-2 md:col-span-2 @md:gap-1.5 @3xl:col-span-1 @3xl:mt-0">
                 {grouped(item.methods, mode).map((method) => (
                   <span
                     key={method.key}
                     className={cn(
-                      'grid min-w-0 grid-cols-[minmax(0,1fr)_7.5rem] items-start gap-x-2 text-xs',
-                      '@md:grid-cols-[minmax(0,1fr)_7.5rem_minmax(0,1.5fr)]',
+                      'flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 rounded-md bg-muted/50 px-2.5 py-2 text-xs',
+                      '@md:grid @md:grid-cols-[minmax(0,1fr)_7.5rem_minmax(0,1.5fr)] @md:items-start @md:gap-x-2 @md:rounded-none @md:bg-transparent @md:p-0',
                     )}
                   >
                     <span
@@ -164,7 +169,7 @@ export function CaseList({ run, mode }: { run: RunDetail; mode: Mode }) {
                       {method.label}
                     </span>
                     <Status value={method.status} />
-                    <span className="col-span-2 min-w-0 @md:col-span-1">
+                    <span className="w-full min-w-0 @md:col-span-1 @md:w-auto">
                       <MetricResult metric={method.metric} />
                     </span>
                   </span>
@@ -174,7 +179,7 @@ export function CaseList({ run, mode }: { run: RunDetail; mode: Mode }) {
                 aria-hidden="true"
                 strokeWidth={1.75}
                 className={cn(
-                  'col-start-2 row-start-1 size-4 text-muted-foreground/50',
+                  'col-start-2 row-start-1 hidden size-4 text-muted-foreground/50 md:block',
                   'transition-[color,translate] group-hover:translate-x-0.5 group-hover:text-foreground-secondary',
                   'motion-reduce:transition-none motion-reduce:group-hover:translate-x-0',
                   '@3xl:col-start-3',
@@ -205,9 +210,22 @@ function Status({ value }: { value: string }) {
         unavailable: CircleDashed,
       } as Record<string, typeof CircleHelp>
     )[value] ?? CircleHelp;
+  const tone =
+    {
+      completed: 'border-status-connected/20 bg-status-connected/8 text-status-connected',
+      partial: 'border-status-pending/25 bg-status-pending/10 text-status-pending',
+      failed: 'border-status-unavailable/25 bg-status-unavailable/8 text-status-unavailable',
+      unavailable: 'border-border bg-muted text-status-unknown',
+    }[value] ?? 'border-border bg-muted text-status-unknown';
   return (
-    <span className="inline-flex w-max min-w-max flex-nowrap items-center gap-1 whitespace-nowrap">
-      <Icon aria-hidden="true" className="size-3.5 shrink-0" />
+    <span
+      className={cn(
+        'inline-flex w-max min-w-max flex-nowrap items-center gap-1.5 whitespace-nowrap',
+        'rounded-md border px-2 py-0.5 font-medium',
+        tone,
+      )}
+    >
+      <Icon aria-hidden="true" className="size-3.5 shrink-0" strokeWidth={2.25} />
       {labels[value] ?? labels.unknown}
     </span>
   );

@@ -103,7 +103,7 @@ export function AnalysisView({
                 id={`finding-${f.finding_id}`}
                 key={f.finding_id}
                 aria-label={name ?? 'Unavailable'}
-                className="flex flex-col rounded-lg border bg-card p-4 target:bg-accent/60"
+                className="flex flex-col rounded-lg border bg-card p-4 shadow-panel target:bg-accent/60"
               >
                 <div className="flex items-center justify-between gap-3">
                   <ChangeOperation operation={f.operation} />

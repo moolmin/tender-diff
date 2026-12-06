@@ -447,7 +447,7 @@ export function VerificationWorkspace({ tenderId, search }: { tenderId: string; 
             </div>
           )}
           {historyRows.length > 0 && (
-            <div className="overflow-x-auto rounded-lg border bg-card">
+            <div className="overflow-x-auto rounded-lg border bg-card shadow-panel">
               <table className="w-full min-w-240 text-left text-sm">
                 <thead>
                   <tr>
