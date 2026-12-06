@@ -58,6 +58,8 @@ import {
   type Presentation,
 } from './status';
 
+const CURRENT_VERIFICATION_POLICY = 'source-match-and-bounded-semantics-v2';
+
 type Search = {
   document?: string;
   run?: string;
@@ -281,8 +283,13 @@ export function VerificationWorkspace({ tenderId, search }: { tenderId: string; 
         }
       : undefined;
   // ponytail: checks only loaded history pages; more than 100 executions may re-verify a clue.
+  // Old executions retain history, but only a current-policy result satisfies the verify clue count.
   const isVerified = (inputs: VerificationInputs) =>
-    historyRows.some((item) => sameInputs(item.verification.inputs, inputs));
+    historyRows.some(
+      (item) =>
+        sameInputs(item.verification.inputs, inputs) &&
+        item.verification.policy_version === CURRENT_VERIFICATION_POLICY,
+    );
   const unverified =
     artifact && document && selectedParse && selectedRun
       ? clueInputs(artifact, document, selectedRun, selectedParse).filter(
@@ -614,7 +621,7 @@ export function VerificationWorkspace({ tenderId, search }: { tenderId: string; 
               >
                 {progress
                   ? `Verifying ${progress.done + 1} of ${progress.total}…`
-                  : `Verify all unverified clues (${unverified.length})`}
+                  : `Verify ${unverified.length} clues (unverified or earlier policy)`}
               </Button>
             )}
             <Button
@@ -854,13 +861,19 @@ function ExecutionPanel({
           [
             'Source match',
             sourceMatchPresentation(v.source_match.status),
-            v.source_match.diagnostic,
+            v.source_match.method === 'exact'
+              ? 'Exact text match'
+              : v.source_match.method === 'whitespace_normalized'
+                ? 'Matched after whitespace normalization'
+                : v.source_match.diagnostic,
           ],
           ['Semantic', semanticPresentation(v.semantic.status), v.semantic.diagnostic],
           [
             'Acceptance policy',
             policyPresentation(execution.policy.status),
-            execution.policy.reason,
+            execution.policy.reason === 'source_matched_text_requires_human_judgment'
+              ? 'Source text found — correctness needs your judgment'
+              : execution.policy.reason,
           ],
         ].map(([label, presentation, diagnostic]) => (
           <div key={String(label)}>
@@ -994,9 +1007,16 @@ function EvidenceSheet({
             )}
             {unique && (
               <p>
-                The clue text was found exactly (exact-v1) once on page{' '}
-                {matchedLocation!.location.page} at code-point offsets{' '}
-                {matchedLocation!.location.start_offset}–{matchedLocation!.location.end_offset}.
+                {execution.verification.source_match.method === 'exact'
+                  ? 'The clue text was found exactly once on page '
+                  : execution.verification.source_match.method === 'whitespace_normalized'
+                    ? 'The clue text was found once on page '
+                    : 'The clue text was found exactly (exact-v1) once on page '}
+                {matchedLocation!.location.page}
+                {execution.verification.source_match.method === 'whitespace_normalized' &&
+                  ' after whitespace normalization (line breaks and repeated spaces only)'}{' '}
+                at code-point offsets {matchedLocation!.location.start_offset}–
+                {matchedLocation!.location.end_offset}.
               </p>
             )}
             {ambiguous && (

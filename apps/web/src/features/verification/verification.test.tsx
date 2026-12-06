@@ -76,8 +76,8 @@ function execution(overrides: Record<string, unknown> = {}) {
     id: executionId,
     tender_id: tenderId,
     verification: {
-      policy_version: 'source-match-v1',
-      implementation_version: 'impl',
+      policy_version: 'source-match-and-bounded-semantics-v2',
+      implementation_version: 'trusted-local-verification-v2',
       inputs: {
         extraction_run_id: runId,
         extraction_artifact_sha256: sha,
@@ -254,6 +254,32 @@ describe('Review verification (V1–V18)', () => {
     );
   });
 
+  it('V1 labels textual eligibility as requiring human judgment', async () => {
+    setup(`/tenders/${tenderId}/review?document=${docId}&run=${runId}&execution=${executionId}`, {
+      executions: [
+        execution({
+          verification: {
+            ...execution().verification,
+            source_match: {
+              ...execution().verification.source_match,
+              method: 'whitespace_normalized',
+            },
+          },
+          policy: {
+            status: 'eligible_for_human_decision',
+            reason: 'source_matched_text_requires_human_judgment',
+            verification_policy_version: 'human-review-readiness-v2',
+          },
+        }),
+      ],
+    });
+    expect(
+      await screen.findAllByText('Source text found — correctness needs your judgment'),
+    ).toHaveLength(1);
+    expect(screen.getByText('Unsupported diagnostic')).toBeInTheDocument();
+    expect(screen.getByText('Matched after whitespace normalization')).toBeInTheDocument();
+  });
+
   it('V2 labels a candidate with no executions as not verified', async () => {
     const user = userEvent.setup();
     setup(`/tenders/${tenderId}/review?document=${docId}&run=${runId}&parse=${parseId}`, {
@@ -264,11 +290,38 @@ describe('Review verification (V1–V18)', () => {
     expect(screen.queryByText('Verified')).not.toBeInTheDocument();
   });
 
-  it('F1 presents the model clue without reconstructing observed text', async () => {
+  it.each([
+    {
+      label: 'exact matches',
+      method: 'exact',
+      message: 'The clue text was found exactly once on page 1 at code-point offsets 1–6.',
+    },
+    {
+      label: 'whitespace-normalized matches',
+      method: 'whitespace_normalized',
+      message:
+        'The clue text was found once on page 1 after whitespace normalization (line breaks and repeated spaces only) at code-point offsets 1–6.',
+    },
+    {
+      label: 'legacy matches without a method',
+      method: undefined,
+      message:
+        'The clue text was found exactly (exact-v1) once on page 1 at code-point offsets 1–6.',
+    },
+  ])('F1 presents the source-match wording for $label', async ({ method, message }) => {
     const user = userEvent.setup();
+    const verified = execution({
+      verification: {
+        ...execution().verification,
+        source_match: {
+          ...execution().verification.source_match,
+          ...(method ? { method } : {}),
+        },
+      },
+    });
     setup(
       `/tenders/${tenderId}/review?document=${docId}&run=${runId}&parse=${parseId}&execution=${executionId}`,
-      { executions: [execution()] },
+      { executions: [verified] },
     );
     await user.click(await screen.findByRole('button', { name: 'Load candidates' }));
     await user.click(
@@ -279,11 +332,7 @@ describe('Review verification (V1–V18)', () => {
           .closest('tr')!,
       ).getByRole('button', { name: 'Inspect evidence' }),
     );
-    expect(
-      await screen.findByText(
-        'The clue text was found exactly (exact-v1) once on page 1 at code-point offsets 1–6.',
-      ),
-    ).toBeInTheDocument();
+    expect(await screen.findByText(message)).toBeInTheDocument();
     expect(
       (await screen.findAllByText(/Model-suggested clue \(not observed source text\)/))[0],
     ).toBeInTheDocument();
@@ -435,7 +484,9 @@ describe('Review verification (V1–V18)', () => {
       { artifact: { ...artifact, output: { ...artifact.output, metadata: [metadataCandidate] } } },
     );
     await user.click(await screen.findByRole('button', { name: 'Load candidates' }));
-    await user.click(screen.getByRole('button', { name: 'Verify all unverified clues (2)' }));
+    await user.click(
+      screen.getByRole('button', { name: 'Verify 2 clues (unverified or earlier policy)' }),
+    );
     expect(await screen.findByText(/2 verifications recorded/)).toBeInTheDocument();
     expect(
       calls

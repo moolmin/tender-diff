@@ -343,6 +343,33 @@ describe('original review and baseline acceptance scenarios', () => {
     expect(screen.getByRole('radio', { name: 'reject' })).toBeEnabled();
     expect(screen.getByRole('radio', { name: 'defer' })).toBeEnabled();
   });
+  it('R1 allows acceptance of v2 textual evidence only with the human judgment reason', () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => Response.json([])),
+    );
+    harness(
+      <DecisionForm
+        tenderId={tender}
+        execution={execution({
+          verification: {
+            ...execution().verification,
+            semantic: {
+              status: 'unsupported',
+              rule_id: null,
+              diagnostic: 'candidate_value_not_normalized',
+            },
+          },
+          policy: {
+            status: 'eligible_for_human_decision',
+            reason: 'source_matched_text_requires_human_judgment',
+            verification_policy_version: 'human-review-readiness-v2',
+          },
+        })}
+      />,
+    );
+    expect(screen.getByRole('radio', { name: 'accept' })).toBeEnabled();
+  });
   it('R2 rejects blank rationale without a request and associates the field error', async () => {
     const fetcher = vi.fn(async () => Response.json([]));
     vi.stubGlobal('fetch', fetcher);
