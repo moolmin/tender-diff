@@ -113,7 +113,7 @@ export function CaseList({ run, mode }: { run: RunDetail; mode: Mode }) {
       >
         <div className="grid grid-cols-[minmax(10rem,1fr)_minmax(0,3fr)_1rem] gap-x-4">
           <span />
-          <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,1.5fr)] gap-x-2">
+          <div className="grid grid-cols-[minmax(0,1fr)_7.5rem_minmax(0,1.5fr)] gap-x-2">
             <span>Method</span>
             <span>Status</span>
             <span>Headline result</span>
@@ -137,9 +137,9 @@ export function CaseList({ run, mode }: { run: RunDetail; mode: Mode }) {
               search={{ run: run.id }}
               className="grid grid-cols-[minmax(0,1fr)_1rem] gap-x-4 px-3 py-3 hover:bg-surface-hover focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none @3xl:grid-cols-[minmax(10rem,1fr)_minmax(0,3fr)_1rem]"
             >
-              <span className="col-span-2 min-w-0 @3xl:col-span-1">
+              <span className="min-w-0">
                 <span className="block font-medium break-words">{item.case_id}</span>
-                <span className="mt-1 inline-flex rounded-full bg-muted px-2 py-0.5 text-xs text-muted-foreground">
+                <span className="mt-1 block w-fit max-w-full rounded-full bg-muted px-2 py-0.5 text-xs wrap-anywhere text-muted-foreground">
                   {item.cohort ?? 'Cohort unknown'} / {item.split ?? 'Split unknown'}
                 </span>
               </span>
@@ -147,15 +147,17 @@ export function CaseList({ run, mode }: { run: RunDetail; mode: Mode }) {
                 {grouped(item.methods, mode).map((method) => (
                   <span
                     key={method.key}
-                    className="grid min-w-0 grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,1.5fr)] items-start gap-x-2 text-xs"
+                    className="grid min-w-0 grid-cols-[minmax(0,1fr)_7.5rem] items-start gap-x-2 text-xs @md:grid-cols-[minmax(0,1fr)_7.5rem_minmax(0,1.5fr)]"
                   >
                     <span
-                      className={`min-w-0 font-medium break-words ${methodLabelClass(method.id)}`}
+                      className={`min-w-0 font-medium break-normal ${methodLabelClass(method.id)}`}
                     >
                       {method.label}
                     </span>
                     <Status value={method.status} />
-                    <MetricResult metric={method.metric} />
+                    <span className="col-span-2 min-w-0 @md:col-span-1">
+                      <MetricResult metric={method.metric} />
+                    </span>
                   </span>
                 ))}
               </span>
@@ -189,7 +191,7 @@ function Status({ value }: { value: string }) {
       } as Record<string, typeof CircleHelp>
     )[value] ?? CircleHelp;
   return (
-    <span className="inline-flex min-w-0 flex-wrap items-center gap-1">
+    <span className="inline-flex w-max min-w-max flex-nowrap items-center gap-1 whitespace-nowrap">
       <Icon aria-hidden="true" className="size-3.5 shrink-0" />
       {labels[value] ?? labels.unknown}
     </span>

@@ -1,6 +1,6 @@
 /* eslint-disable @typescript-eslint/no-explicit-any -- Aggregate dictionaries retain API-defined dynamic keys. */
 import { useMemo, useState } from 'react';
-import { Check, ListFilter } from 'lucide-react';
+import { ListFilter } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { Note, SectionHeader } from '@/components/workspace';
@@ -258,30 +258,26 @@ function Comparison({ run, mode }: { run: RunDetail; mode: Mode }) {
                 type="button"
                 aria-pressed={view === 'scored'}
                 className={cn(
-                  'inline-flex items-center gap-1 rounded px-2 py-1 text-xs',
-                  view === 'scored' && 'bg-muted font-semibold',
+                  'rounded px-2 py-1 text-xs outline-none focus-visible:ring-2 focus-visible:ring-ring',
+                  view === 'scored'
+                    ? 'bg-accent font-semibold text-accent-foreground'
+                    : 'hover:bg-surface-hover',
                 )}
                 onClick={() => setViewMode('scored')}
               >
-                <Check
-                  aria-hidden="true"
-                  className={cn('size-3.5', view !== 'scored' && 'invisible')}
-                />
                 Scored
               </button>
               <button
                 type="button"
                 aria-pressed={view === 'all_cases'}
                 className={cn(
-                  'inline-flex items-center gap-1 rounded px-2 py-1 text-xs',
-                  view === 'all_cases' && 'bg-muted font-semibold',
+                  'rounded px-2 py-1 text-xs outline-none focus-visible:ring-2 focus-visible:ring-ring',
+                  view === 'all_cases'
+                    ? 'bg-accent font-semibold text-accent-foreground'
+                    : 'hover:bg-surface-hover',
                 )}
                 onClick={() => setViewMode('all_cases')}
               >
-                <Check
-                  aria-hidden="true"
-                  className={cn('size-3.5', view !== 'all_cases' && 'invisible')}
-                />
                 All cases
               </button>
             </div>
