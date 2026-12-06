@@ -177,7 +177,7 @@ export function EvaluationsModePage({ mode }: { mode: Mode }) {
         aria-label="Evaluation modes"
         className="mb-5 overflow-x-auto overscroll-x-contain border-b"
       >
-        <ul className="flex w-max min-w-full gap-1 px-1 py-1">
+        <ul className="flex w-max min-w-full gap-1">
           {modes.map((m) => (
             <li key={m.value}>
               <Link
@@ -186,6 +186,9 @@ export function EvaluationsModePage({ mode }: { mode: Mode }) {
                 search={{ run: undefined }}
                 activeOptions={{ exact: true, includeSearch: false }}
                 activeProps={{ 'aria-current': 'page' }}
+                onFocus={(event) =>
+                  event.currentTarget.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
+                }
                 className="relative inline-flex h-10 items-center px-2 text-sm whitespace-nowrap text-muted-foreground after:absolute after:inset-x-2 after:-bottom-px after:h-0.5 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none focus-visible:ring-inset aria-[current=page]:font-semibold aria-[current=page]:text-accent-foreground aria-[current=page]:after:bg-primary"
               >
                 {m.label}
