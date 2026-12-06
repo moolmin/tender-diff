@@ -1,5 +1,5 @@
 import { createRootRoute, Outlet } from '@tanstack/react-router';
-import { FileDiff, Files } from 'lucide-react';
+import { Files } from 'lucide-react';
 import { AppSidebar } from '@/components/layout/AppSidebar';
 import { SidebarInset, SidebarProvider, SidebarTrigger } from '@/components/ui/sidebar';
 
@@ -11,7 +11,7 @@ function RootLayout() {
         {/* There is no shell header; on mobile the closed navigation sheet still needs a trigger. */}
         <div className="flex h-12 items-center gap-1 px-2 md:hidden">
           <SidebarTrigger aria-label="Open navigation" />
-          <FileDiff aria-hidden="true" className="size-4 text-primary" />
+          <img src="/brand/mark.svg" alt="" className="size-6" />
           <span className="text-sm font-semibold tracking-tight">TenderDiff</span>
         </div>
         <div className="min-w-0 flex-1 px-4 pt-4 pb-8 sm:px-8 md:pt-10">
