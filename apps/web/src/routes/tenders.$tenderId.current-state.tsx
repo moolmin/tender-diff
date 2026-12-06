@@ -1,10 +1,12 @@
 import { createFileRoute } from '@tanstack/react-router';
+import { optionalString } from '@/lib/search-params';
 import { CurrentStateWorkspace } from '@/features/state/CurrentStateWorkspace';
+import { useDocumentTitle } from '@/hooks/useDocumentTitle';
 
 function validateSearch(search: Record<string, unknown>) {
   return {
-    revision: typeof search.revision === 'string' ? search.revision : undefined,
-    item: typeof search.item === 'string' ? search.item : undefined,
+    revision: optionalString(search.revision),
+    item: optionalString(search.item),
   };
 }
 
@@ -15,6 +17,7 @@ export const Route = createFileRoute('/tenders/$tenderId/current-state')({
 
 function CurrentStateRoute() {
   const { tenderId } = Route.useParams();
+  useDocumentTitle('Current state', tenderId);
   const { revision, item } = Route.useSearch();
   return <CurrentStateWorkspace tenderId={tenderId} revision={revision} itemId={item} />;
 }

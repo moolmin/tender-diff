@@ -1,4 +1,3 @@
-import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
 import { ArrowRight, CircleCheck, TriangleAlert } from 'lucide-react';
 import type { ReactNode } from 'react';
@@ -6,38 +5,21 @@ import { CopyButton, Identifier, LineageMarker, Note, SectionHeader } from '@/co
 import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
-import { documentKeys, listDocuments } from '@/features/documents/api';
+import { useDocuments } from '@/features/documents/api';
 import type { DocumentResponse } from '@/features/documents/types';
-import { getHistory } from '@/features/state/api';
-import { getCoverage, getIssues, getState, reviewKeys } from '@/features/review/api';
+import { isPlaced } from '@/features/documents/utils';
+import { useCoverage, useIssues, useStateHistory, useTenderState } from '@/features/review/api';
 import { reviewSearch } from '@/features/review/presentation';
 import { ApiError } from '@/lib/api/client';
 import { useTender } from './api';
 
 export function TenderOverview({ tenderId }: { tenderId: string }) {
   const tender = useTender(tenderId);
-  const state = useQuery({
-    queryKey: reviewKeys.state(tenderId),
-    queryFn: () => getState(tenderId),
-  });
-  const history = useQuery({
-    queryKey: reviewKeys.history(tenderId),
-    queryFn: () => getHistory(tenderId),
-  });
-  const issues = useQuery({
-    queryKey: reviewKeys.issues(tenderId),
-    queryFn: () => getIssues(tenderId),
-  });
-  const coverage = useQuery({
-    queryKey: reviewKeys.coverage(tenderId),
-    queryFn: () => getCoverage(tenderId),
-  });
-  const documents = useInfiniteQuery({
-    queryKey: documentKeys.list(tenderId),
-    initialPageParam: 0,
-    queryFn: ({ pageParam }) => listDocuments(tenderId, pageParam),
-    getNextPageParam: (page, _pages, offset) => (page.length === 100 ? offset + 100 : undefined),
-  });
+  const state = useTenderState(tenderId);
+  const history = useStateHistory(tenderId);
+  const issues = useIssues(tenderId);
+  const coverage = useCoverage(tenderId);
+  const documents = useDocuments(tenderId);
   const rows = documents.data?.pages[0] ?? [];
   const originals = rows.filter((item) => item.kind === 'original');
   const amendments = rows.filter((item) => item.kind === 'amendment');
@@ -145,7 +127,7 @@ export function TenderOverview({ tenderId }: { tenderId: string }) {
                 </div>
               )
             ) : (
-              <dl className="divide-y divide-border-subtle rounded-lg border bg-card text-sm">
+              <dl className="divide-y divide-border-subtle rounded-lg border bg-card text-sm shadow-panel">
                 <Property label="Revision">
                   <span className="font-medium">v{state.data.version}</span>
                   <span className="text-muted-foreground">
@@ -224,7 +206,7 @@ export function TenderOverview({ tenderId }: { tenderId: string }) {
                     No documents registered.
                   </p>
                 ) : (
-                  <ol className="rounded-lg border bg-card py-1">
+                  <ol className="rounded-lg border bg-card py-1 shadow-panel">
                     {rows.slice(0, 5).map((item, index, shown) => (
                       <DocumentRow
                         key={item.id}
@@ -315,7 +297,7 @@ export function TenderOverview({ tenderId }: { tenderId: string }) {
             ) : coverageSummary?.length ? (
               <ul className="mt-1 space-y-1 text-sm text-foreground-secondary">
                 {coverageSummary.map(({ status, reason, count }) => (
-                  <li key={`${status}:${reason}`} className="break-words">
+                  <li key={`${status}:${reason}`} className="wrap-break-word">
                     Coverage {status} for {count} {count === 1 ? 'document' : 'documents'} ·{' '}
                     {reason}
                   </li>
@@ -393,7 +375,7 @@ function NextStep({
         params={{ tenderId }}
         search={search as never}
         className={cn(
-          'group flex min-h-11 items-center justify-between gap-3 rounded-lg border bg-card px-3 py-2 text-sm font-medium',
+          'group flex min-h-11 items-center justify-between gap-3 rounded-lg border bg-card px-3 py-2 text-sm font-medium shadow-panel',
           'transition-colors hover:bg-surface-hover',
           'focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none',
         )}
@@ -406,10 +388,6 @@ function NextStep({
       </Link>
     </li>
   );
-}
-
-function isPlaced(document: DocumentResponse) {
-  return document.kind === 'original' || document.amendment_order !== null;
 }
 
 // Same tree as the Documents list: amendments one level under the original, joined by an

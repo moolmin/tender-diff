@@ -134,7 +134,7 @@ Build a persistent tender workspace over the trusted-local APIs. The backend rem
 
 ### Product Experience Refinement
 
-A visual and usability refinement of the completed Phase 8 workspace before Phase 9, following the approved direction recorded in [DESIGN.md](DESIGN.md): a flat headerless shell with a soft neutral sidebar beside a white workspace, back-and-breadcrumb navigation on detail pages, Pretendard typography, three text tiers, restrained control and overlay elevation, a record-ledger layout with a document lineage tree, and a visible but restrained purple for brand, primary actions, selection, and focus. It changes presentation, plus two additive list contracts for the Tenders list (an optional human-entered solicitation number and a derived workflow stage) and a read-only evidence excerpt endpoint for Changes; domain policy and Phase 8 integrity guarantees are unchanged.
+A visual and usability refinement of the completed Phase 8 workspace before Phase 9, following the direction recorded in [DESIGN.md](DESIGN.md): a flat headerless shell with a soft neutral sidebar beside a white workspace, back-and-breadcrumb navigation on detail pages, Pretendard typography, three text tiers, restrained panel and control elevation, a record-ledger layout with a document lineage tree, and a visible but restrained purple for brand, primary actions, selection, and focus. It changes presentation, plus two additive list contracts for the Tenders list (an optional human-entered solicitation number and a derived workflow stage) and a read-only evidence excerpt endpoint for Changes; domain policy and Phase 8 integrity guarantees are unchanged.
 
 - [x] Refine visual foundations: neutral surfaces, structural dividers, text tiers, elevation tokens, and 14px body text
 - [x] Adopt a flat workspace shell and refine navigation, breadcrumbs, and tender tabs
@@ -186,6 +186,15 @@ Empirical evaluation depends on three open gates: human-reviewed annotation of r
 - [ ] Compare native PDF extraction with parsed-document input on human-reviewed representative real-world procurement documents using comparable contracts, models, instructions, and metrics, recording per-case results and execution metadata (O1, O2, O3)
 
 The real-world extraction comparison is part of Extraction Strategy and is assessed separately from the End-to-End comparison. It requires extraction instructions aligned with the approved annotation scope. Empirical evaluation does not block subsequent phases.
+
+### Evaluations Workspace Refinement
+
+A presentation-only refinement of the Phase 9 Evaluations workspace, part of the product UI/UX refinement initiative. It keeps stored scoring outcomes authoritative, every caveat visible, and the distinct undefined, not-applicable, unavailable, and zero states; API contracts are unchanged. Conventions are recorded in [DESIGN.md](DESIGN.md#evaluations).
+
+- [x] Present the selected run's identity, dataset, protocol, scoring, and scope as a labelled run context with grouped interpretation caveats and a two-line run selector that shows execution time, status, and provider
+- [x] Improve method comparison readability: aligned cohort tables, clearer view controls, and secondary fractions and sample counts
+- [x] Make case results scannable with a compact per-method status and headline-metric grid
+- [x] Validate responsive layouts, keyboard navigation, focus, and accessible names in a browser
 
 ### Phase 10 — Release
 

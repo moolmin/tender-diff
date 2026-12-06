@@ -1,4 +1,5 @@
-import { ApiError, apiFetch, apiFetchWithStatus } from '@/lib/api/client';
+import { ApiError, apiFetch, apiFetchWithStatus, tenderPath } from '@/lib/api/client';
+import { isRecord } from '@/lib/utils';
 import type { DocumentResponse } from '@/features/documents/types';
 import type {
   AmendmentBlockers,
@@ -11,9 +12,6 @@ import type {
   StateReference,
 } from './types';
 
-const base = (t: string) => `/api/tenders/${encodeURIComponent(t)}`;
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  !!value && typeof value === 'object' && !Array.isArray(value);
 export const reconciliationKeys = {
   proposal: (t: string, e: string) =>
     ['tenders', t, 'executions', e, 'amendment-proposal'] as const,
@@ -27,15 +25,15 @@ export const reconciliationKeys = {
 };
 export const getProposal = (t: string, e: string) =>
   apiFetch<AmendmentProposal>(
-    `${base(t)}/verification-executions/${encodeURIComponent(e)}/amendment-proposal`,
+    `${tenderPath(t)}/verification-executions/${encodeURIComponent(e)}/amendment-proposal`,
   );
 export const getBlockers = (t: string, e: string) =>
   apiFetch<AmendmentBlockers>(
-    `${base(t)}/verification-executions/${encodeURIComponent(e)}/amendment-blockers`,
+    `${tenderPath(t)}/verification-executions/${encodeURIComponent(e)}/amendment-blockers`,
   );
 export async function getApplication(t: string, e: string): Promise<AmendmentApplication> {
   const value: unknown = await apiFetch<unknown>(
-    `${base(t)}/verification-executions/${encodeURIComponent(e)}/amendment-application`,
+    `${tenderPath(t)}/verification-executions/${encodeURIComponent(e)}/amendment-application`,
   );
   if (!validApplication(value))
     throw new ApiError(
@@ -85,7 +83,7 @@ export async function listAllDocuments(tenderId: string): Promise<DocumentRespon
   const all: DocumentResponse[] = [];
   for (let offset = 0; ; offset += 100) {
     const page = await apiFetch<DocumentResponse[]>(
-      `${base(tenderId)}/documents?limit=100&offset=${offset}`,
+      `${tenderPath(tenderId)}/documents?limit=100&offset=${offset}`,
     );
     all.push(...page);
     if (page.length < 100) return all;
@@ -95,7 +93,7 @@ export const resolveAmendment = (
   t: string,
   body: { prior_state: StateReference; source_document_ids: string[]; decision: AmendmentDecision },
 ) =>
-  apiFetch<Resolution>(`${base(t)}/amendments/resolve`, {
+  apiFetch<Resolution>(`${tenderPath(t)}/amendments/resolve`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
@@ -103,7 +101,7 @@ export const resolveAmendment = (
 export async function applyAmendment(t: string, body: string): Promise<ApplyResult> {
   let result: { status: number; data: unknown };
   try {
-    result = await apiFetchWithStatus<unknown>(`${base(t)}/amendments/apply`, {
+    result = await apiFetchWithStatus<unknown>(`${tenderPath(t)}/amendments/apply`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body,

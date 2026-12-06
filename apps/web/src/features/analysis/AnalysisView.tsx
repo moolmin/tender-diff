@@ -1,7 +1,6 @@
 import type { ReactNode } from 'react';
 import type { State } from '@/features/review/types';
-import { useInfiniteQuery } from '@tanstack/react-query';
-import { documentKeys, listExtractionRuns } from '@/features/documents/api';
+import { useExtractionRuns } from '@/features/documents/api';
 import { ChevronRight, FileSearch, ListChecks } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Note } from '@/components/workspace';
@@ -104,7 +103,7 @@ export function AnalysisView({
                 id={`finding-${f.finding_id}`}
                 key={f.finding_id}
                 aria-label={name ?? 'Unavailable'}
-                className="flex flex-col rounded-lg border bg-card p-4 target:bg-accent/60"
+                className="flex flex-col rounded-lg border bg-card p-4 shadow-panel target:bg-accent/60"
               >
                 <div className="flex items-center justify-between gap-3">
                   <ChangeOperation operation={f.operation} />
@@ -118,7 +117,7 @@ export function AnalysisView({
                 </p>
                 <dl className="mt-3 grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1 text-xs">
                   <dt className="text-muted-foreground">Category</dt>
-                  <dd className="font-mono break-words">{f.category ?? 'Not recorded'}</dd>
+                  <dd className="font-mono wrap-break-word">{f.category ?? 'Not recorded'}</dd>
                   <dt className="text-muted-foreground">Materiality</dt>
                   <dd>
                     {f.materiality} · {f.materiality_reason}
@@ -258,7 +257,7 @@ export function AnalysisView({
                 {data.current_coverage.map((x) => (
                   <li key={x.source_document_id} className="flex items-start gap-2 py-2 first:pt-0">
                     <CoverageDot status={x.status} className="mt-1.5" />
-                    <span className="min-w-0 text-xs break-words">
+                    <span className="min-w-0 text-xs wrap-break-word">
                       Document {x.source_document_id} coverage: {x.status}
                       {x.reason ? ` · ${x.reason}` : ''}
                       {x.unresolved_reference_ids.length
@@ -292,7 +291,13 @@ export function AnalysisView({
       </div>
       {documents.length > 0 && (
         <details className="group border-t pt-4" open={selected.length > 0}>
-          <summary className="flex cursor-pointer list-none items-center gap-1.5 rounded-sm focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none [&::-webkit-details-marker]:hidden">
+          <summary
+            className={cn(
+              'flex cursor-pointer list-none items-center gap-1.5 rounded-sm',
+              'focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none',
+              '[&::-webkit-details-marker]:hidden',
+            )}
+          >
             <ChevronRight
               aria-hidden="true"
               className="size-4 text-muted-foreground transition-transform group-open:rotate-90 motion-reduce:transition-none"
@@ -418,12 +423,7 @@ function ProposalRunSelector({
   selected: string[];
   onChange: (ids: string[]) => void;
 }) {
-  const runs = useInfiniteQuery({
-    queryKey: documentKeys.extractionRuns(document.id),
-    initialPageParam: 0,
-    queryFn: ({ pageParam }) => listExtractionRuns(document.id, pageParam),
-    getNextPageParam: (page, _pages, offset) => (page.length === 100 ? offset + 100 : undefined),
-  });
+  const runs = useExtractionRuns(document.id);
   const rows = runs.data?.pages.flat() ?? [];
   return (
     <div className="mb-3 space-y-1.5 text-sm">

@@ -10,10 +10,10 @@
 
   /* Primitive colors: neutral */
   --neutral-0: oklch(1 0 0);
-  --neutral-50: oklch(0.98 0.004 286);
-  --neutral-100: oklch(0.962 0.005 286);
-  --neutral-150: oklch(0.942 0.006 286);
-  --neutral-200: oklch(0.915 0.008 286);
+  --neutral-50: oklch(0.985 0.004 255);
+  --neutral-100: oklch(0.965 0.005 255);
+  --neutral-150: oklch(0.945 0.006 255);
+  --neutral-200: oklch(0.92 0.008 255);
   --neutral-600: oklch(0.52 0.015 285);
   --neutral-700: oklch(0.42 0.012 285);
   --neutral-900: oklch(0.22 0.015 285);
@@ -63,7 +63,7 @@
   --tint-blue-foreground: oklch(0.5 0.12 250);
 
   /* Sidebar colors */
-  --sidebar: var(--neutral-50);
+  --sidebar: var(--neutral-100);
   --sidebar-foreground: var(--foreground);
   --sidebar-primary: var(--primary);
   --sidebar-primary-foreground: var(--primary-foreground);
@@ -81,16 +81,15 @@
   --change-removed-surface: oklch(0.97 0.02 28);
   --change-unchanged: var(--neutral-600);
   --lineage-rail: var(--brand-200);
-  /* Workflow stage labels (Tenders list): one hue per stage. The attention orange is redder
-     than the amber of updated changes and review-needed verification, so meanings stay apart. */
+  /* Workflow stages use distinct hues and retain icon and text labels for meaning. */
   --stage-empty: var(--neutral-600);
   --stage-empty-surface: var(--muted);
-  --stage-progress: oklch(0.5 0.12 250);
-  --stage-progress-surface: oklch(0.96 0.025 250);
-  --stage-attention: oklch(0.52 0.15 45);
-  --stage-attention-surface: oklch(0.97 0.03 55);
-  --stage-active: var(--brand-700);
-  --stage-active-surface: var(--brand-100);
+  --stage-progress: oklch(0.46 0.13 245);
+  --stage-progress-surface: oklch(0.955 0.035 245);
+  --stage-attention: oklch(0.49 0.14 48);
+  --stage-attention-surface: oklch(0.96 0.04 65);
+  --stage-active: oklch(0.42 0.09 190);
+  --stage-active-surface: oklch(0.95 0.03 190);
   --verification-verified: var(--status-connected);
   --verification-unverified: var(--neutral-600);
   --verification-conflict: oklch(0.48 0.16 28);
@@ -108,6 +107,8 @@
 
   /* Elevation */
   --elevation-control: 0 1px 2px 0 oklch(0.22 0.015 285 / 0.06);
+  --elevation-panel:
+    0 1px 2px oklch(0.22 0.015 285 / 0.035), 0 8px 24px -12px oklch(0.22 0.015 285 / 0.12);
   --elevation-overlay:
     0 4px 12px -2px oklch(0.22 0.015 285 / 0.08), 0 12px 32px -8px oklch(0.22 0.015 285 / 0.14);
 

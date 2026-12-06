@@ -15,6 +15,7 @@ import {
 import type { TenderStage } from '@/features/tenders/types';
 import { useTenders } from '@/features/tenders/api';
 import { ApiError } from '@/lib/api/client';
+import { useDocumentTitle } from '@/hooks/useDocumentTitle';
 
 // `status` is a comma-separated stage list, e.g. `open_issues,baseline_pending`.
 type TendersSearch = { q?: string; sort?: TenderSort; status?: string };
@@ -33,6 +34,7 @@ function validateSearch(search: Record<string, unknown>): TendersSearch {
 }
 
 function TendersPage() {
+  useDocumentTitle('Tenders');
   const tenders = useTenders();
   const { q = '', sort = 'newest', status } = Route.useSearch();
   const statuses = parseStatuses(status);

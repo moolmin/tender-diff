@@ -19,12 +19,15 @@ import {
 } from '@/components/ui/select';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
-import { EmptyState, Note, formatDate } from '@/components/workspace';
+import { CopyButton, EmptyState, Identifier } from '@/components/workspace';
+import { formatDate } from '@/lib/format';
 import { ApiError } from '@/lib/api/client';
+import { cn } from '@/lib/utils';
 import { useEvaluationRun, useEvaluationRuns } from './api';
 import type { Mode } from './types';
 import { Comparison } from './components/Comparison';
 import { CaseList } from './components/CaseList';
+import { StatusBadge } from './components/StatusBadge';
 import { providerLabel } from './components/labels';
 
 const modes: { value: Mode; label: string }[] = [
@@ -39,21 +42,70 @@ function Status({ value }: { value: string }) {
     unavailable: CircleDashed,
   };
   const Icon = icons[value] ?? CircleHelp;
+  const tone = {
+    completed: 'text-status-connected',
+    partial: 'text-status-pending',
+    failed: 'text-status-unavailable',
+    unavailable: 'text-status-unknown',
+  }[value];
   return (
-    <span className="inline-flex items-center gap-1.5 text-xs text-foreground-secondary">
-      <Icon aria-hidden="true" className="size-3.5" />
+    <span className="inline-flex items-center gap-1.5 text-xs whitespace-nowrap text-foreground-secondary">
+      <Icon aria-hidden="true" className={cn('size-3.5', tone)} />
       {icons[value] ? value[0].toUpperCase() + value.slice(1) : 'Unknown status'}
     </span>
   );
 }
 const runLabel = (id: string) => id.slice(0, 8);
+function runDateTime(value: string) {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return value;
+  return new Intl.DateTimeFormat('en-US', {
+    year: 'numeric',
+    month: 'short',
+    day: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+    hourCycle: 'h23',
+    timeZone: 'UTC',
+    timeZoneName: 'short',
+  }).format(date);
+}
+function RunOption({
+  run,
+  includeFullId = false,
+}: {
+  run: { id: string; created_at: string; status: string; provider_kind: string };
+  includeFullId?: boolean;
+}) {
+  return (
+    <span className="flex min-w-0 flex-col items-start gap-0.5 leading-tight">
+      <span className="flex min-w-0 items-center gap-2">
+        <span className="font-mono font-medium group-data-[state=checked]:text-accent-foreground">
+          {runLabel(run.id)}
+        </span>
+        <Status value={run.status} />
+      </span>
+      <span className="max-w-full text-xs wrap-break-word text-muted-foreground">
+        {runDateTime(run.created_at)} · {providerLabel(run.provider_kind)}
+      </span>
+      {includeFullId && <span className="sr-only">Full run ID {run.id}</span>}
+    </span>
+  );
+}
 
 export function EvaluationsModePage({ mode }: { mode: Mode }) {
   const search = useSearch({ strict: false }) as { run?: string };
   const navigate = useNavigate({ from: '/evaluations/$mode' });
   const runs = useEvaluationRuns(mode);
   const selected = search.run ?? runs.data?.runs[0]?.id;
+  const selectedRun = runs.data?.runs.find((run) => run.id === selected);
   const runQuery = useEvaluationRun(selected);
+  const hasFieldCaveats = Boolean(
+    runQuery.data &&
+    (runQuery.data.provider_kind === 'scripted_fake' ||
+      (runQuery.data.redaction.redacted_record_count ?? 0) > 0 ||
+      runQuery.data.status !== 'completed'),
+  );
   const [exportError, setExportError] = useState(false);
   const [exporting, setExporting] = useState(false);
   useEffect(() => {
@@ -123,8 +175,11 @@ export function EvaluationsModePage({ mode }: { mode: Mode }) {
           Run export failed. Try again.
         </p>
       )}
-      <nav aria-label="Evaluation modes" className="mb-5 border-b">
-        <ul className="flex gap-1">
+      <nav
+        aria-label="Evaluation modes"
+        className="mb-5 overflow-x-auto overscroll-x-contain border-b"
+      >
+        <ul className="flex w-max min-w-full gap-1">
           {modes.map((m) => (
             <li key={m.value}>
               <Link
@@ -133,7 +188,17 @@ export function EvaluationsModePage({ mode }: { mode: Mode }) {
                 search={{ run: undefined }}
                 activeOptions={{ exact: true, includeSearch: false }}
                 activeProps={{ 'aria-current': 'page' }}
-                className="relative inline-flex h-10 items-center px-2 text-sm text-muted-foreground after:absolute after:inset-x-2 after:-bottom-px after:h-0.5 hover:text-foreground aria-[current=page]:font-semibold aria-[current=page]:text-accent-foreground aria-[current=page]:after:bg-primary"
+                onFocus={(event) =>
+                  event.currentTarget.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
+                }
+                className={cn(
+                  'relative inline-flex h-10 items-center px-2 text-sm whitespace-nowrap',
+                  'text-muted-foreground after:absolute after:inset-x-2 after:-bottom-px after:h-0.5',
+                  'hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring',
+                  'focus-visible:outline-none focus-visible:ring-inset',
+                  'aria-[current=page]:font-semibold aria-[current=page]:text-accent-foreground',
+                  'aria-[current=page]:after:bg-primary',
+                )}
               >
                 {m.label}
               </Link>
@@ -171,31 +236,31 @@ export function EvaluationsModePage({ mode }: { mode: Mode }) {
                 void navigate({ search: (old) => ({ ...old, run: id }), replace: true })
               }
             >
-              <SelectTrigger aria-label="Experiment run" className="h-8 w-full sm:w-[28rem]">
-                <SelectValue placeholder="Select run" />
+              <SelectTrigger
+                aria-label="Experiment run"
+                className="h-auto min-h-11 w-full py-1.5 sm:w-[28rem] [&>span]:overflow-visible [&>span]:text-clip [&>span]:whitespace-normal"
+              >
+                <SelectValue placeholder="Select run" className="min-w-0 flex-1">
+                  {selectedRun && <RunOption run={selectedRun} />}
+                </SelectValue>
               </SelectTrigger>
-              <SelectContent>
+              <SelectContent className="max-w-[calc(100vw-1.5rem)]">
                 {runs.data.runs.map((r) => (
-                  <SelectItem key={r.id} value={r.id}>
-                    <span className="font-mono">{runLabel(r.id)}</span> · {formatDate(r.created_at)}{' '}
-                    ·{' '}
-                    <span className="rounded-full bg-muted px-1.5 py-0.5">
-                      <Status value={r.status} />
-                    </span>{' '}
-                    · {providerLabel(r.provider_kind)}
+                  <SelectItem
+                    key={r.id}
+                    value={r.id}
+                    title={r.id}
+                    className="group h-auto items-start py-2 focus:bg-surface-hover data-[state=checked]:bg-accent"
+                  >
+                    <RunOption run={r} includeFullId />
                   </SelectItem>
                 ))}
               </SelectContent>
             </Select>
-            <div className="ml-auto flex flex-wrap items-center gap-x-3 text-xs text-muted-foreground">
+            <div className="ml-auto text-xs text-muted-foreground">
               <span aria-live="polite">
                 {runs.data.runs.length} {runs.data.runs.length === 1 ? 'run' : 'runs'}
               </span>
-              {runQuery.data && (
-                <span>
-                  {runQuery.data.dataset.id} · v{runQuery.data.dataset.version}
-                </span>
-              )}
             </div>
           </div>
           {runQuery.isPending ? (
@@ -230,43 +295,137 @@ export function EvaluationsModePage({ mode }: { mode: Mode }) {
             </section>
           ) : (
             <>
-              <div className="mb-5 space-y-1.5">
-                {runQuery.data.status !== 'completed' && (
-                  <p className="font-medium">
-                    <Status value={runQuery.data.status} />
-                  </p>
+              <section
+                aria-labelledby="run-context-heading"
+                className="mb-5 rounded-lg border bg-card p-4 shadow-panel"
+              >
+                <h2 id="run-context-heading" className="mb-3 font-semibold">
+                  Run context
+                </h2>
+                <dl className="grid min-w-0 grid-cols-2 gap-x-6 gap-y-3 sm:grid-cols-3 lg:grid-cols-4">
+                  <div className="min-w-0">
+                    <dt className="text-xs text-muted-foreground">Run</dt>
+                    <dd className="mt-1 flex min-w-0 items-center gap-1">
+                      <Identifier value={runQuery.data.id} />
+                      <CopyButton value={runQuery.data.id} label="run ID" />
+                    </dd>
+                  </div>
+                  <div>
+                    <dt className="text-xs text-muted-foreground">Status</dt>
+                    <dd className="mt-1">
+                      <StatusBadge value={runQuery.data.status} />
+                    </dd>
+                  </div>
+                  <div>
+                    <dt className="text-xs text-muted-foreground">Provider</dt>
+                    <dd className="mt-1">{providerLabel(runQuery.data.provider_kind)}</dd>
+                  </div>
+                  <div className="min-w-0">
+                    <dt className="text-xs text-muted-foreground">Dataset</dt>
+                    <dd className="mt-1 wrap-break-word">
+                      {runQuery.data.dataset.id} · v{runQuery.data.dataset.version}
+                    </dd>
+                  </div>
+                  <div className="min-w-0">
+                    <dt className="text-xs text-muted-foreground">Protocol</dt>
+                    <dd className="mt-1 wrap-break-word">{runQuery.data.protocol_version}</dd>
+                  </div>
+                  <div className="min-w-0">
+                    <dt className="text-xs text-muted-foreground">Scoring</dt>
+                    <dd className="mt-1 wrap-break-word">{runQuery.data.scoring_version}</dd>
+                  </div>
+                  <div>
+                    <dt className="text-xs text-muted-foreground">Created</dt>
+                    <dd className="mt-1">
+                      <time dateTime={runQuery.data.created_at}>
+                        {formatDate(runQuery.data.created_at)}
+                      </time>
+                    </dd>
+                  </div>
+                  <div className="col-span-2 min-w-0 sm:col-span-3 lg:col-span-1">
+                    <dt className="text-xs text-muted-foreground">Scope</dt>
+                    <dd className="mt-1 space-y-1">
+                      {runQuery.data.cases.length === 0 ? (
+                        <span>No cases recorded</span>
+                      ) : (
+                        [
+                          ...new Set(
+                            runQuery.data.cases.map(
+                              (item) =>
+                                `${item.cohort ?? 'Cohort unknown'} · ${item.split ?? 'Split unknown'}`,
+                            ),
+                          ),
+                        ].map((pair) => (
+                          <div key={pair} className="wrap-break-word">
+                            {pair}
+                          </div>
+                        ))
+                      )}
+                    </dd>
+                  </div>
+                </dl>
+                {(hasFieldCaveats || runQuery.data.limitations.length > 0) && (
+                  <section
+                    aria-labelledby="run-interpretation-heading"
+                    className="mt-4 border-t pt-3"
+                  >
+                    <h3 id="run-interpretation-heading" className="mb-3 font-medium">
+                      Interpretation
+                    </h3>
+                    {hasFieldCaveats && (
+                      <dl className="grid gap-x-6 gap-y-3 sm:grid-cols-3">
+                        {runQuery.data.provider_kind === 'scripted_fake' && (
+                          <div>
+                            <dt className="text-xs font-medium text-foreground-secondary">
+                              Provider
+                            </dt>
+                            <dd className="mt-1 text-xs leading-5 text-muted-foreground">
+                              Scripted fake provider: validates the pipeline, not model quality
+                            </dd>
+                          </div>
+                        )}
+                        {(runQuery.data.redaction.redacted_record_count ?? 0) > 0 && (
+                          <div>
+                            <dt className="text-xs font-medium text-foreground-secondary">
+                              Redaction
+                            </dt>
+                            <dd className="mt-1 text-xs leading-5 text-muted-foreground">
+                              Quotes redacted for {runQuery.data.redaction.redacted_record_count}{' '}
+                              records; rescoring unavailable
+                            </dd>
+                          </div>
+                        )}
+                        {runQuery.data.status !== 'completed' && (
+                          <div>
+                            <dt className="text-xs font-medium text-foreground-secondary">
+                              Run status
+                            </dt>
+                            <dd className="mt-1">
+                              <Status value={runQuery.data.status} />
+                            </dd>
+                          </div>
+                        )}
+                      </dl>
+                    )}
+                    {runQuery.data.limitations.length > 0 && (
+                      <div className={cn('mt-3', hasFieldCaveats && 'border-t pt-3')}>
+                        <h4 className="text-xs font-medium text-foreground-secondary">
+                          Limitations ({runQuery.data.limitations.length})
+                        </h4>
+                        <ol className="mt-2 list-decimal space-y-1 pl-5 text-xs leading-5 wrap-break-word text-muted-foreground">
+                          {runQuery.data.limitations.map((limitation, i) => (
+                            <li key={i}>
+                              {typeof limitation === 'string'
+                                ? limitation
+                                : JSON.stringify(limitation)}
+                            </li>
+                          ))}
+                        </ol>
+                      </div>
+                    )}
+                  </section>
                 )}
-                {[
-                  ...new Set(
-                    runQuery.data.cases.map(
-                      (item) =>
-                        `${item.cohort ?? 'Cohort unknown'} · ${item.split ?? 'Split unknown'}`,
-                    ),
-                  ),
-                ].map((pair) => (
-                  <Note key={pair}>{pair}</Note>
-                ))}
-                <Note>
-                  {runQuery.data.provider_kind === 'scripted_fake'
-                    ? 'Scripted fake provider: validates the pipeline, not model quality'
-                    : `Provider: ${providerLabel(runQuery.data.provider_kind)}`}
-                </Note>
-                <Note>
-                  Protocol {runQuery.data.protocol_version} · Scoring{' '}
-                  {runQuery.data.scoring_version}
-                </Note>
-                {(runQuery.data.redaction.redacted_record_count ?? 0) > 0 && (
-                  <Note>
-                    Quotes redacted for {runQuery.data.redaction.redacted_record_count} records;
-                    rescoring unavailable
-                  </Note>
-                )}
-                {runQuery.data.limitations.map((limitation, i) => (
-                  <Note key={i}>
-                    {typeof limitation === 'string' ? limitation : JSON.stringify(limitation)}
-                  </Note>
-                ))}
-              </div>
+              </section>
               <div className="space-y-8">
                 <Comparison run={runQuery.data} mode={mode} />
                 <CaseList run={runQuery.data} mode={mode} />

@@ -1,9 +1,9 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { createMemoryHistory, createRouter, RouterProvider } from '@tanstack/react-router';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { routeTree } from '@/routeTree.gen';
-import type { CaseRecord } from './types';
+import type { CaseRecord, RunMethod } from './types';
 
 const id = '44444444-4444-4444-8444-444444444444';
 const metric = (value: number | null, numerator: number | null, denominator: number | null) => ({
@@ -258,10 +258,98 @@ function renderApp(
     e2eExtraCollision?: boolean;
     outcomeRowsMissing?: boolean;
     metricNotApplicable?: boolean;
+    noCases?: boolean;
+    unknownScope?: boolean;
+    longCohortSplit?: boolean;
+    multipleRuns?: boolean;
+    quietCompletedRun?: boolean;
+    caveatOrder?: boolean;
+    limitationsOnly?: boolean;
+    fieldCaveatsOnly?: boolean;
+    noMetricRecorded?: boolean;
+    undefinedMetric?: boolean;
+    structuredCaseSummaries?: boolean;
   } = {},
 ) {
   const summary = runSummary(selectedMode, options.status ?? 'partial');
   const data = detail(selectedMode, options.status ?? 'partial');
+  const alternateId = '55555555-5555-4555-8555-555555555555';
+  const alternateSummary = {
+    ...summary,
+    id: alternateId,
+    status: 'failed',
+    provider_kind: 'native',
+    created_at: '2026-11-30T12:30:00Z',
+  };
+  const alternateData = {
+    ...data,
+    id: alternateId,
+    status: 'failed',
+    provider_kind: 'native',
+  };
+  if (options.structuredCaseSummaries && selectedMode === 'end_to_end') {
+    const methods = data.cases[0]!.methods as unknown as RunMethod[];
+    methods[0]!.metrics['operations.f1'] = 'not_applicable';
+    methods.push({
+      ...methods[0]!,
+      condition: 'summary_percent',
+      metrics: { 'operations.precision': { value: 1, numerator: 1, denominator: 1 } },
+    });
+    methods.push({ ...methods[0]!, condition: 'summary_missing', metrics: {} });
+  }
+  if (options.noCases) data.cases = [];
+  if (options.unknownScope) {
+    const scopedCase = data.cases[0] as { cohort: string | null; split: string | null };
+    scopedCase.cohort = null;
+    scopedCase.split = null;
+  }
+  if (options.longCohortSplit) {
+    const scopedCase = data.cases[0] as { cohort: string | null; split: string | null };
+    scopedCase.cohort = 'cohort'.repeat(20);
+    scopedCase.split = 'split'.repeat(20);
+  }
+  if (options.quietCompletedRun) {
+    data.status = 'completed';
+    data.provider_kind = 'native';
+    data.limitations = [];
+  }
+  if (options.caveatOrder) {
+    data.redaction.redacted_record_count = 3;
+    data.limitations = ['First limitation: keep this wording.', 'Second limitation, unchanged.'];
+  }
+  if (options.limitationsOnly) {
+    data.status = 'completed';
+    data.provider_kind = 'native';
+    data.redaction.redacted_record_count = 0;
+    data.limitations = ['A limitation without field caveats.'];
+  }
+  if (options.fieldCaveatsOnly) data.limitations = [];
+  if (options.noMetricRecorded) {
+    const extraction = data.aggregates['native_pdf'] as unknown as {
+      synthetic: {
+        development: {
+          scored: { metrics: Record<string, unknown> };
+          all_cases: { metrics: Record<string, unknown> };
+        };
+      };
+    };
+    Reflect.deleteProperty(
+      extraction.synthetic.development.scored.metrics,
+      'unsupported_claim_rate',
+    );
+    Reflect.deleteProperty(
+      extraction.synthetic.development.all_cases.metrics,
+      'unsupported_claim_rate',
+    );
+  }
+  if (options.undefinedMetric && selectedMode === 'end_to_end') {
+    const baseline = data.aggregates['llm_only_baseline'] as unknown as {
+      baseline_unassisted: {
+        synthetic: { development: { scored: { metrics: Record<string, unknown> } } };
+      };
+    };
+    baseline.baseline_unassisted.synthetic.development.scored.metrics['final.precision'] = null;
+  }
   if (options.metricNotApplicable && selectedMode === 'end_to_end') {
     const node = data.aggregates['llm_only_baseline']!.baseline_unassisted.synthetic
       .development as unknown as { scored: { metrics: Record<string, unknown> } };
@@ -663,7 +751,13 @@ function renderApp(
   const fetchMock = vi.fn((input: RequestInfo | URL) => {
     const url = String(input);
     if (url.includes('/runs?mode='))
-      return Promise.resolve(Response.json({ runs: options.empty ? [] : [summary] }));
+      return Promise.resolve(
+        Response.json({
+          runs: options.empty ? [] : [summary, ...(options.multipleRuns ? [alternateSummary] : [])],
+        }),
+      );
+    if (url.endsWith(`/runs/${alternateId}`))
+      return Promise.resolve(Response.json({ run: alternateData }));
     if (url.endsWith(`/runs/${id}`)) return Promise.resolve(Response.json({ run: data }));
     if (url.endsWith(`/runs/${id}/export`))
       return Promise.resolve(options.exportResponse ?? new Response('{}', { status: 503 }));
@@ -698,12 +792,159 @@ describe('Evaluations workspace', () => {
     expect(
       screen.getByText(/Scripted fake provider: validates the pipeline, not model quality/),
     ).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Run context' })).toBeInTheDocument();
+    expect(screen.getByText(id)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Copy run ID' })).toBeInTheDocument();
+    expect(screen.getByText('synthetic-sequences-v1 · v2')).toBeInTheDocument();
+    expect(screen.getByText('p1')).toBeInTheDocument();
+    expect(screen.getByText('s1')).toBeInTheDocument();
+    expect(screen.getByText('synthetic · development')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Interpretation' })).toBeInTheDocument();
+    expect(screen.getByText('Dec 1, 2026').closest('time')).toHaveAttribute(
+      'dateTime',
+      '2026-12-01T00:00:00Z',
+    );
     expect(screen.getByText('V9 synthetic data only')).toBeInTheDocument();
     const caseLink = screen.getByRole('link', { name: /deadline-change/ });
     expect(caseLink).toHaveAttribute('href', expect.stringContaining(`run=${id}`));
     expect(caseLink).toHaveTextContent('90.0% 9/10');
     expect(caseLink).toHaveTextContent('Precision (2 of 3 documents)');
     expect(caseLink).not.toHaveTextContent('100.0% 6/6');
+    const extractionResult = within(caseLink).getByText('90.0%').parentElement!;
+    expect(extractionResult).toHaveTextContent('90.0% 9/10 · Precision (2 of 3 documents)');
+    expect(within(extractionResult).getByText('9/10')).toHaveClass('text-muted-foreground');
+    expect(extractionResult.children[2]).toHaveClass('text-muted-foreground');
+    expect(extractionResult.children[2]).toHaveTextContent('Precision (2 of 3 documents)');
+  });
+  it('renders case summary states as whole values from structured metric parts', async () => {
+    renderApp('/evaluations/end-to-end', 'end_to_end', { structuredCaseSummaries: true });
+    const caseLink = await screen.findByRole('link', { name: /deadline-change/ });
+
+    const notApplicable = within(caseLink).getByText('Not applicable');
+    expect(notApplicable).toHaveClass('font-medium');
+    expect(notApplicable.parentElement).toHaveTextContent('F1 Not applicable');
+
+    const unavailable = within(caseLink)
+      .getAllByText('n/a')
+      .find(
+        (element) =>
+          element.classList.contains('font-medium') &&
+          element.parentElement?.textContent === 'Metric n/a',
+      )!;
+    expect(unavailable).toHaveClass('font-medium');
+    expect(unavailable.parentElement).toHaveTextContent('Metric n/a');
+
+    const percent = within(caseLink)
+      .getAllByText('100.0%')
+      .find((element) => element.classList.contains('font-medium'))!;
+    expect(percent.parentElement).toHaveTextContent('Operations precision 100.0%');
+  });
+  it('preserves caveat order and verbatim limitation text', async () => {
+    renderApp('/evaluations/extraction', 'extraction', { caveatOrder: true });
+    await screen.findByRole('heading', { name: 'Method comparison' });
+    const caveats = screen.getByRole('region', { name: 'Interpretation' });
+    expect(Array.from(caveats.querySelectorAll('dt')).map((label) => label.textContent)).toEqual([
+      'Provider',
+      'Redaction',
+      'Run status',
+    ]);
+    expect(caveats).toHaveTextContent(
+      'Scripted fake provider: validates the pipeline, not model quality',
+    );
+    expect(caveats).toHaveTextContent('Quotes redacted for 3 records; rescoring unavailable');
+    expect(within(caveats).getByText('Partial')).toBeInTheDocument();
+    expect(within(caveats).getByRole('heading', { name: 'Limitations (2)' })).toBeInTheDocument();
+    expect(Array.from(caveats.querySelectorAll('ol li')).map((item) => item.textContent)).toEqual([
+      'First limitation: keep this wording.',
+      'Second limitation, unchanged.',
+    ]);
+  });
+  it('keeps missing metric, undefined metric, macro, and oracle explanations', async () => {
+    renderApp('/evaluations/extraction', 'extraction', { noMetricRecorded: true });
+    await screen.findByRole('heading', { name: 'Method comparison' });
+    expect(await screen.findAllByText('No metric recorded')).not.toHaveLength(0);
+
+    cleanup();
+    renderApp('/evaluations/end-to-end', 'end_to_end', { undefinedMetric: true });
+    await screen.findAllByText('Final-state precision');
+    const undefinedMetric = screen
+      .getAllByRole('row', { name: /Final-state precision/ })[0]
+      ?.querySelector('[tabindex="0"]');
+    expect(undefinedMetric).not.toBeNull();
+    fireEvent.focus(undefinedMetric!);
+    expect(await screen.findByText('undefined: zero denominator')).toBeInTheDocument();
+
+    const macro = screen
+      .getAllByRole('row', { name: /Final-state recall/ })[0]
+      ?.querySelector('[tabindex="0"]');
+    expect(macro).not.toBeNull();
+    fireEvent.focus(macro!);
+    expect(await screen.findByText('Macro: 50.0%')).toBeInTheDocument();
+    const oracleHelp = screen.getAllByRole('button', {
+      name: 'About TenderDiff · oracle reviewer',
+    })[0]!;
+    fireEvent.focus(oracleHelp);
+    expect(
+      await screen.findByText('Uses ground truth; not system performance.'),
+    ).toBeInTheDocument();
+  });
+  it('shows unknown scope labels and a truthful empty scope, and omits empty interpretation', async () => {
+    renderApp('/evaluations/extraction', 'extraction', { unknownScope: true });
+    await screen.findByRole('heading', { name: 'Method comparison' });
+    expect(screen.getByText('Cohort unknown · Split unknown')).toBeInTheDocument();
+
+    cleanup();
+    renderApp('/evaluations/extraction', 'extraction', {
+      noCases: true,
+      quietCompletedRun: true,
+    });
+    await screen.findByText('No cases recorded');
+    expect(screen.queryByRole('heading', { name: 'Interpretation' })).not.toBeInTheDocument();
+  });
+  it('renders limitations without an empty caveat list or divider', async () => {
+    renderApp('/evaluations/extraction', 'extraction', { limitationsOnly: true });
+    const interpretation = await screen.findByRole('region', { name: 'Interpretation' });
+    expect(interpretation.querySelector('dl')).not.toBeInTheDocument();
+    expect(
+      within(interpretation).getByRole('heading', { name: 'Limitations (1)' }),
+    ).toBeInTheDocument();
+    expect(interpretation.querySelector('div.border-t')).not.toBeInTheDocument();
+  });
+  it('omits the limitations heading when there are only field caveats', async () => {
+    renderApp('/evaluations/extraction', 'extraction', { fieldCaveatsOnly: true });
+    const interpretation = await screen.findByRole('region', { name: 'Interpretation' });
+    expect(interpretation.querySelector('dl')).toBeInTheDocument();
+    expect(
+      within(interpretation).queryByRole('heading', { name: /Limitations/ }),
+    ).not.toBeInTheDocument();
+  });
+  it('shows a two-line run option with selected state, date/time, provider, and status', async () => {
+    renderApp('/evaluations/extraction');
+    await screen.findByRole('heading', { name: 'Method comparison' });
+    const trigger = screen.getByRole('combobox', { name: 'Experiment run' });
+    expect(trigger).toHaveTextContent('44444444');
+    expect(trigger).toHaveTextContent('Dec 1, 2026, 00:00 UTC');
+    expect(trigger).toHaveTextContent('Partial');
+    expect(trigger).toHaveTextContent('Scripted fake');
+    fireEvent.click(trigger);
+    const option = await screen.findByRole('option', { name: new RegExp(id) });
+    expect(option).toHaveAttribute('aria-selected', 'true');
+    expect(option).toHaveAttribute('data-state', 'checked');
+    expect(option).toHaveTextContent('Dec 1, 2026, 00:00 UTC');
+    expect(option).toHaveTextContent('Partial');
+
+    cleanup();
+    renderApp('/evaluations/extraction', 'extraction', { status: 'failed' });
+    await screen.findByRole('heading', { name: 'Method comparison' });
+    fireEvent.click(screen.getByRole('combobox', { name: 'Experiment run' }));
+    expect(await screen.findByRole('option', { name: new RegExp(id) })).toHaveTextContent('Failed');
+  });
+  it('allows long cohort and split tags to wrap within the case row', async () => {
+    renderApp('/evaluations/extraction', 'extraction', { longCohortSplit: true });
+    const cohort = 'cohort'.repeat(20);
+    const split = 'split'.repeat(20);
+    const tag = await screen.findByText(`${cohort} / ${split}`);
+    expect(tag).toHaveClass('block', 'w-fit', 'max-w-full', 'wrap-anywhere');
   });
   it('shows end-to-end methods and the oracle upper-bound label', async () => {
     renderApp('/evaluations/end-to-end', 'end_to_end');
@@ -715,10 +956,60 @@ describe('Evaluations workspace', () => {
       'aria-expanded',
       'false',
     );
+    const caseView = screen.getByRole('group', { name: 'Case view' });
+    const scoredButton = screen.getByRole('button', { name: 'Scored' });
+    const allCasesButton = screen.getByRole('button', { name: 'All cases' });
+    expect(caseView).toBeInTheDocument();
+    expect(scoredButton).toHaveAttribute('type', 'button');
+    expect(scoredButton).toHaveAttribute('aria-pressed', 'true');
+    expect(allCasesButton).toHaveAttribute('type', 'button');
+    expect(allCasesButton).toHaveAttribute('aria-pressed', 'false');
+    fireEvent.click(allCasesButton);
+    expect(allCasesButton).toHaveAttribute('aria-pressed', 'true');
+    expect(scoredButton).toHaveAttribute('aria-pressed', 'false');
+    const allMetrics = screen.getByRole('button', { name: 'Show all metrics' });
+    fireEvent.click(allMetrics);
+    expect(screen.getByRole('button', { name: 'Show headline metrics' })).toHaveAttribute(
+      'aria-expanded',
+      'true',
+    );
+    expect(screen.getAllByRole('button', { name: 'About Final-state precision' })).not.toHaveLength(
+      0,
+    );
+    expect(
+      screen.getAllByRole('button', { name: 'About TenderDiff · oracle reviewer' }),
+    ).not.toHaveLength(0);
+    expect(screen.queryByRole('button', { name: 'Metric definition' })).not.toBeInTheDocument();
+    expect(
+      screen
+        .getAllByRole('row', { name: /Final-state precision/ })
+        .some((row) => row.textContent?.includes('50.0% 1/2 n=1')),
+    ).toBe(true);
+    expect(
+      screen.getAllByRole('heading', {
+        name: 'Cohort: synthetic · Split: development',
+        level: 3,
+      }),
+    ).toHaveLength(2);
+    const diagnosticSection = screen.getByRole('heading', { name: 'TenderDiff diagnostics' })
+      .parentElement?.parentElement?.parentElement;
+    const diagnosticTables = Array.from(diagnosticSection?.querySelectorAll('table') ?? []);
+    expect(diagnosticTables).toHaveLength(2);
+    for (const table of diagnosticTables) {
+      expect(
+        Array.from(table.querySelectorAll('thead th')).map((header) => header.textContent),
+      ).not.toContain('LLM-only baseline');
+      expect(table.querySelector('.sr-only')).toBeNull();
+    }
     expect(
       screen.getAllByRole('table').filter((table) => table.textContent?.includes('Review Burden')),
     ).toHaveLength(2);
-    expect(screen.getByRole('group', { name: 'Case view' })).toBeInTheDocument();
+    for (const table of screen.getAllByRole('table')) {
+      expect(table).toHaveClass('table-fixed');
+      expect(table.querySelector('colgroup col')).toHaveClass('w-52');
+      expect(table.querySelector('colgroup col[span]')).not.toHaveClass('w-48');
+    }
+    expect(screen.queryByText('No baseline counterpart')).not.toBeInTheDocument();
     expect(screen.queryByText('tenderdiff_policy_reviewer')).not.toBeInTheDocument();
   });
   it('renders aggregate cohort and repeated strategy rows without React key warnings', async () => {
@@ -1000,5 +1291,24 @@ describe('Evaluations workspace', () => {
     renderApp('/evaluations/extraction');
     const nav = await screen.findByRole('link', { name: 'Evaluations' });
     await waitFor(() => expect(nav).toHaveAttribute('aria-current', 'page'));
+  });
+  it('updates the run query and selector value when another run is selected', async () => {
+    const { router } = renderApp('/evaluations/extraction', 'extraction', { multipleRuns: true });
+    await screen.findByRole('heading', { name: 'Method comparison' });
+    const trigger = screen.getByRole('combobox', { name: 'Experiment run' });
+    fireEvent.click(trigger);
+    fireEvent.click(
+      await screen.findByRole('option', { name: /55555555-5555-4555-8555-555555555555/ }),
+    );
+
+    await waitFor(() =>
+      expect(router.state.location.search).toMatchObject({
+        run: '55555555-5555-4555-8555-555555555555',
+      }),
+    );
+    await waitFor(() => expect(trigger).toHaveTextContent('55555555'));
+    expect(trigger).toHaveTextContent('Failed');
+    expect(trigger).toHaveTextContent('Nov 30, 2026, 12:30 UTC');
+    expect(trigger).toHaveTextContent('Native');
   });
 });

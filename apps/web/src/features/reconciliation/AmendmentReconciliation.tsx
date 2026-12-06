@@ -14,11 +14,11 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import {
-  getConflicts,
   decideConflict,
-  getState,
   recordDecision,
   reviewKeys,
+  useConflicts,
+  useTenderState,
 } from '@/features/review/api';
 import type { ConflictRecord } from '@/features/review/types';
 import { verificationKeys } from '@/features/verification/api';
@@ -26,6 +26,7 @@ import { analysisKeys } from '@/features/analysis/api';
 import type { VerificationExecution } from '@/features/verification/types';
 import type { ProcurementCategory } from '@/features/documents/types';
 import { ApiError } from '@/lib/api/client';
+import { isRecord } from '@/lib/utils';
 import {
   applyAmendment,
   getBlockers,
@@ -38,7 +39,6 @@ import {
 } from './api';
 import type { AmendmentDecision, ApplyResult, Resolution, StateReference } from './types';
 
-const record = (x: unknown): x is Record<string, unknown> => !!x && typeof x === 'object';
 const refOf = (s: { id: string; version: number; as_of_order: number }): StateReference => ({
   id: s.id,
   version: s.version,
@@ -103,11 +103,7 @@ export function AmendmentReconciliation({
     queryFn: () => listAllDocuments(tenderId),
     retry: false,
   });
-  const stateQuery = useQuery({
-    queryKey: reviewKeys.state(tenderId),
-    queryFn: () => getState(tenderId),
-    retry: false,
-  });
+  const stateQuery = useTenderState(tenderId, { retry: false });
   const [supersede, setSupersede] = useState(false);
   const [confirmedBlockerIds, setConfirmedBlockerIds] = useState<string[]>();
   const [blockerSetChanged, setBlockerSetChanged] = useState(false);
@@ -553,12 +549,7 @@ export function AmendmentReconciliation({
     resending.current = recovery;
     applyMutation.mutate(body);
   };
-  const conflictsQuery = useQuery({
-    queryKey: reviewKeys.conflicts(tenderId),
-    queryFn: () => getConflicts(tenderId),
-    enabled: conflictsVisible,
-    retry: false,
-  });
+  const conflictsQuery = useConflicts(tenderId, { enabled: conflictsVisible, retry: false });
   const saveConflict = async (
     conflict: ConflictRecord,
     action: string,
@@ -1128,8 +1119,8 @@ function AmendmentConflicts({
       <h4 className="font-medium">Amendment conflicts</h4>
       {rows.map((conflict) => {
         const snapshot = conflict.snapshot;
-        const reference = record(snapshot.reference) ? snapshot.reference : {};
-        const inputs = Array.isArray(snapshot.inputs) ? snapshot.inputs.filter(record) : [];
+        const reference = isRecord(snapshot.reference) ? snapshot.reference : {};
+        const inputs = Array.isArray(snapshot.inputs) ? snapshot.inputs.filter(isRecord) : [];
         const current = drafts[conflict.id] ?? { action: '', input: '', reason: '' };
         const conflictCode = String(reference.conflict_code ?? 'unknown');
         const targetId = String(reference.target_requirement_id ?? 'unknown');

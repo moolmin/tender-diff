@@ -437,6 +437,22 @@ describe('Documents workspace', () => {
     expect(posts).toBe(1);
   });
 
+  it('R1 jumps the published date picker to an earlier month and year', async () => {
+    const user = userEvent.setup();
+    renderApp(docsPath(), defaultFetch({ documents: [document(docA)] }));
+    await openRegistration(user);
+    await user.click(screen.getByLabelText('Published date (optional)'));
+    await user.selectOptions(await screen.findByLabelText('Choose the Year'), '2019');
+    await user.selectOptions(screen.getByLabelText('Choose the Month'), 'March');
+    const button = within(screen.getByRole('grid'))
+      .getAllByRole('button')
+      .find((candidate) => candidate.textContent === '5');
+    await user.click(button!);
+    expect(screen.getByLabelText('Published date (optional)')).toHaveTextContent(
+      new Date(2019, 2, 5).toLocaleDateString(undefined, { dateStyle: 'medium' }),
+    );
+  });
+
   it('R3 does not expose the tender UUID from the registration form', async () => {
     const user = userEvent.setup();
     renderApp(docsPath());

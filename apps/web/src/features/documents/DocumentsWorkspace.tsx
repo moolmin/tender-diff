@@ -1,10 +1,4 @@
-import {
-  useInfiniteQuery,
-  useMutation,
-  useIsMutating,
-  useQuery,
-  useQueryClient,
-} from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from '@tanstack/react-router';
 import { useRef, useState, type FormEvent } from 'react';
 import {
@@ -45,21 +39,22 @@ import {
   confirmAmendmentOrder,
   documentContentUrl,
   documentKeys,
-  listDocuments,
-  listExtractionRuns,
-  listParseRuns,
   loadExtractionArtifact,
   registerDocument,
   runExtraction,
   runParsing,
   WorkspaceBusyError,
+  useDocuments,
+  useExtractionRuns,
+  useParseRuns,
+  useWorkspaceBusy,
 } from './api';
+import { isPlaced } from './utils';
 import type {
   Candidate,
   DocumentResponse,
   ExtractionArtifact,
   ExtractionRunResponse,
-  ParseRunResponse,
   Proposal,
 } from './types';
 
@@ -114,10 +109,6 @@ function errorMessage(error: unknown, action: string) {
     : 'The request was interrupted; the outcome is unknown.';
 }
 
-function useWorkspaceBusy(tenderId: string) {
-  return useIsMutating({ mutationKey: documentKeys.operation(tenderId) }) > 0;
-}
-
 export function DocumentsWorkspace({
   tenderId,
   documentId,
@@ -127,13 +118,7 @@ export function DocumentsWorkspace({
 }) {
   const queryClient = useQueryClient();
   const navigate = useNavigate({ from: '/tenders/$tenderId/documents' });
-  const documents = useInfiniteQuery({
-    queryKey: documentKeys.list(tenderId),
-    initialPageParam: 0,
-    queryFn: ({ pageParam }) => listDocuments(tenderId, pageParam),
-    getNextPageParam: (lastPage, _pages, offset) =>
-      lastPage.length === 100 ? offset + 100 : undefined,
-  });
+  const documents = useDocuments(tenderId);
   const workspaceBusy = useWorkspaceBusy(tenderId);
   const [notice, setNotice] = useState('');
   const [registerOpen, setRegisterOpen] = useState(false);
@@ -261,7 +246,7 @@ export function DocumentsWorkspace({
             Register an original PDF or an amendment to begin this tender’s document history.
           </EmptyState>
         ) : (
-          <div className="mt-3 overflow-x-auto rounded-lg border bg-card">
+          <div className="mt-3 overflow-x-auto rounded-lg border bg-card shadow-panel">
             <table className="w-full min-w-175 text-left text-sm">
               <thead>
                 <tr>
@@ -539,6 +524,7 @@ function RegisterDocumentForm({
               <PopoverContent className="w-auto p-2">
                 <Calendar
                   mode="single"
+                  captionLayout="dropdown"
                   selected={publishedAt ? parseIsoDate(publishedAt) : undefined}
                   defaultMonth={publishedAt ? parseIsoDate(publishedAt) : undefined}
                   onSelect={(date) => {
@@ -611,10 +597,6 @@ function formatBytes(bytes: number) {
   return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
 }
 
-function isPlaced(document: DocumentResponse) {
-  return document.kind === 'original' || document.amendment_order !== null;
-}
-
 function documentLabel(document: DocumentResponse) {
   if (document.kind === 'original') return 'Original';
   return document.amendment_order === null
@@ -641,20 +623,8 @@ function DocumentDetail({
   const [confirmedOrder, setConfirmedOrder] = useState<number | null>(null);
   const [confirmingOrder, setConfirmingOrder] = useState(false);
   const [selectedRun, setSelectedRun] = useState('');
-  const parseRuns = useInfiniteQuery({
-    queryKey: documentKeys.parseRuns(document.id),
-    initialPageParam: 0,
-    queryFn: ({ pageParam }) => listParseRuns(document.id, pageParam),
-    getNextPageParam: (lastPage, _pages, offset) =>
-      lastPage.length === 100 ? offset + 100 : undefined,
-  });
-  const extractionRuns = useInfiniteQuery({
-    queryKey: documentKeys.extractionRuns(document.id),
-    initialPageParam: 0,
-    queryFn: ({ pageParam }) => listExtractionRuns(document.id, pageParam),
-    getNextPageParam: (lastPage, _pages, offset) =>
-      lastPage.length === 100 ? offset + 100 : undefined,
-  });
+  const parseRuns = useParseRuns(document.id);
+  const extractionRuns = useExtractionRuns(document.id);
   const artifact = useQuery<ExtractionArtifact>({
     queryKey: documentKeys.artifact(selectedRun),
     queryFn: () => loadExtractionArtifact(selectedRun),
@@ -763,7 +733,7 @@ function DocumentDetail({
           <div className="flex min-w-0 items-start gap-3">
             <LineageMarker kind={document.kind} order={document.amendment_order} size="lg" />
             <div className="min-w-0">
-              <h2 className="leading-8 font-semibold break-words">{document.filename}</h2>
+              <h2 className="leading-8 font-semibold wrap-break-word">{document.filename}</h2>
               <p className="mt-0.5 flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground">
                 <span>{documentLabel(document)}</span>
                 <span aria-hidden="true">·</span>
@@ -922,11 +892,7 @@ function DocumentDetail({
   );
 }
 
-function ParseHistory({
-  query,
-}: {
-  query: ReturnType<typeof useInfiniteQuery<ParseRunResponse[]>>;
-}) {
+function ParseHistory({ query }: { query: ReturnType<typeof useParseRuns> }) {
   if (query.isPending)
     return <Skeleton aria-label="Loading parsing history" className="mt-3 h-16 w-full" />;
   if (query.isError)
@@ -1011,7 +977,7 @@ function ExtractionHistory({
   selectedRun,
   artifactError,
 }: {
-  query: ReturnType<typeof useInfiniteQuery<ExtractionRunResponse[]>>;
+  query: ReturnType<typeof useExtractionRuns>;
   busy: boolean;
   loadingRun?: string;
   onView: (run: ExtractionRunResponse) => void;

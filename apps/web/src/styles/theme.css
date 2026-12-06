@@ -54,6 +54,7 @@
   --text-section: var(--font-size-section);
   --text-section--line-height: var(--line-height-section);
   --shadow-control: var(--elevation-control);
+  --shadow-panel: var(--elevation-panel);
   --shadow-overlay: var(--elevation-overlay);
   --radius-sm: calc(var(--radius) - 4px);
   --radius-md: calc(var(--radius) - 2px);

@@ -1,20 +1,14 @@
 import { createFileRoute } from '@tanstack/react-router';
+import { optionalUuid } from '@/lib/search-params';
 import { VerificationWorkspace } from '@/features/verification/VerificationWorkspace';
-
-const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+import { useDocumentTitle } from '@/hooks/useDocumentTitle';
 
 function validateSearch(search: Record<string, unknown>) {
   return {
-    document:
-      typeof search.document === 'string' && uuid.test(search.document)
-        ? search.document
-        : undefined,
-    run: typeof search.run === 'string' && uuid.test(search.run) ? search.run : undefined,
-    parse: typeof search.parse === 'string' && uuid.test(search.parse) ? search.parse : undefined,
-    execution:
-      typeof search.execution === 'string' && uuid.test(search.execution)
-        ? search.execution
-        : undefined,
+    document: optionalUuid(search.document),
+    run: optionalUuid(search.run),
+    parse: optionalUuid(search.parse),
+    execution: optionalUuid(search.execution),
     location:
       typeof search.location === 'number' &&
       Number.isInteger(search.location) &&
@@ -37,5 +31,6 @@ export const Route = createFileRoute('/tenders/$tenderId/review')({
 
 function ReviewRoute() {
   const { tenderId } = Route.useParams();
+  useDocumentTitle('Review', tenderId);
   return <VerificationWorkspace tenderId={tenderId} search={Route.useSearch()} />;
 }

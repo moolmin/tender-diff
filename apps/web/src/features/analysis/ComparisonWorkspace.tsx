@@ -1,7 +1,7 @@
 import { Fragment, useMemo, useRef, useState } from 'react';
 import { ArrowRight, GitCompareArrows } from 'lucide-react';
 import { EmptyState, Identifier } from '@/components/workspace';
-import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
+import { useQuery } from '@tanstack/react-query';
 import { Link, useNavigate } from '@tanstack/react-router';
 import { Button } from '@/components/ui/button';
 import {
@@ -19,12 +19,12 @@ import {
   SheetTitle,
 } from '@/components/ui/sheet';
 import { Skeleton } from '@/components/ui/skeleton';
-import { documentKeys, listDocuments } from '@/features/documents/api';
+import { useDocuments } from '@/features/documents/api';
 import { PersistedEvidence } from '@/features/state/PersistedEvidence';
-import { getHistory } from '@/features/state/api';
 import { ApiError } from '@/lib/api/client';
-import { getState, reviewKeys } from '@/features/review/api';
+import { useStateHistory, useTenderState } from '@/features/review/api';
 import { ReviewLink } from '@/features/review/presentation';
+import { cn } from '@/lib/utils';
 import type { State } from '@/features/review/types';
 import type { Analysis } from './types';
 import { analysisKeys, analyze } from './api';
@@ -57,14 +57,8 @@ export function ComparisonWorkspace({
   const urlPair = `${from ?? ''}\u0000${to ?? ''}`;
   const draftFrom = draft?.urlPair === urlPair ? draft.from : (from ?? '');
   const draftTo = draft?.urlPair === urlPair ? draft.to : (to ?? '');
-  const state = useQuery({
-    queryKey: reviewKeys.state(tenderId),
-    queryFn: () => getState(tenderId),
-  });
-  const history = useQuery({
-    queryKey: reviewKeys.history(tenderId),
-    queryFn: () => getHistory(tenderId),
-  });
+  const state = useTenderState(tenderId);
+  const history = useStateHistory(tenderId);
   const ids = useMemo(() => (proposals ?? '').split(',').filter(Boolean).sort(), [proposals]);
   const pairValid =
     !!from &&
@@ -77,14 +71,7 @@ export function ComparisonWorkspace({
     queryFn: () => analyze(tenderId, from!, to!, ids),
     enabled: pairValid && !!state.data,
   });
-  const docs = useInfiniteQuery({
-    queryKey: documentKeys.list(tenderId),
-    initialPageParam: 0,
-    queryFn: ({ pageParam }) => listDocuments(tenderId, pageParam),
-    getNextPageParam: (lastPage, _pages, offset) =>
-      lastPage.length === 100 ? offset + 100 : undefined,
-    enabled: view === 'analysis',
-  });
+  const docs = useDocuments(tenderId, { enabled: view === 'analysis' });
   const amendments = (docs.data?.pages.flat() ?? []).filter((d) => d.kind === 'amendment');
   const selected = query.data;
   const inspectionGroups =
@@ -253,7 +240,10 @@ export function ComparisonWorkspace({
               to={view === 'changes' ? '/tenders/$tenderId/analysis' : '/tenders/$tenderId/changes'}
               params={{ tenderId }}
               search={linkSearch}
-              className="inline-flex min-h-8 items-center gap-1 rounded-sm font-medium text-primary hover:underline focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+              className={cn(
+                'inline-flex min-h-8 items-center gap-1 rounded-sm font-medium text-primary',
+                'hover:underline focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none',
+              )}
             >
               View {view === 'changes' ? 'analysis' : 'changes'}
               <ArrowRight aria-hidden="true" className="size-3.5" />

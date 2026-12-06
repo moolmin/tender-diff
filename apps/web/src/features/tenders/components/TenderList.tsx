@@ -25,7 +25,8 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
-import { EmptyState, formatDate } from '@/components/workspace';
+import { EmptyState } from '@/components/workspace';
+import { formatDate } from '@/lib/format';
 import { cn } from '@/lib/utils';
 import type { TenderListItem, TenderStage } from '../types';
 
@@ -87,8 +88,8 @@ const stages: Record<
 // Columns join as the workspace widens (the sidebar takes width from md), so the title
 // always keeps most of the row. On phones the status moves under the buyer.
 const rowGrid = cn(
-  'grid grid-cols-[minmax(0,1fr)_1rem] gap-x-4',
-  'sm:grid-cols-[minmax(0,1fr)_11rem_1rem]',
+  'grid grid-cols-1 gap-x-4',
+  'sm:grid-cols-[minmax(0,1fr)_11rem] md:grid-cols-[minmax(0,1fr)_11rem_1rem]',
   'lg:grid-cols-[minmax(0,1fr)_11rem_6.5rem_1rem]',
   'xl:grid-cols-[minmax(0,1fr)_9rem_11rem_6.5rem_1rem]',
 );
@@ -254,27 +255,26 @@ export function TenderList({
 
       {rows.length ? (
         <>
-          {/* Column labels name the metadata once instead of repeating it in every row. */}
-          <div
-            aria-hidden="true"
-            className={cn(
-              rowGrid,
-              'hidden border-b border-border-subtle px-3 pb-2 text-xs font-medium text-muted-foreground sm:grid',
-            )}
-          >
-            <span>Tender</span>
-            <span className="hidden xl:block">Solicitation no.</span>
-            <span>Status</span>
-            <span className="hidden lg:block">Created</span>
+          <div className="overflow-hidden rounded-lg border bg-card shadow-panel">
+            {/* Column labels name the metadata once instead of repeating it in every row. */}
+            <div
+              aria-hidden="true"
+              className={cn(
+                rowGrid,
+                'hidden border-b border-border-subtle bg-muted/40 px-3 py-2.5 text-xs font-medium text-muted-foreground sm:grid',
+              )}
+            >
+              <span>Tender</span>
+              <span className="hidden xl:block">Solicitation no.</span>
+              <span>Status</span>
+              <span className="hidden lg:block">Created</span>
+            </div>
+            <ul aria-label="Tenders" className="divide-y divide-border-subtle">
+              {rows.map((tender) => (
+                <TenderRow key={tender.id} tender={tender} />
+              ))}
+            </ul>
           </div>
-          <ul
-            aria-label="Tenders"
-            className="divide-y divide-border-subtle border-b border-border-subtle"
-          >
-            {rows.map((tender) => (
-              <TenderRow key={tender.id} tender={tender} />
-            ))}
-          </ul>
         </>
       ) : (
         <EmptyState
@@ -328,7 +328,7 @@ function TenderRow({ tender }: { tender: TenderListItem }) {
             'focus-visible:after:rounded-sm focus-visible:after:ring-2 focus-visible:after:ring-ring focus-visible:after:ring-inset',
           )}
         >
-          <TruncatedText className="break-words md:truncate">{tender.title}</TruncatedText>
+          <TruncatedText className="wrap-break-word md:truncate">{tender.title}</TruncatedText>
         </Link>
         <span
           className={cn(
@@ -364,7 +364,7 @@ function TenderRow({ tender }: { tender: TenderListItem }) {
         aria-hidden="true"
         strokeWidth={1.75}
         className={cn(
-          'size-4 text-muted-foreground/50 max-sm:col-start-2 max-sm:row-span-2 max-sm:row-start-1',
+          'hidden size-4 text-muted-foreground/50 md:block',
           'transition-[color,translate] group-hover:translate-x-0.5 group-hover:text-foreground-secondary motion-reduce:transition-none motion-reduce:group-hover:translate-x-0',
         )}
       />

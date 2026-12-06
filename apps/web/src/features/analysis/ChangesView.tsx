@@ -180,7 +180,7 @@ export function ChangesView({
                       tabIndex={-1}
                       aria-labelledby={`${cardId(e.change_id)}-title`}
                       className={cn(
-                        'scroll-mt-4 overflow-hidden rounded-lg border bg-card',
+                        'scroll-mt-4 overflow-hidden rounded-lg border bg-card shadow-panel',
                         'focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none',
                       )}
                     >
@@ -418,7 +418,7 @@ function Excerpts({
           {item.excerpt.text !== null &&
           item.excerpt.quote_start !== null &&
           item.excerpt.quote_end !== null ? (
-            <blockquote className="px-3 pt-1 pb-2.5 leading-6 break-words whitespace-pre-wrap text-foreground-secondary">
+            <blockquote className="px-3 pt-1 pb-2.5 leading-6 wrap-break-word whitespace-pre-wrap text-foreground-secondary">
               {item.excerpt.truncated_before && '… '}
               {item.excerpt.text.slice(0, item.excerpt.quote_start)}
               <mark className="rounded-xs bg-accent px-0.5 font-medium text-foreground">
@@ -429,7 +429,7 @@ function Excerpts({
             </blockquote>
           ) : (
             <div className="space-y-1 px-3 pt-1 pb-2.5">
-              <blockquote className="break-words whitespace-pre-wrap">
+              <blockquote className="wrap-break-word whitespace-pre-wrap">
                 {item.evidence.quote}
               </blockquote>
               <p className="text-xs text-muted-foreground">

@@ -1,4 +1,5 @@
-import { apiFetch, apiFetchWithStatus } from '@/lib/api/client';
+import { useInfiniteQuery, useIsMutating } from '@tanstack/react-query';
+import { apiFetch, apiFetchWithStatus, nextPageOffset, tenderPath } from '@/lib/api/client';
 import type {
   DocumentResponse,
   ExtractionArtifact,
@@ -19,9 +20,7 @@ export function documentContentUrl(documentId: string, page?: number) {
 }
 
 export const listDocuments = (tenderId: string, offset = 0) =>
-  apiFetch<DocumentResponse[]>(
-    `/api/tenders/${encodeURIComponent(tenderId)}/documents?limit=100&offset=${offset}`,
-  );
+  apiFetch<DocumentResponse[]>(`${tenderPath(tenderId)}/documents?limit=100&offset=${offset}`);
 
 export const listParseRuns = (documentId: string, offset = 0) =>
   apiFetch<ParseRunResponse[]>(
@@ -45,10 +44,10 @@ export async function registerDocument(
   body.set('kind', kind);
   if (kind === 'amendment' && amendmentOrder) body.set('amendment_order', amendmentOrder);
   if (publishedAt) body.set('published_at', publishedAt);
-  return apiFetchWithStatus<DocumentResponse>(
-    `/api/tenders/${encodeURIComponent(tenderId)}/documents`,
-    { method: 'POST', body },
-  );
+  return apiFetchWithStatus<DocumentResponse>(`${tenderPath(tenderId)}/documents`, {
+    method: 'POST',
+    body,
+  });
 }
 
 export const runParsing = (documentId: string) =>
@@ -67,7 +66,7 @@ export const loadExtractionArtifact = (runId: string) =>
 
 export const confirmAmendmentOrder = (tenderId: string, documentId: string, order: number) =>
   apiFetch<DocumentResponse>(
-    `/api/tenders/${encodeURIComponent(tenderId)}/documents/${encodeURIComponent(documentId)}/amendment-order`,
+    `${tenderPath(tenderId)}/documents/${encodeURIComponent(documentId)}/amendment-order`,
     {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
@@ -89,3 +88,36 @@ export function acquireWorkspaceOperation(tenderId: string) {
   activeWorkspaces.add(tenderId);
   return () => activeWorkspaces.delete(tenderId);
 }
+
+/** True while any document operation for this tender is in flight. */
+export function useWorkspaceBusy(tenderId: string) {
+  return useIsMutating({ mutationKey: documentKeys.operation(tenderId) }) > 0;
+}
+
+export const useDocuments = (tenderId: string, options?: { enabled?: boolean }) =>
+  useInfiniteQuery({
+    queryKey: documentKeys.list(tenderId),
+    initialPageParam: 0,
+    queryFn: ({ pageParam }) => listDocuments(tenderId, pageParam),
+    getNextPageParam: nextPageOffset,
+    ...options,
+  });
+
+// An undefined document id keeps the query idle until a document is selected.
+export const useParseRuns = (documentId: string | undefined) =>
+  useInfiniteQuery({
+    queryKey: documentKeys.parseRuns(documentId ?? ''),
+    initialPageParam: 0,
+    queryFn: ({ pageParam }) => listParseRuns(documentId!, pageParam),
+    getNextPageParam: nextPageOffset,
+    enabled: !!documentId,
+  });
+
+export const useExtractionRuns = (documentId: string | undefined) =>
+  useInfiniteQuery({
+    queryKey: documentKeys.extractionRuns(documentId ?? ''),
+    initialPageParam: 0,
+    queryFn: ({ pageParam }) => listExtractionRuns(documentId!, pageParam),
+    getNextPageParam: nextPageOffset,
+    enabled: !!documentId,
+  });

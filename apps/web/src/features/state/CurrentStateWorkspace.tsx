@@ -1,4 +1,3 @@
-import { useQuery } from '@tanstack/react-query';
 import { Link, useNavigate } from '@tanstack/react-router';
 import { useRef } from 'react';
 import { FileSearch, History, Layers } from 'lucide-react';
@@ -15,9 +14,8 @@ import {
 } from '@/components/ui/sheet';
 import { Skeleton } from '@/components/ui/skeleton';
 import { ApiError } from '@/lib/api/client';
-import { getState, reviewKeys } from '@/features/review/api';
+import { useStateHistory, useTenderState } from '@/features/review/api';
 import type { State, StateFact, StateRequirement, StateValue } from '@/features/review/types';
-import { getHistory } from './api';
 import { PersistedEvidence } from './PersistedEvidence';
 const displayValue = (v: StateValue) => String(v.value);
 
@@ -33,14 +31,8 @@ export function CurrentStateWorkspace({
   const navigate = useNavigate();
   const trigger = useRef<HTMLButtonElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
-  const current = useQuery({
-    queryKey: reviewKeys.state(tenderId),
-    queryFn: () => getState(tenderId),
-  });
-  const history = useQuery({
-    queryKey: reviewKeys.history(tenderId),
-    queryFn: () => getHistory(tenderId),
-  });
+  const current = useTenderState(tenderId);
+  const history = useStateHistory(tenderId);
   const selected = revision ? history.data?.find((s) => s.id === revision) : current.data;
   const currentStatusUnknown = !!revision && current.isError;
   const markerMissing =
@@ -367,7 +359,7 @@ function StateTable({
           None in this snapshot
         </p>
       ) : (
-        <div className="overflow-x-auto rounded-lg border bg-card">
+        <div className="overflow-x-auto rounded-lg border bg-card shadow-panel">
           <table className="w-full min-w-180 text-left text-sm">
             <thead>
               <tr>
@@ -386,7 +378,7 @@ function StateTable({
                   <th scope="row" className="pl-4 text-left font-medium">
                     {name(row)}
                   </th>
-                  <td className="break-words">{displayValue(row.value)}</td>
+                  <td className="wrap-break-word">{displayValue(row.value)}</td>
                   <td className="text-xs text-muted-foreground">{row.value.kind}</td>
                   <td>
                     <Identifier value={row.id} />

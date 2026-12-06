@@ -1,5 +1,6 @@
 /* eslint-disable @typescript-eslint/no-explicit-any -- Aggregate dictionaries retain API-defined dynamic keys. */
 import { useMemo, useState } from 'react';
+import { ListFilter } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { Note, SectionHeader } from '@/components/workspace';
@@ -17,13 +18,13 @@ const readable = (key: string) =>
     .replace(/\b\w/g, (letter) => letter.toUpperCase());
 const percent = (value: number | null | undefined) =>
   value == null ? 'n/a' : `${(value * 100).toFixed(1)}%`;
-function Help({ children }: { children: React.ReactNode }) {
+function Help({ children, label }: { children: React.ReactNode; label: string }) {
   return (
     <Tooltip>
       <TooltipTrigger asChild>
         <button
           type="button"
-          aria-label="Metric definition"
+          aria-label={label}
           className="ml-1 inline-flex rounded-sm text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
         >
           <span aria-hidden="true">ⓘ</span>
@@ -31,6 +32,24 @@ function Help({ children }: { children: React.ReactNode }) {
       </TooltipTrigger>
       <TooltipContent className="max-w-64">{children}</TooltipContent>
     </Tooltip>
+  );
+}
+function MethodHeader({ column }: { column: { key: string; label: string; secondary?: string } }) {
+  return (
+    <>
+      <span className="inline-flex items-center gap-1">
+        {column.label}
+        {column.key.includes('oracle') && (
+          <Help label={`About ${column.label}`}>Uses ground truth; not system performance.</Help>
+        )}
+      </span>
+      {column.secondary && column.secondary !== column.label && (
+        <span className="block text-xs font-normal text-muted-foreground">{column.secondary}</span>
+      )}
+      {column.key.includes('oracle') && (
+        <span className="block text-xs font-normal">Oracle-assisted · upper bound</span>
+      )}
+    </>
   );
 }
 function MethodColumns({
@@ -150,11 +169,23 @@ function metricCell(
         <TooltipContent>undefined: zero denominator</TooltipContent>
       </Tooltip>
     );
+  const micro = typeof metric === 'object' ? (metric.micro ?? metric) : undefined;
+  const value = micro ? percent(micro.value) : formatMetricValue(metric);
+  const fraction =
+    micro?.numerator != null && micro.denominator != null
+      ? `${micro.numerator}/${micro.denominator}`
+      : null;
   const n = metric.macro?.contributing_case_count;
   const content = (
-    <span className="tabular-nums">
-      {formatMetricValue(metric)}
-      {n != null && <span className="ml-1.5 text-xs text-muted-foreground">n={n}</span>}
+    <span className="inline-flex flex-col items-start gap-0.5">
+      <span className="font-medium tabular-nums">{value}</span>
+      {(fraction || n != null) && (
+        <span className="text-xs text-muted-foreground tabular-nums">
+          {fraction && <span> {fraction}</span>}
+          {fraction && n != null && ' '}
+          {n != null && <span>n={n}</span>}
+        </span>
+      )}
     </span>
   );
   return metric.macro?.value != null ? (
@@ -214,41 +245,73 @@ function Comparison({ run, mode }: { run: RunDetail; mode: Mode }) {
   return (
     <section className="space-y-3">
       <SectionHeader title="Method comparison" />
-      {hasAllViews && hasScoredViews && (
-        <div role="group" aria-label="Case view" className="inline-flex rounded-md border p-0.5">
-          <button
-            className={cn('rounded px-2 py-1 text-xs', view === 'scored' && 'bg-muted font-medium')}
-            onClick={() => setViewMode('scored')}
-          >
-            Scored
-          </button>
-          <button
-            className={cn(
-              'rounded px-2 py-1 text-xs',
-              view === 'all_cases' && 'bg-muted font-medium',
-            )}
-            onClick={() => setViewMode('all_cases')}
-          >
-            All cases
-          </button>
-        </div>
-      )}
-      <Button
-        variant="ghost"
-        size="sm"
-        className="h-7 px-2"
-        aria-expanded={showAll}
-        onClick={() => setShowAll((value) => !value)}
-      >
-        {showAll ? 'Show headline metrics' : 'Show all metrics'}
-      </Button>
+      <div className="flex flex-wrap items-center gap-2">
+        {hasAllViews && hasScoredViews && (
+          <div className="flex items-center gap-2">
+            <span className="text-xs text-muted-foreground">Cases</span>
+            <div
+              role="group"
+              aria-label="Case view"
+              className="inline-flex rounded-md border p-0.5"
+            >
+              <button
+                type="button"
+                aria-pressed={view === 'scored'}
+                className={cn(
+                  'rounded px-2 py-1 text-xs outline-none focus-visible:ring-2 focus-visible:ring-ring',
+                  view === 'scored'
+                    ? 'bg-accent font-semibold text-accent-foreground'
+                    : 'hover:bg-surface-hover',
+                )}
+                onClick={() => setViewMode('scored')}
+              >
+                Scored
+              </button>
+              <button
+                type="button"
+                aria-pressed={view === 'all_cases'}
+                className={cn(
+                  'rounded px-2 py-1 text-xs outline-none focus-visible:ring-2 focus-visible:ring-ring',
+                  view === 'all_cases'
+                    ? 'bg-accent font-semibold text-accent-foreground'
+                    : 'hover:bg-surface-hover',
+                )}
+                onClick={() => setViewMode('all_cases')}
+              >
+                All cases
+              </button>
+            </div>
+          </div>
+        )}
+        <Button
+          variant="outline"
+          size="sm"
+          className="h-8 px-2"
+          aria-expanded={showAll}
+          onClick={() => setShowAll((value) => !value)}
+        >
+          <ListFilter aria-hidden="true" className="size-4" />
+          {showAll ? 'Show headline metrics' : 'Show all metrics'}
+        </Button>
+      </div>
       {groups.map(([cohort, split]) => (
         <div key={JSON.stringify([cohort, split])} className="overflow-hidden rounded-lg border">
-          <div className="border-b px-3 py-2 text-xs text-muted-foreground">
-            Cohort: {cohort} · Split: {split}
+          <div className="border-b px-3 py-2">
+            <SectionHeader
+              level={3}
+              title={
+                <>
+                  Cohort: {cohort} · Split: {split}
+                </>
+              }
+            />
           </div>
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[40rem] text-sm">
+            <table className="w-full min-w-160 table-fixed text-sm">
+              <colgroup>
+                <col className="w-52" />
+                <col span={columns.length} />
+              </colgroup>
               <thead>
                 <tr>
                   <th scope="col" className="text-left">
@@ -265,22 +328,7 @@ function Comparison({ run, mode }: { run: RunDetail; mode: Mode }) {
                         methodLabelClass(c.key),
                       )}
                     >
-                      <span className="inline-flex items-center gap-1">
-                        {c.label}
-                        {c.key.includes('oracle') && (
-                          <Help>Uses ground truth; not system performance.</Help>
-                        )}
-                      </span>
-                      {c.secondary && c.secondary !== c.label && (
-                        <span className="block text-xs font-normal text-muted-foreground">
-                          {c.secondary}
-                        </span>
-                      )}
-                      {c.key.includes('oracle') && (
-                        <span className="block text-xs font-normal">
-                          Oracle-assisted · upper bound
-                        </span>
-                      )}
+                      <MethodHeader column={c} />
                     </th>
                   ))}
                 </tr>
@@ -323,7 +371,7 @@ function Comparison({ run, mode }: { run: RunDetail; mode: Mode }) {
                   <tr key={key}>
                     <th scope="row" className="text-left font-medium">
                       {label}
-                      <Help>
+                      <Help label={`About ${label}`}>
                         {label}: micro value uses the stored numerator and denominator; n is
                         contributing cases.
                       </Help>
@@ -407,7 +455,7 @@ function Comparison({ run, mode }: { run: RunDetail; mode: Mode }) {
                     <tr key={`pres-${key}`}>
                       <th scope="row" className="text-left font-medium">
                         Preservation after A{Number(key.split('.')[1]) + 1}
-                        <Help>
+                        <Help label={`About Preservation after A${Number(key.split('.')[1]) + 1}`}>
                           Preservation metric after the amendment, over unaffected requirements.
                         </Help>
                       </th>
@@ -462,7 +510,7 @@ function Comparison({ run, mode }: { run: RunDetail; mode: Mode }) {
         </div>
       ))}
       {mode === 'end_to_end' && (
-        <div className="space-y-3">
+        <div className="mt-6 space-y-3 border-t pt-4">
           <SectionHeader title="TenderDiff diagnostics" meta="Not comparable to baseline" />
           <Note>These diagnostic metrics have no baseline counterpart.</Note>
           {groups.map(([cohort, split]) => {
@@ -475,19 +523,39 @@ function Comparison({ run, mode }: { run: RunDetail; mode: Mode }) {
                 key={JSON.stringify([cohort, split])}
                 className="overflow-hidden rounded-lg border"
               >
-                <div className="border-b px-3 py-2 text-xs text-muted-foreground">
-                  Cohort: {cohort} · Split: {split}
+                <div className="border-b px-3 py-2">
+                  <SectionHeader
+                    level={3}
+                    title={
+                      <>
+                        Cohort: {cohort} · Split: {split}
+                      </>
+                    }
+                  />
                 </div>
                 <div className="overflow-x-auto">
-                  <table className="w-full min-w-[32rem] text-sm">
+                  <table className="w-full min-w-lg table-fixed text-sm">
+                    <colgroup>
+                      <col className="w-52" />
+                      <col span={diagnosticColumns.length} />
+                    </colgroup>
                     <thead>
                       <tr>
                         <th scope="col" className="text-left">
                           Diagnostic
                         </th>
                         {diagnosticColumns.map((column) => (
-                          <th key={column.key} scope="col" className="text-left">
-                            {column.label}
+                          <th
+                            key={column.key}
+                            scope="col"
+                            title={column.secondary}
+                            className={cn(
+                              'text-left',
+                              column.key.includes('oracle') && 'text-muted-foreground',
+                              methodLabelClass(column.key),
+                            )}
+                          >
+                            <MethodHeader column={column} />
                           </th>
                         ))}
                       </tr>

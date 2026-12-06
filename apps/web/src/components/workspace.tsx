@@ -218,7 +218,7 @@ export function EmptyState({
       )}
       <Heading className="font-medium">{title}</Heading>
       {children && (
-        <p className="mt-1 max-w-sm text-sm break-words text-muted-foreground">{children}</p>
+        <p className="mt-1 max-w-sm text-sm wrap-break-word text-muted-foreground">{children}</p>
       )}
       {action && <div className="mt-4">{action}</div>}
     </section>
@@ -233,11 +233,4 @@ export function Note({ children, className }: { children: ReactNode; className?:
       <span className="min-w-0">{children}</span>
     </p>
   );
-}
-
-/** Dates are shown in one consistent, unambiguous format; the raw value stays in dateTime. */
-export function formatDate(value: string) {
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return value;
-  return date.toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric' });
 }

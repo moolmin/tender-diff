@@ -1,5 +1,5 @@
 import { Link, useRouterState } from '@tanstack/react-router';
-import { ClipboardCheck, FileDiff, Files, PanelLeft } from 'lucide-react';
+import { ClipboardCheck, Files, PanelLeft } from 'lucide-react';
 import {
   Sidebar,
   SidebarContent,
@@ -30,14 +30,21 @@ export function AppSidebar() {
       <SidebarHeader className="h-12 justify-center px-3 group-data-[collapsible=icon]:px-2">
         <Link
           to="/tenders"
-          className="flex h-8 items-center gap-2 rounded-md px-2 focus-visible:ring-2 focus-visible:ring-sidebar-ring focus-visible:outline-none"
+          className={cn(
+            'flex h-8 items-center gap-2 rounded-md px-2',
+            'focus-visible:ring-2 focus-visible:ring-sidebar-ring focus-visible:outline-none',
+          )}
         >
-          <span className="-ml-1 flex-center size-6 shrink-0 rounded-md bg-primary text-primary-foreground group-data-[collapsible=icon]:ml-0">
-            <FileDiff aria-hidden="true" className="size-3.5 stroke-2" />
-          </span>
-          <span className="truncate text-[15px] font-semibold tracking-tight group-data-[collapsible=icon]:hidden">
-            TenderDiff
-          </span>
+          <img
+            src="/brand/mark.svg"
+            alt="TenderDiff"
+            className="hidden size-6 shrink-0 group-data-[collapsible=icon]:block"
+          />
+          <img
+            src="/brand/wordmark.svg"
+            alt="TenderDiff"
+            className="h-5 w-32 shrink-0 group-data-[collapsible=icon]:hidden"
+          />
         </Link>
       </SidebarHeader>
       <SidebarContent className="pt-2">
