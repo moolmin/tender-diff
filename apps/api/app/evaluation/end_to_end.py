@@ -37,6 +37,7 @@ from app.evaluation.tenderdiff_adapter import (
     run_tenderdiff_case,
     tenderdiff_outputs,
 )
+from app.extraction.experiment import repository_metadata
 from app.extraction.instructions import CONTRACT_FINGERPRINT, prompt_fingerprint
 from app.extraction.provider import (
     LLMSettings,
@@ -326,6 +327,7 @@ def run_end_to_end(
         "run_id": run_id,
         "mode": "end_to_end",
         "created_at": datetime.now(UTC).isoformat(),
+        "finished_at": datetime.now(UTC).isoformat(),
         "dataset": {
             "id": dataset.dataset_id,
             "version": dataset.dataset_version,
@@ -334,6 +336,7 @@ def run_end_to_end(
         },
         "protocol_version": "phase-9-protocol-v1",
         "scoring_version": SCORING_VERSION,
+        "repository": repository_metadata(),
         "provider_kind": provider_kind,
         "extraction_reuse": {
             "enabled": True,
@@ -348,9 +351,28 @@ def run_end_to_end(
                 "cohort": c.cohort,
                 "split": c.split,
                 "annotation": c.annotation.model_dump(mode="json"),
+                "provenance": c.provenance,
                 "documents": [d.document_id for d in c.documents],
+                "source_documents": [
+                    {"document_id": d.document_id, "source_sha256": d.sha256} for d in c.documents
+                ],
             }
             for c in selected
+        ],
+        "dataset_provenance": [
+            {
+                "case_id": case.case_id,
+                "case_version": case.case_version,
+                "cohort": case.cohort,
+                "split": case.split,
+                "annotation_status": case.annotation.status,
+                "provenance": case.provenance,
+                "documents": [
+                    {"document_id": doc.document_id, "source_sha256": doc.sha256}
+                    for doc in case.documents
+                ],
+            }
+            for case in selected
         ],
         "methods": {
             "llm_only_baseline": {

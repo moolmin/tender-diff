@@ -6,6 +6,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from datetime import UTC, date, datetime
 from decimal import Decimal
+from pathlib import Path
 from threading import Barrier
 from uuid import UUID, uuid4
 
@@ -13,7 +14,7 @@ import pytest
 from alembic import command
 from alembic.config import Config
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine, inspect, select, text
+from sqlalchemy import create_engine, func, inspect, select, text
 from sqlalchemy.engine import make_url
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, sessionmaker
@@ -29,6 +30,7 @@ from app.db.models import (
     ChangeEvidence,
     ChangeRecordORM,
     DocumentParseRunRecord,
+    EvaluationRunRecord,
     EvidenceSpanRecord,
     ExtractedFactEvidence,
     ExtractedFactRecord,
@@ -51,6 +53,7 @@ from app.db.models import (
 from app.db.repositories import (
     AmendmentRepository,
     DocumentParseRunRepository,
+    EvaluationRunRepository,
     EvidenceRepository,
     ExtractionRunRepository,
     FactRepository,
@@ -91,6 +94,9 @@ from app.domain.models import (
     UpdateRequirement,
     VerificationResult,
 )
+from app.evaluation.__main__ import _export_artifact, _rescore_artifact
+from app.evaluation.datasets import load_sequence_dataset
+from app.evaluation.extraction_mode import run_extraction_mode
 from app.extraction.artifacts import canonical_artifact_bytes
 from app.extraction.models import (
     AmendmentDocumentExtraction,
@@ -1900,7 +1906,7 @@ def test_procurement_schema_migration_constraints_and_history(migrated_schema) -
     alembic = Config("alembic.ini")
 
     with engine.connect() as connection:
-        assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "b5e2c8f1a903"
+        assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "ab91c7d4e620"
     command.check(alembic)
 
     with engine.connect() as connection:
@@ -1912,6 +1918,7 @@ def test_procurement_schema_migration_constraints_and_history(migrated_schema) -
         assert "tenders" in tables
         assert "requirement_revisions" in tables
         assert "tender_state_requirements" in tables
+        assert "evaluation_runs" in tables
         assert "alembic_version" in tables
         columns = {
             table: {
@@ -2533,7 +2540,7 @@ def test_procurement_schema_migration_constraints_and_history(migrated_schema) -
         assert connection.scalar(text("SELECT count(*) FROM tenders")) == tender_count
     command.upgrade(alembic, "head")
     with engine.connect() as connection:
-        assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "b5e2c8f1a903"
+        assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "ab91c7d4e620"
         assert connection.scalar(text("SELECT count(*) FROM tenders")) == tender_count
     command.check(alembic)
 
@@ -2567,7 +2574,7 @@ def test_procurement_schema_migration_constraints_and_history(migrated_schema) -
         assert connection.scalar(text("SELECT version_num FROM alembic_version")) is None
     command.upgrade(alembic, "head")
     with engine.connect() as connection:
-        assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "b5e2c8f1a903"
+        assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "ab91c7d4e620"
     command.check(alembic)
 
 
@@ -3368,3 +3375,174 @@ def test_content_identity_migration_refuses_ambiguous_existing_rows(migrated_sch
         )
         connection.execute(text("DELETE FROM tenders WHERE id = :id"), {"id": tender_id})
     command.upgrade(alembic, "head")
+
+
+def _real_world_evaluation_artifact(*, mode="extraction", storage_permitted=True):
+    now = datetime.now(UTC).isoformat()
+    x_hash, y_hash = "x" * 64, "y" * 64
+    records = (
+        [
+            {
+                "case_id": "permitted--original",
+                "source_sha256": x_hash,
+                "cohort": "real_world",
+                "evidence": [{"quote": "X restricted stand-in"}],
+            },
+            {
+                "case_id": "permitted--amendment",
+                "source_sha256": x_hash,
+                "cohort": "real_world",
+                "evidence": [{"quote": "X amendment stand-in"}],
+            },
+            {
+                "case_id": "permitted--original",
+                "source_sha256": y_hash,
+                "cohort": "real_world",
+                "evidence": [{"quote": "Y permitted stand-in"}],
+            },
+        ]
+        if mode == "extraction"
+        else [
+            {
+                "case_id": case_id,
+                "cohort": "real_world",
+                "raw_provider_output": f"{case_id} raw stand-in",
+                "execution": {"responses": [{"target_quote": f"{case_id} response stand-in"}]},
+                "evidence": [{"quote": f"{case_id} evidence stand-in"}],
+            }
+            for case_id in ("restricted", "permitted")
+        ]
+    )
+    if mode == "end_to_end":
+        records[0]["case_id"] = "restricted"
+        records[1]["case_id"] = "permitted"
+    provenance = [
+        {
+            "case_id": "restricted",
+            "case_version": "1",
+            "cohort": "real_world",
+            "split": "development",
+            "annotation_status": "human_reviewed",
+            "provenance": {
+                "artifact_storage_permitted": storage_permitted,
+                "quote_redistribution_permitted": False,
+            },
+            "documents": [{"source_sha256": x_hash}],
+        },
+        {
+            "case_id": "permitted",
+            "case_version": "1",
+            "cohort": "real_world",
+            "split": "development",
+            "annotation_status": "human_reviewed",
+            "provenance": {
+                "artifact_storage_permitted": True,
+                "quote_redistribution_permitted": True,
+            },
+            "documents": [{"source_sha256": y_hash}],
+        },
+    ]
+    return {
+        "run_id": str(uuid4()),
+        "mode": mode,
+        "created_at": now,
+        "finished_at": now,
+        "dataset": {"id": "fixture", "version": "1", "fingerprint": "a" * 64},
+        "protocol_version": "phase-9-protocol-v1",
+        "scoring_version": "reliability-scoring-v1",
+        "provider_kind": "scripted_fake",
+        "selected_cases": provenance,
+        "dataset_provenance": provenance,
+        "records": records,
+    }
+
+
+def test_real_world_evaluation_persistence_requires_permission(migrated_schema):
+    engine, _ = migrated_schema
+    with Session(engine) as session:
+        before = session.scalar(select(func.count()).select_from(EvaluationRunRecord))
+    with pytest.raises(ValueError, match="real_world_storage_not_permitted"):
+        with Session(engine) as session, session.begin():
+            EvaluationRunRepository(session).add(
+                _real_world_evaluation_artifact(storage_permitted=False)
+            )
+    with Session(engine) as session:
+        after = session.scalar(select(func.count()).select_from(EvaluationRunRecord))
+    assert after == before
+
+
+@pytest.mark.parametrize("mode", ["extraction", "end_to_end"])
+def test_real_world_evaluation_persistence_redacts_before_digest_and_blocks_rescore(
+    migrated_schema, mode
+):
+    engine, _ = migrated_schema
+    artifact = _real_world_evaluation_artifact(mode=mode)
+    with Session(engine) as session, session.begin():
+        run_id = EvaluationRunRepository(session).add(artifact)
+    with Session(engine) as session:
+        stored = EvaluationRunRepository(session).get(run_id)
+        before_count = session.scalar(select(func.count()).select_from(EvaluationRunRecord))
+    x_rows = [
+        row
+        for row in stored.artifact["records"]
+        if row.get("source_sha256") == "x" * 64 or row["case_id"] == "restricted"
+    ]
+    y_rows = [row for row in stored.artifact["records"] if row not in x_rows]
+    assert x_rows and y_rows
+    assert all("X " not in json.dumps(row) for row in x_rows)
+    assert all("[redacted]" in json.dumps(row) for row in x_rows)
+    expected_permitted_quote = (
+        "Y permitted stand-in" if mode == "extraction" else "permitted evidence stand-in"
+    )
+    assert expected_permitted_quote in json.dumps(y_rows)
+    assert stored.artifact["redaction"]["rescore_supported"] is False
+    assert (
+        stored.artifact_sha256
+        == hashlib.sha256(canonical_artifact_bytes(stored.artifact)).hexdigest()
+    )
+    exported = _export_artifact(stored.artifact, stored)
+    assert "X restricted stand-in" not in json.dumps(exported)
+    assert "X amendment stand-in" not in json.dumps(exported)
+    dataset_path = (
+        Path(__file__).parents[1] / "evaluation" / "synthetic-sequences-v1" / "dataset.json"
+    )
+    with pytest.raises(ValueError, match="rescore_unavailable_redacted_quotes"):
+        _rescore_artifact(stored.artifact, load_sequence_dataset(dataset_path), dataset_path.parent)
+    with Session(engine) as session:
+        after_count = session.scalar(select(func.count()).select_from(EvaluationRunRecord))
+    assert after_count == before_count
+    expected_original_quote = (
+        "X restricted stand-in" if mode == "extraction" else "restricted evidence stand-in"
+    )
+    assert expected_original_quote in json.dumps(artifact)
+
+
+def test_synthetic_evaluation_persistence_rescore_and_export_preserve_artifact(migrated_schema):
+    engine, _ = migrated_schema
+    dataset_path = (
+        Path(__file__).parents[1] / "evaluation" / "synthetic-sequences-v1" / "dataset.json"
+    )
+    dataset = load_sequence_dataset(dataset_path)
+    artifact = run_extraction_mode(
+        dataset,
+        dataset_path,
+        strategies=("native_pdf", "parsed_document"),
+        case_ids=("deadline-shift",),
+    )
+    with Session(engine) as session, session.begin():
+        run_id = EvaluationRunRepository(session).add(artifact)
+    with Session(engine) as session:
+        stored = EvaluationRunRepository(session).get(run_id)
+    assert stored.artifact["redaction"] == {
+        "redacted_record_count": 0,
+        "rescore_supported": True,
+    }
+    rescored = _rescore_artifact(stored.artifact, dataset, dataset_path.parent)
+    assert rescored == stored.artifact
+    exported = _export_artifact(stored.artifact, stored)
+    assert exported["records"] == stored.artifact["records"]
+    assert exported["export"]["artifact_sha256"] == stored.artifact_sha256
+    assert (
+        stored.artifact_sha256
+        == hashlib.sha256(canonical_artifact_bytes(stored.artifact)).hexdigest()
+    )

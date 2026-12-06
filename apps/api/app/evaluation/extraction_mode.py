@@ -147,6 +147,52 @@ def _group_records(records: list[dict], cases: list[SequenceCase]):
     return grouped
 
 
+def _paired_documents(records: list[dict], by_projected: dict, strategies: tuple[str, ...]) -> dict:
+    rec_index = {
+        (
+            by_projected[row["case_id"]][0].case_id,
+            by_projected[row["case_id"]][1].document_id,
+            row["strategy"],
+        ): row
+        for row in records
+    }
+    cases = {case.case_id: case for case, _ in by_projected.values()}
+    pairs = []
+    for case in cases.values():
+        for doc in case.documents:
+            rows = [
+                rec_index.get((case.case_id, doc.document_id, name))
+                for name in ("native_pdf", "parsed_document")
+            ]
+            if all(row and row["outcome"] == "succeeded" for row in rows):
+                pairs.append(
+                    {
+                        "case_id": case.case_id,
+                        "document_id": doc.document_id,
+                        "native": rows[0]["phase9_score"],
+                        "parsed": rows[1]["phase9_score"],
+                    }
+                )
+    return {
+        "applicable": {"native_pdf", "parsed_document"} <= set(strategies),
+        "documents": pairs,
+    }
+
+
+def _extraction_aggregates(
+    records: list[dict],
+    cases: list[SequenceCase],
+    fallback_scores: dict[str, dict],
+    pricing: dict | None,
+) -> dict:
+    aggregates = _aggregate_group(records, cases, fallback_scores)
+    for (strategy, cohort, split), rows in _group_records(records, cases).items():
+        group = aggregates[strategy][cohort][split]
+        group["operational_totals"] = _operational_totals(rows)
+        group["estimated_cost"] = estimate_cost(rows, pricing)
+    return aggregates
+
+
 def _operational_totals(records: list[dict]) -> dict:
     fields = {
         "input_tokens": "input_tokens",
@@ -288,47 +334,24 @@ def run_extraction_mode(
         cost = estimate_cost([record], pricing)
         record["estimated_cost"] = cost
     cases_by_record = [by_projected[record["case_id"]][0] for record in result["records"]]
-    aggregates = _aggregate_group(result["records"], cases_by_record, fallback_scores)
-    for (strategy, cohort, split), rows in _group_records(
-        result["records"], cases_by_record
-    ).items():
-        group = aggregates[strategy][cohort][split]
-        group["operational_totals"] = _operational_totals(rows)
-        group["estimated_cost"] = estimate_cost(rows, pricing)
+    aggregates = _extraction_aggregates(
+        result["records"], cases_by_record, fallback_scores, pricing
+    )
     selected_docs = [
         {
             "case_id": case.case_id,
             "cohort": case.cohort,
             "split": case.split,
             "annotation": case.annotation.model_dump(mode="json"),
+            "provenance": case.provenance,
             "documents": [doc.document_id for doc in case.documents],
+            "source_documents": [
+                {"document_id": doc.document_id, "source_sha256": doc.sha256}
+                for doc in case.documents
+            ],
         }
         for case in selected
     ]
-    pairs = []
-    rec_index = {
-        (
-            by_projected[r["case_id"]][0].case_id,
-            by_projected[r["case_id"]][1].document_id,
-            r["strategy"],
-        ): r
-        for r in result["records"]
-    }
-    for case in selected:
-        for doc in case.documents:
-            rows = [
-                rec_index.get((case.case_id, doc.document_id, name))
-                for name in ("native_pdf", "parsed_document")
-            ]
-            if all(row and row["outcome"] == "succeeded" for row in rows):
-                pairs.append(
-                    {
-                        "case_id": case.case_id,
-                        "document_id": doc.document_id,
-                        "native": rows[0]["phase9_score"],
-                        "parsed": rows[1]["phase9_score"],
-                    }
-                )
     cohorts = {case.cohort for case in selected}
     limitations = [
         "Synthetic cohort is not real-world evidence when only synthetic cases ran."
@@ -347,6 +370,7 @@ def run_extraction_mode(
         "run_id": str(uuid4()),
         "mode": "extraction",
         "created_at": datetime.now(UTC).isoformat(),
+        "finished_at": datetime.now(UTC).isoformat(),
         "dataset": {
             "id": dataset.dataset_id,
             "version": dataset.dataset_version,
@@ -359,6 +383,21 @@ def run_extraction_mode(
         "provider_kind": provider_kind,
         "include_held_out": include_held_out,
         "selected_cases": selected_docs,
+        "dataset_provenance": [
+            {
+                "case_id": case.case_id,
+                "case_version": case.case_version,
+                "cohort": case.cohort,
+                "split": case.split,
+                "annotation_status": case.annotation.status,
+                "provenance": case.provenance,
+                "documents": [
+                    {"document_id": doc.document_id, "source_sha256": doc.sha256}
+                    for doc in case.documents
+                ],
+            }
+            for case in selected
+        ],
         "strategies": {
             strategy: {
                 "prompt_fingerprint": prompt_fingerprint(strategy),
@@ -369,11 +408,9 @@ def run_extraction_mode(
         },
         "records": result["records"],
         "aggregates": aggregates,
-        "paired": {
-            "applicable": {"native_pdf", "parsed_document"} <= set(strategies),
-            "documents": pairs,
-        },
+        "paired": _paired_documents(result["records"], by_projected, strategies),
         "pricing_basis": cost["basis"],
+        "pricing": pricing,
         "estimated_cost": cost,
         "limitations": limitations,
     }

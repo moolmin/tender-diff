@@ -10,6 +10,7 @@ import hashlib
 import json
 from collections.abc import Mapping
 from dataclasses import dataclass
+from datetime import datetime
 from typing import TYPE_CHECKING, Any
 from uuid import UUID, uuid4
 
@@ -27,6 +28,7 @@ from app.db.models import (
     ChangeEvidence,
     ChangeRecordORM,
     DocumentParseRunRecord,
+    EvaluationRunRecord,
     EvidenceSpanRecord,
     ExtractedFactEvidence,
     ExtractedFactRecord,
@@ -67,6 +69,7 @@ from app.domain.models import (
     UpdateRequirement,
     derive_tender_stage,
 )
+from app.evaluation.redaction import prepare_artifact_for_storage
 from app.extraction.artifacts import canonical_artifact_bytes
 from app.extraction.models import AmendmentDocumentExtraction, OriginalDocumentExtraction
 from app.parsing.models import ParserMetadata, ParsingStatus
@@ -89,6 +92,104 @@ class PersistedDataIntegrityError(RepositoryIntegrityError):
 
 class DocumentRegistrationConflict(ValueError):
     """A source document conflicts with an existing logical document or tender slot."""
+
+
+class EvaluationRunRepository:
+    """Append-only evaluation history; the caller owns the transaction."""
+
+    def __init__(self, session: Session):
+        self.session = session
+
+    @staticmethod
+    def status(artifact: Mapping[str, Any]) -> str:
+        records = artifact.get("records", [])
+        if artifact.get("failure") or not records:
+            return "failed"
+        complete = [
+            r.get("execution", {}).get("status") == "completed"
+            if isinstance(r.get("execution"), Mapping)
+            else r.get("outcome") == "succeeded"
+            for r in records
+        ]
+        succeeded = sum(complete)
+        return "completed" if succeeded == len(records) else "partial" if succeeded else "failed"
+
+    @staticmethod
+    def _artifact(row: EvaluationRunRecord) -> dict[str, Any]:
+        artifact = row.artifact
+        digest = hashlib.sha256(canonical_artifact_bytes(artifact)).hexdigest()
+        if digest != row.artifact_sha256:
+            raise PersistedDataIntegrityError("Stored evaluation artifact digest mismatch")
+        return artifact
+
+    def add(self, artifact: Mapping[str, Any], *, rescored_from_run_id: UUID | None = None) -> UUID:
+        value = prepare_artifact_for_storage(dict(artifact))
+        content = canonical_artifact_bytes(value)
+        digest = hashlib.sha256(content).hexdigest()
+        dataset = value["dataset"]
+        repository = value.get("repository", {})
+        run_id = UUID(value["run_id"])
+        created = datetime.fromisoformat(value["created_at"])
+        finished = datetime.fromisoformat(value.get("finished_at", value["created_at"]))
+        provider = value.get("provider_kind", "scripted_fake")
+        self.session.add(
+            EvaluationRunRecord(
+                id=run_id,
+                mode=value["mode"],
+                dataset_id=dataset["id"],
+                dataset_version=dataset["version"],
+                dataset_fingerprint=dataset["fingerprint"],
+                status=self.status(value),
+                provider_kind=provider if isinstance(provider, str) else "mixed",
+                protocol_version=value["protocol_version"],
+                scoring_version=value["scoring_version"],
+                git_revision=repository.get("revision"),
+                git_dirty=repository.get("dirty"),
+                created_at=created,
+                finished_at=finished,
+                artifact=json.loads(content),
+                artifact_sha256=digest,
+                rescored_from_run_id=rescored_from_run_id,
+            )
+        )
+        self.session.flush()
+        return run_id
+
+    def get(self, run_id: UUID) -> EvaluationRunRecord | None:
+        row = self.session.get(EvaluationRunRecord, run_id)
+        if row is not None:
+            self._artifact(row)
+        return row
+
+    def list(self, mode: str | None = None, *, limit: int = 50, offset: int = 0):
+        if limit < 1 or offset < 0:
+            raise ValueError("invalid_pagination")
+        query = select(EvaluationRunRecord)
+        if mode is not None:
+            query = query.where(EvaluationRunRecord.mode == mode)
+        rows = self.session.scalars(
+            query.order_by(EvaluationRunRecord.created_at.desc(), EvaluationRunRecord.id)
+            .limit(limit)
+            .offset(offset)
+        ).all()
+        return [
+            {
+                "id": r.id,
+                "mode": r.mode,
+                "dataset_id": r.dataset_id,
+                "dataset_version": r.dataset_version,
+                "dataset_fingerprint": r.dataset_fingerprint,
+                "status": r.status,
+                "provider_kind": r.provider_kind,
+                "protocol_version": r.protocol_version,
+                "scoring_version": r.scoring_version,
+                "created_at": r.created_at,
+                "finished_at": r.finished_at,
+                "artifact_sha256": r.artifact_sha256,
+                "rescored_from_run_id": r.rescored_from_run_id,
+            }
+            for r in rows
+        ]
 
 
 class MissingTenderError(ValueError):

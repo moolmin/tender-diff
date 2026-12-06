@@ -10,7 +10,14 @@
       "cohort": "real_world",
       "split": "development",
       "scenario_tags": [],
-      "provenance": {"source_urls": [], "retrieved_at": null, "retrieval_method": null, "licence": "record redistribution rights"},
+      "provenance": {
+        "source_urls": [],
+        "retrieved_at": null,
+        "retrieval_method": null,
+        "licence": "record redistribution rights",
+        "artifact_storage_permitted": false,
+        "quote_redistribution_permitted": false
+      },
       "annotation": {"status": "llm_draft", "coverage": "partial", "annotator": null, "reviewed_at": null, "notes": "Pending human review."},
       "documents": [],
       "expected_states": [],

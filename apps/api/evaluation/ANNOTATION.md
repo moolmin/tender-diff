@@ -7,4 +7,5 @@
 - Record conflicting, ambiguous, or unsupported amendment instructions as issues and keep affected values unchanged unless evidence resolves them. Reference only keys present before the issue document.
 - Use `out_of_scope` for relevant facts the modeled state cannot represent; do not force them into a requirement.
 - Mark synthetic fixtures `synthetic_by_construction`; never claim a human review. `human_reviewed` requires a real annotator role and review timestamp. Use `partial` when relevant information is intentionally incomplete.
+- For `real_world` cases, set `provenance.artifact_storage_permitted` and `provenance.quote_redistribution_permitted` explicitly. Only JSON `true` grants the corresponding permission; missing flags, strings, and `false` deny it. The free-text `licence` documents the rights assessment but is never parsed by the application.
 - Use `development` for cases that may inform method changes and `held_out` only for frozen evaluation. Never tune against held-out results.
