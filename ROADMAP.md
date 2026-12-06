@@ -193,7 +193,7 @@ A presentation-only refinement of the Phase 9 Evaluations workspace, part of the
 
 - [x] Present the selected run's identity, dataset, protocol, scoring, and scope as a labelled run context with grouped interpretation caveats
 - [x] Improve method comparison readability: aligned cohort tables, clearer view controls, and secondary fractions and sample counts
-- [ ] Make case results scannable with a compact per-method status and headline-metric grid
+- [x] Make case results scannable with a compact per-method status and headline-metric grid
 - [ ] Validate responsive layouts, keyboard navigation, focus, and accessible names in a browser
 
 ### Phase 10 — Release

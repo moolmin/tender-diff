@@ -12,6 +12,13 @@ import type { Mode, RunDetail, RunMethod } from '../types';
 import { methodLabel, methodLabelClass } from './labels';
 
 const precedence = ['failed', 'partial', 'unknown', 'unavailable', 'completed'];
+type HeadlineMetric = {
+  label?: string;
+  value: string;
+  fraction?: string;
+  context?: string;
+};
+
 const summary = (method: RunMethod, mode: Mode) => {
   const keys =
     mode === 'extraction'
@@ -19,20 +26,27 @@ const summary = (method: RunMethod, mode: Mode) => {
       : ['operations.f1', 'operations.precision', 'acceptance.precision'];
   const key = keys.find((candidate) => method.metrics[candidate] !== undefined);
   const metric = key ? method.metrics[key] : undefined;
-  const label =
-    key === 'operations.precision'
+  const label = key
+    ? key === 'operations.precision'
       ? 'Operations precision'
       : key === 'acceptance.precision'
         ? 'Acceptance precision'
-        : key?.endsWith('f1')
+        : key.endsWith('f1')
           ? 'F1'
-          : key?.endsWith('precision')
+          : key.endsWith('precision')
             ? 'Precision'
-            : 'Recall';
+            : 'Recall'
+    : 'Metric';
   if (!metric || metric === 'not_applicable')
-    return `${label ?? 'Metric'} ${metric === 'not_applicable' ? 'Not applicable' : 'n/a'}`;
+    return {
+      label,
+      value: metric === 'not_applicable' ? 'Not applicable' : 'n/a',
+    } satisfies HeadlineMetric;
   const value = 'value' in metric ? metric.value : null;
-  return `${label ?? 'Metric'} ${value == null ? 'n/a' : `${(value * 100).toFixed(1)}%`}`;
+  return {
+    label,
+    value: value == null ? 'n/a' : `${(value * 100).toFixed(1)}%`,
+  } satisfies HeadlineMetric;
 };
 
 function grouped(methods: RunMethod[], mode: Mode) {
@@ -60,9 +74,13 @@ function grouped(methods: RunMethod[], mode: Mode) {
       (sum, metric) => sum + (metric.denominator ?? 0),
       0,
     );
-    const extractionMetric = precisionRecords.length
-      ? `${denominator ? `${((numerator / denominator) * 100).toFixed(1)}%` : 'n/a'} ${numerator}/${denominator} · Precision (${precisionRecords.length}${precisionRecords.length === records.length ? '' : ` of ${records.length}`} documents)`
-      : `n/a · Precision (0 of ${records.length} documents)`;
+    const extractionMetric: HeadlineMetric = precisionRecords.length
+      ? {
+          value: denominator ? `${((numerator / denominator) * 100).toFixed(1)}%` : 'n/a',
+          fraction: `${numerator}/${denominator}`,
+          context: `Precision (${precisionRecords.length}${precisionRecords.length === records.length ? '' : ` of ${records.length}`} documents)`,
+        }
+      : { value: 'n/a', context: `Precision (0 of ${records.length} documents)` };
     return {
       key,
       label: methodLabel(records[0].condition ?? records[0].method),
@@ -74,10 +92,35 @@ function grouped(methods: RunMethod[], mode: Mode) {
   });
 }
 
+function MetricResult({ metric }: { metric: HeadlineMetric }) {
+  return (
+    <span className="block min-w-0">
+      {metric.label && <span className="text-muted-foreground">{metric.label} </span>}
+      <span className="font-medium tabular-nums">{metric.value}</span>
+      {metric.fraction && <span className="text-muted-foreground"> {metric.fraction}</span>}
+      {metric.context && <span className="text-muted-foreground"> · {metric.context}</span>}
+    </span>
+  );
+}
+
 export function CaseList({ run, mode }: { run: RunDetail; mode: Mode }) {
   return (
-    <section>
+    <section className="@container">
       <SectionHeader title="Case results" meta={`${run.cases.length} cases`} />
+      <div
+        aria-hidden="true"
+        className="mt-2 hidden border-b border-border-subtle px-3 pb-2 text-xs font-medium text-muted-foreground @3xl:block"
+      >
+        <div className="grid grid-cols-[minmax(10rem,1fr)_minmax(0,3fr)_1rem] gap-x-4">
+          <span />
+          <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,1.5fr)] gap-x-2">
+            <span>Method</span>
+            <span>Status</span>
+            <span>Headline result</span>
+          </div>
+          <span />
+        </div>
+      </div>
       <ul
         aria-label="Evaluation cases"
         className="mt-2 divide-y divide-border-subtle border-b border-border-subtle"
@@ -92,35 +135,34 @@ export function CaseList({ run, mode }: { run: RunDetail; mode: Mode }) {
                 caseId: item.case_id,
               }}
               search={{ run: run.id }}
-              className="grid grid-cols-[minmax(0,1fr)_auto] gap-x-3 px-3 py-3 hover:bg-surface-hover focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none sm:grid-cols-[minmax(0,1fr)_24rem_1rem]"
+              className="grid grid-cols-[minmax(0,1fr)_1rem] gap-x-4 px-3 py-3 hover:bg-surface-hover focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none @3xl:grid-cols-[minmax(10rem,1fr)_minmax(0,3fr)_1rem]"
             >
-              <span className="min-w-0">
-                <span className="block font-medium">{item.case_id}</span>
+              <span className="col-span-2 min-w-0 @3xl:col-span-1">
+                <span className="block font-medium break-words">{item.case_id}</span>
                 <span className="mt-1 inline-flex rounded-full bg-muted px-2 py-0.5 text-xs text-muted-foreground">
                   {item.cohort ?? 'Cohort unknown'} / {item.split ?? 'Split unknown'}
                 </span>
-                <span className="mt-1 flex flex-col gap-1 sm:hidden">
-                  {grouped(item.methods, mode).map((method) => (
-                    <span key={method.key} className="text-xs">
-                      <span className={`font-medium ${methodLabelClass(method.id)}`}>
-                        {method.label}
-                      </span>{' '}
-                      · <Status value={method.status} /> · {method.metric}
-                    </span>
-                  ))}
-                </span>
               </span>
-              <span className="hidden min-w-[24rem] flex-col gap-1 sm:flex">
+              <span className="col-span-2 mt-2 flex min-w-0 flex-col gap-1 @3xl:col-span-1 @3xl:mt-0">
                 {grouped(item.methods, mode).map((method) => (
-                  <span key={method.key} className="text-xs whitespace-nowrap">
-                    <span className={`font-medium ${methodLabelClass(method.id)}`}>
+                  <span
+                    key={method.key}
+                    className="grid min-w-0 grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,1.5fr)] items-start gap-x-2 text-xs"
+                  >
+                    <span
+                      className={`min-w-0 font-medium break-words ${methodLabelClass(method.id)}`}
+                    >
                       {method.label}
-                    </span>{' '}
-                    · <Status value={method.status} /> · {method.metric}
+                    </span>
+                    <Status value={method.status} />
+                    <MetricResult metric={method.metric} />
                   </span>
                 ))}
               </span>
-              <ChevronRight aria-hidden="true" className="size-4 text-muted-foreground" />
+              <ChevronRight
+                aria-hidden="true"
+                className="col-start-2 row-start-1 size-4 text-muted-foreground @3xl:col-start-3"
+              />
             </Link>
           </li>
         ))}
@@ -147,8 +189,8 @@ function Status({ value }: { value: string }) {
       } as Record<string, typeof CircleHelp>
     )[value] ?? CircleHelp;
   return (
-    <span className="inline-flex items-center gap-1">
-      <Icon aria-hidden="true" className="size-3.5" />
+    <span className="inline-flex min-w-0 flex-wrap items-center gap-1">
+      <Icon aria-hidden="true" className="size-3.5 shrink-0" />
       {labels[value] ?? labels.unknown}
     </span>
   );

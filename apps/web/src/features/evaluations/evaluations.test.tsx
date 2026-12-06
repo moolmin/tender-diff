@@ -1,9 +1,9 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { createMemoryHistory, createRouter, RouterProvider } from '@tanstack/react-router';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { routeTree } from '@/routeTree.gen';
-import type { CaseRecord } from './types';
+import type { CaseRecord, RunMethod } from './types';
 
 const id = '44444444-4444-4444-8444-444444444444';
 const metric = (value: number | null, numerator: number | null, denominator: number | null) => ({
@@ -264,10 +264,21 @@ function renderApp(
     caveatOrder?: boolean;
     noMetricRecorded?: boolean;
     undefinedMetric?: boolean;
+    structuredCaseSummaries?: boolean;
   } = {},
 ) {
   const summary = runSummary(selectedMode, options.status ?? 'partial');
   const data = detail(selectedMode, options.status ?? 'partial');
+  if (options.structuredCaseSummaries && selectedMode === 'end_to_end') {
+    const methods = data.cases[0]!.methods as unknown as RunMethod[];
+    methods[0]!.metrics['operations.f1'] = 'not_applicable';
+    methods.push({
+      ...methods[0]!,
+      condition: 'summary_percent',
+      metrics: { 'operations.precision': { value: 1, numerator: 1, denominator: 1 } },
+    });
+    methods.push({ ...methods[0]!, condition: 'summary_missing', metrics: {} });
+  }
   if (options.noCases) data.cases = [];
   if (options.unknownScope) {
     const scopedCase = data.cases[0] as { cohort: string | null; split: string | null };
@@ -763,6 +774,34 @@ describe('Evaluations workspace', () => {
     expect(caseLink).toHaveTextContent('90.0% 9/10');
     expect(caseLink).toHaveTextContent('Precision (2 of 3 documents)');
     expect(caseLink).not.toHaveTextContent('100.0% 6/6');
+    const extractionResult = within(caseLink).getByText('90.0%').parentElement!;
+    expect(extractionResult).toHaveTextContent('90.0% 9/10 · Precision (2 of 3 documents)');
+    expect(within(extractionResult).getByText('9/10')).toHaveClass('text-muted-foreground');
+    expect(extractionResult.children[2]).toHaveClass('text-muted-foreground');
+    expect(extractionResult.children[2]).toHaveTextContent('Precision (2 of 3 documents)');
+  });
+  it('renders case summary states as whole values from structured metric parts', async () => {
+    renderApp('/evaluations/end-to-end', 'end_to_end', { structuredCaseSummaries: true });
+    const caseLink = await screen.findByRole('link', { name: /deadline-change/ });
+
+    const notApplicable = within(caseLink).getByText('Not applicable');
+    expect(notApplicable).toHaveClass('font-medium');
+    expect(notApplicable.parentElement).toHaveTextContent('F1 Not applicable');
+
+    const unavailable = within(caseLink)
+      .getAllByText('n/a')
+      .find(
+        (element) =>
+          element.classList.contains('font-medium') &&
+          element.parentElement?.textContent === 'Metric n/a',
+      )!;
+    expect(unavailable).toHaveClass('font-medium');
+    expect(unavailable.parentElement).toHaveTextContent('Metric n/a');
+
+    const percent = within(caseLink)
+      .getAllByText('100.0%')
+      .find((element) => element.classList.contains('font-medium'))!;
+    expect(percent.parentElement).toHaveTextContent('Operations precision 100.0%');
   });
   it('preserves caveat order and verbatim limitation text', async () => {
     renderApp('/evaluations/extraction', 'extraction', { caveatOrder: true });
