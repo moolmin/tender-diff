@@ -420,6 +420,31 @@ describe('Review verification (V1–V18)', () => {
     ]);
   });
 
+  it('verifies every unverified clue in sequence without opening the inspector', async () => {
+    const user = userEvent.setup();
+    const metadataCandidate = {
+      category: 'tender_metadata',
+      name: 'Closing date',
+      status: 'extracted',
+      extracted_value: '2026-02-01',
+      issue: null,
+      evidence: [{ page_number: 1, quote: 'Closing date: 2026-02-01' }],
+    };
+    const { calls } = setup(
+      `/tenders/${tenderId}/review?document=${docId}&run=${runId}&parse=${parseId}`,
+      { artifact: { ...artifact, output: { ...artifact.output, metadata: [metadataCandidate] } } },
+    );
+    await user.click(await screen.findByRole('button', { name: 'Load candidates' }));
+    await user.click(screen.getByRole('button', { name: 'Verify all unverified clues (2)' }));
+    expect(await screen.findByText(/2 verifications recorded/)).toBeInTheDocument();
+    expect(
+      calls
+        .filter((call) => call.init?.method === 'POST')
+        .map((call) => JSON.parse(String(call.init?.body)).inputs.candidate.collection),
+    ).toEqual(['metadata', 'requirements']);
+    expect(screen.queryByRole('heading', { name: 'Evidence inspector' })).not.toBeInTheDocument();
+  });
+
   it('R3 excludes executions with a mismatched extraction artifact digest', async () => {
     const mismatchId = '88888888-8888-4888-8888-888888888888';
     const mismatch = execution({
@@ -942,6 +967,21 @@ describe('Review verification (V1–V18)', () => {
     expect(await screen.findByRole('heading', { name: 'Evidence inspector' })).toBeInTheDocument();
     await user.keyboard('{Escape}');
     await waitFor(() => expect(trigger).toHaveFocus());
+  });
+
+  it('keeps the scroll position when opening and closing the inspector', async () => {
+    const user = userEvent.setup();
+    setup(
+      `/tenders/${tenderId}/review?document=${docId}&run=${runId}&parse=${parseId}&execution=${executionId}`,
+      { executions: [execution()] },
+    );
+    const trigger = (await screen.findAllByRole('button', { name: 'Inspect evidence' }))[0];
+    const scrollTo = vi.spyOn(window, 'scrollTo').mockImplementation(() => {});
+    await user.click(trigger);
+    expect(await screen.findByRole('heading', { name: 'Evidence inspector' })).toBeInTheDocument();
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(trigger).toHaveFocus());
+    expect(scrollTo).not.toHaveBeenCalled();
   });
 
   it('V14 preserves backend diagnostics, identifiers, rules, and extracted values verbatim', async () => {

@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useNavigate } from '@tanstack/react-router';
+import { Link, useNavigate } from '@tanstack/react-router';
 import { useRef, useState, type FormEvent } from 'react';
 import {
   AlertCircle,
@@ -49,12 +49,19 @@ import {
   useParseRuns,
   useWorkspaceBusy,
 } from './api';
+import {
+  clueInputs,
+  listAllExecutions,
+  sameInputs,
+  verifyCandidate,
+} from '@/features/verification/api';
 import { isPlaced } from './utils';
 import type {
   Candidate,
   DocumentResponse,
   ExtractionArtifact,
   ExtractionRunResponse,
+  ParseRunResponse,
   Proposal,
 } from './types';
 
@@ -247,12 +254,14 @@ export function DocumentsWorkspace({
           </EmptyState>
         ) : (
           <div className="mt-3 overflow-x-auto rounded-lg border bg-card shadow-panel">
-            <table className="w-full min-w-175 text-left text-sm">
+            <table className="w-full min-w-240 text-left text-sm">
               <thead>
                 <tr>
                   <th className="w-72 pl-5">Document</th>
                   <th>File</th>
                   <th className="w-40">Published</th>
+                  <th className="w-32">Parsing</th>
+                  <th className="w-32">Extraction</th>
                   <th className="w-44 pr-5">SHA-256</th>
                 </tr>
               </thead>
@@ -343,6 +352,12 @@ export function DocumentsWorkspace({
                         }
                       >
                         {item.published_at ?? 'Not recorded'}
+                      </td>
+                      <td>
+                        <LatestOutcome query={useParseRunsCell} documentId={item.id} />
+                      </td>
+                      <td>
+                        <LatestOutcome query={useExtractionRunsCell} documentId={item.id} />
                       </td>
                       <td className="pr-5 font-mono text-xs text-muted-foreground">
                         <span
@@ -695,6 +710,83 @@ function DocumentDetail({
     },
     onError: (error) => setNotice(errorMessage(error, 'artifact')),
   });
+  const [processStep, setProcessStep] = useState('');
+  const [processed, setProcessed] = useState<{ run: string; parse: string }>();
+  // Reuses the latest usable runs so a repeat press resumes instead of paying for another
+  // extraction; only clues without a recorded verification are verified.
+  const processDocument = useMutation({
+    mutationKey: documentKeys.operation(tenderId),
+    retry: false,
+    mutationFn: async () => {
+      const release = acquireWorkspaceOperation(tenderId);
+      try {
+        // Parse history is oldest first; extraction history is newest first.
+        let parsed: ParseRunResponse | undefined = parseRuns.hasNextPage
+          ? undefined
+          : [...(parseRuns.data?.pages.flat() ?? [])]
+              .reverse()
+              .find((run) => run.outcome !== 'failed' && !!run.artifact_sha256);
+        if (!parsed) {
+          setProcessStep('Parsing…');
+          parsed = await runParsing(document.id);
+          if (parsed.outcome === 'failed' || !parsed.artifact_sha256)
+            throw new Error('Parsing produced no usable text, so clues cannot be verified.');
+        }
+        let extracted = (extractionRuns.data?.pages.flat() ?? []).find(
+          (run) => run.outcome === 'success' && run.artifact_available,
+        );
+        if (!extracted) {
+          setProcessStep('Extracting…');
+          extracted = (await runExtraction(document.id)).data;
+          if (extracted.outcome !== 'success' || !extracted.artifact_available)
+            throw new Error('Extraction did not produce candidates.');
+        }
+        setProcessStep('Loading candidates…');
+        const candidates = await loadExtractionArtifact(extracted.id);
+        const recorded = await listAllExecutions(tenderId, extracted.id);
+        const pending = clueInputs(candidates, document, extracted, parsed).filter(
+          (inputs) => !recorded.some((item) => sameInputs(item.verification.inputs, inputs)),
+        );
+        for (const [index, inputs] of pending.entries()) {
+          setProcessStep(`Verifying ${index + 1} of ${pending.length}…`);
+          await verifyCandidate(tenderId, inputs);
+        }
+        return { parsed, extracted, verified: pending.length };
+      } finally {
+        release();
+        setProcessStep('');
+      }
+    },
+    onSuccess: ({ parsed, extracted, verified }) => {
+      setProcessed({ run: extracted.id, parse: parsed.id });
+      setNotice(
+        `Document processed. ${verified} clue${verified === 1 ? '' : 's'} verified. Verification does not change tender state.`,
+      );
+    },
+    onError: (error) => {
+      if (error instanceof ApiError && error.code === 'extraction_disabled') {
+        onExtractionDisabled();
+        setNotice('Extraction is disabled on this server; processing stopped after parsing.');
+        return;
+      }
+      setNotice(
+        error instanceof ApiError || error instanceof WorkspaceBusyError
+          ? errorMessage(error, 'process')
+          : error instanceof Error
+            ? error.message
+            : errorMessage(error, 'process'),
+      );
+    },
+    // Earlier steps may have been recorded even when a later one fails.
+    onSettled: () =>
+      Promise.all([
+        queryClient.invalidateQueries({ queryKey: documentKeys.parseRuns(document.id) }),
+        queryClient.invalidateQueries({ queryKey: documentKeys.extractionRuns(document.id) }),
+        queryClient.invalidateQueries({
+          queryKey: ['tenders', tenderId, 'verification-executions'],
+        }),
+      ]),
+  });
   const confirmOrder = useMutation({
     mutationKey: documentKeys.operation(tenderId),
     retry: false,
@@ -757,6 +849,38 @@ function DocumentDetail({
             <ExternalLink aria-hidden="true" className="size-4" />
             Open source PDF <span className="sr-only">opens in a new tab</span>
           </a>
+        </div>
+        <div className="flex flex-wrap items-center gap-3">
+          <Button
+            disabled={busy || processDocument.isPending || extractionDisabled}
+            onClick={() => {
+              setNotice('');
+              setProcessed(undefined);
+              processDocument.mutate();
+            }}
+          >
+            {processStep || 'Process document'}
+          </Button>
+          <p className="text-xs text-muted-foreground">
+            Parses, extracts, and verifies every clue, skipping steps already done.
+          </p>
+          {processed && (
+            <Link
+              to="/tenders/$tenderId/review"
+              params={{ tenderId }}
+              search={{
+                document: document.id,
+                run: processed.run,
+                parse: processed.parse,
+                execution: undefined,
+                location: undefined,
+                inspect: undefined,
+              }}
+              className="text-sm font-medium underline"
+            >
+              Review results
+            </Link>
+          )}
         </div>
         <Note>
           The PDF opens in a new tab. If the server cannot verify or serve it (integrity failure,
@@ -1081,6 +1205,33 @@ function ExtractionHistory({
       )}
     </div>
   );
+}
+
+// Parse history is served oldest first and extraction history newest first.
+const useParseRunsCell = (documentId: string) => {
+  const query = useParseRuns(documentId);
+  return { query, latest: query.data?.pages.flat().at(-1) };
+};
+const useExtractionRunsCell = (documentId: string) => {
+  const query = useExtractionRuns(documentId);
+  return { query, latest: query.data?.pages.flat()[0] };
+};
+
+// Shares the detail panel's run queries, so running parsing or extraction refreshes the row.
+function LatestOutcome({
+  query: useRuns,
+  documentId,
+}: {
+  query: typeof useParseRunsCell | typeof useExtractionRunsCell;
+  documentId: string;
+}) {
+  const { query, latest } = useRuns(documentId);
+  if (query.isPending) return <Skeleton className="h-4 w-16" />;
+  if (query.isError) return <span className="text-muted-foreground">Unavailable</span>;
+  // ponytail: the oldest-first parse list only knows its latest run once fully loaded.
+  if (query.hasNextPage) return <span className="text-muted-foreground">See history</span>;
+  if (!latest) return <span className="text-muted-foreground">Not run</span>;
+  return <Outcome value={latest.outcome} />;
 }
 
 function Outcome({ value }: { value: string }) {

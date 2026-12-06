@@ -35,10 +35,12 @@ import type { Candidate, ExtractionArtifact, Proposal } from '@/features/documen
 import { DecisionForm, ReviewSections } from '@/features/review/ReviewSections';
 import { DecisionHistory } from '@/features/review/DecisionHistory';
 import {
+  clueInputs,
   getDecisions,
   getExecution,
   listExecutions,
   operationKey,
+  sameInputs,
   verificationKeys,
   verifyCandidate,
 } from './api';
@@ -94,18 +96,6 @@ const message = (error: unknown, action: string) =>
       : action === 'verify'
         ? 'The verification outcome is unknown. Execution history is being refreshed.'
         : 'The requested data could not be loaded.';
-const sameInputs = (a: unknown, b: unknown): boolean =>
-  Object.is(a, b) ||
-  (!!a &&
-    !!b &&
-    typeof a === 'object' &&
-    typeof b === 'object' &&
-    Object.keys(a).length === Object.keys(b).length &&
-    Object.keys(a).every(
-      (key) =>
-        key in b &&
-        sameInputs((a as Record<string, unknown>)[key], (b as Record<string, unknown>)[key]),
-    ));
 // Tone colors only the icon; the label carries the meaning in text.
 const asPresentation = (item: Presentation) => (
   <span className="inline-flex items-start gap-1.5">
@@ -121,6 +111,7 @@ export function VerificationWorkspace({ tenderId, search }: { tenderId: string; 
   const client = useQueryClient();
   const busy = useWorkspaceBusy(tenderId);
   const [actionMessage, setActionMessage] = useState('');
+  const [progress, setProgress] = useState<{ done: number; total: number }>();
   const [trigger, setTrigger] = useState<HTMLElement | null>(null);
   const documentsQuery = useDocuments(tenderId);
   const documents = documentsQuery.data?.pages.flat() ?? [];
@@ -179,28 +170,40 @@ export function VerificationWorkspace({ tenderId, search }: { tenderId: string; 
   const verify = useMutation({
     mutationKey: operationKey(tenderId),
     retry: false,
-    mutationFn: async (inputs: VerificationInputs) => {
+    // Clues run one at a time: the API admits a single expensive operation at once.
+    mutationFn: async (batch: VerificationInputs[]) => {
       if (lock.current) throw new WorkspaceBusyError();
       lock.current = true;
       const release = acquireWorkspaceOperation(tenderId);
+      const results: VerificationExecution[] = [];
       try {
-        return await verifyCandidate(tenderId, inputs);
+        for (const inputs of batch) {
+          setProgress({ done: results.length, total: batch.length });
+          results.push(await verifyCandidate(tenderId, inputs));
+        }
+        return results;
       } finally {
         release();
         lock.current = false;
+        setProgress(undefined);
       }
     },
-    onSuccess: async (result) => {
+    onSuccess: async (results) => {
       setActionMessage(
-        `Verification recorded (${result.id}). Verification does not change tender state.`,
+        results.length === 1
+          ? `Verification recorded (${results[0].id}). Verification does not change tender state.`
+          : `${results.length} verifications recorded. Verification does not change tender state.`,
       );
       if (selectedRun)
         await client.invalidateQueries({
           queryKey: verificationKeys.history(tenderId, selectedRun.id),
         });
-      await navigate({
-        search: (old) => ({ ...old, execution: result.id, inspect: true, location: undefined }),
-      });
+      // Show a single outcome inline; the evidence inspector opens only on request.
+      if (results.length === 1)
+        await navigate({
+          search: (old) => ({ ...old, execution: results[0].id, location: undefined }),
+          resetScroll: false,
+        });
     },
     onError: async (error) => {
       setActionMessage(
@@ -208,6 +211,11 @@ export function VerificationWorkspace({ tenderId, search }: { tenderId: string; 
           ? `${message(error, 'verify')} Retry verification manually.`
           : message(error, 'verify'),
       );
+      // Earlier clues in a batch may already be recorded.
+      if (selectedRun)
+        await client.invalidateQueries({
+          queryKey: verificationKeys.history(tenderId, selectedRun.id),
+        });
       if (
         error instanceof ApiError &&
         (['network_error', 'invalid_response'].includes(error.code) ||
@@ -253,8 +261,37 @@ export function VerificationWorkspace({ tenderId, search }: { tenderId: string; 
         )
       : undefined;
   const chosenClue = execution && clueFor(execution);
+  const inputsFor = (clue: Clue): VerificationInputs | undefined =>
+    document && selectedParse && selectedRun
+      ? {
+          extraction_run_id: selectedRun.id,
+          extraction_artifact_sha256: selectedRun.artifact_sha256!,
+          document_kind: document.kind,
+          candidate: {
+            collection: clue.collection,
+            candidate_index: clue.candidateIndex,
+            evidence_index: clue.evidenceIndex,
+          },
+          source_document_id: document.id,
+          source_sha256: document.content_sha256,
+          parse_artifact: {
+            run_id: selectedParse.id,
+            artifact_sha256: selectedParse.artifact_sha256!,
+          },
+        }
+      : undefined;
+  // ponytail: checks only loaded history pages; more than 100 executions may re-verify a clue.
+  const isVerified = (inputs: VerificationInputs) =>
+    historyRows.some((item) => sameInputs(item.verification.inputs, inputs));
+  const unverified =
+    artifact && document && selectedParse && selectedRun
+      ? clueInputs(artifact, document, selectedRun, selectedParse).filter(
+          (inputs) => !isVerified(inputs),
+        )
+      : [];
   const updateSearch = (change: Partial<Search>) =>
-    navigate({ search: (old) => ({ ...old, ...change }) });
+    // Opening or closing the inspector keeps the reviewer's place in the list.
+    navigate({ search: (old) => ({ ...old, ...change }), resetScroll: false });
   const loadArtifact = async () => {
     if (!selectedRun || busy) return;
     setArtifactError('');
@@ -267,8 +304,8 @@ export function VerificationWorkspace({ tenderId, search }: { tenderId: string; 
     }
   };
   const retryVerify = () => {
-    const prior = verify.variables;
-    if (prior && !busy) verify.mutate(prior);
+    const prior = verify.variables?.filter((inputs) => !isVerified(inputs));
+    if (prior?.length && !busy) verify.mutate(prior);
   };
   const loadMore = () => history.fetchNextPage();
 
@@ -565,8 +602,23 @@ export function VerificationWorkspace({ tenderId, search }: { tenderId: string; 
             <span className="rounded-sm bg-muted px-1.5 py-0.5 text-xs font-medium text-muted-foreground">
               Unverified
             </span>
+            {artifact && (
+              <Button
+                className="ml-auto"
+                size="sm"
+                disabled={!unverified.length || busy || verify.isPending}
+                onClick={() => {
+                  setActionMessage('');
+                  verify.mutate(unverified);
+                }}
+              >
+                {progress
+                  ? `Verifying ${progress.done + 1} of ${progress.total}…`
+                  : `Verify all unverified clues (${unverified.length})`}
+              </Button>
+            )}
             <Button
-              className="ml-auto"
+              className={artifact ? undefined : 'ml-auto'}
               variant="outline"
               size="sm"
               disabled={busy}
@@ -625,25 +677,14 @@ export function VerificationWorkspace({ tenderId, search }: { tenderId: string; 
                               evidence_index: evidenceIndex,
                             }),
                         );
-                        const inputs: VerificationInputs | undefined =
-                          document && selectedParse && selectedRun
-                            ? {
-                                extraction_run_id: selectedRun.id,
-                                extraction_artifact_sha256: selectedRun.artifact_sha256!,
-                                document_kind: document.kind,
-                                candidate: {
-                                  collection,
-                                  candidate_index: index,
-                                  evidence_index: evidenceIndex,
-                                },
-                                source_document_id: document.id,
-                                source_sha256: document.content_sha256,
-                                parse_artifact: {
-                                  run_id: selectedParse.id,
-                                  artifact_sha256: selectedParse.artifact_sha256!,
-                                },
-                              }
-                            : undefined;
+                        const inputs = inputsFor({
+                          collection,
+                          candidate: candidate as Candidate,
+                          candidateIndex: index,
+                          evidenceIndex,
+                          quote: null,
+                          page: null,
+                        });
                         return (
                           <div key={evidenceIndex} className="mt-2 border-l-2 border-border pl-3">
                             <p className="text-xs font-medium text-muted-foreground">
@@ -663,7 +704,7 @@ export function VerificationWorkspace({ tenderId, search }: { tenderId: string; 
                               disabled={!inputs || busy || verify.isPending}
                               onClick={() => {
                                 setActionMessage('');
-                                if (inputs) verify.mutate(inputs);
+                                if (inputs) verify.mutate([inputs]);
                               }}
                             >
                               Verify this clue
