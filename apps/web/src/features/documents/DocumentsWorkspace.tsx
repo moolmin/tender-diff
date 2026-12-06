@@ -524,6 +524,7 @@ function RegisterDocumentForm({
               <PopoverContent className="w-auto p-2">
                 <Calendar
                   mode="single"
+                  captionLayout="dropdown"
                   selected={publishedAt ? parseIsoDate(publishedAt) : undefined}
                   defaultMonth={publishedAt ? parseIsoDate(publishedAt) : undefined}
                   onSelect={(date) => {
