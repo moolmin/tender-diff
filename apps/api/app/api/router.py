@@ -200,8 +200,8 @@ def create_document_router(
                     kind,
                     amendment_order,
                     published_at,
-                    factory(),
-                    active_storage(),
+                    session_factory,
+                    blob_storage,
                 )
                 response = document_response(result.document)
                 return Response(
