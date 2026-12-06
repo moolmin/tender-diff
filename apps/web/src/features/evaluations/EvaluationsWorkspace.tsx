@@ -27,6 +27,7 @@ import { useEvaluationRun, useEvaluationRuns } from './api';
 import type { Mode } from './types';
 import { Comparison } from './components/Comparison';
 import { CaseList } from './components/CaseList';
+import { StatusBadge } from './components/StatusBadge';
 import { providerLabel } from './components/labels';
 
 const modes: { value: Mode; label: string }[] = [
@@ -312,7 +313,7 @@ export function EvaluationsModePage({ mode }: { mode: Mode }) {
                   <div>
                     <dt className="text-xs text-muted-foreground">Status</dt>
                     <dd className="mt-1">
-                      <Status value={runQuery.data.status} />
+                      <StatusBadge value={runQuery.data.status} />
                     </dd>
                   </div>
                   <div>

@@ -1,16 +1,10 @@
 import { Link } from '@tanstack/react-router';
-import {
-  CheckCircle2,
-  ChevronRight,
-  CircleAlert,
-  CircleDashed,
-  CircleHelp,
-  CircleX,
-} from 'lucide-react';
+import { ChevronRight } from 'lucide-react';
 import { SectionHeader } from '@/components/workspace';
 import { cn } from '@/lib/utils';
 import type { Mode, RunDetail, RunMethod } from '../types';
 import { methodLabel, methodLabelClass } from './labels';
+import { StatusBadge } from './StatusBadge';
 
 const precedence = ['failed', 'partial', 'unknown', 'unavailable', 'completed'];
 type HeadlineMetric = {
@@ -168,7 +162,7 @@ export function CaseList({ run, mode }: { run: RunDetail; mode: Mode }) {
                     >
                       {method.label}
                     </span>
-                    <Status value={method.status} />
+                    <StatusBadge value={method.status} />
                     <span className="w-full min-w-0 @md:col-span-1 @md:w-auto">
                       <MetricResult metric={method.metric} />
                     </span>
@@ -190,43 +184,5 @@ export function CaseList({ run, mode }: { run: RunDetail; mode: Mode }) {
         ))}
       </ul>
     </section>
-  );
-}
-
-function Status({ value }: { value: string }) {
-  const labels: Record<string, string> = {
-    completed: 'Completed',
-    partial: 'Partial',
-    failed: 'Failed',
-    unavailable: 'Unavailable',
-    unknown: 'Unknown status',
-  };
-  const Icon =
-    (
-      {
-        completed: CheckCircle2,
-        partial: CircleAlert,
-        failed: CircleX,
-        unavailable: CircleDashed,
-      } as Record<string, typeof CircleHelp>
-    )[value] ?? CircleHelp;
-  const tone =
-    {
-      completed: 'border-status-connected/20 bg-status-connected/8 text-status-connected',
-      partial: 'border-status-pending/25 bg-status-pending/10 text-status-pending',
-      failed: 'border-status-unavailable/25 bg-status-unavailable/8 text-status-unavailable',
-      unavailable: 'border-border bg-muted text-status-unknown',
-    }[value] ?? 'border-border bg-muted text-status-unknown';
-  return (
-    <span
-      className={cn(
-        'inline-flex w-max min-w-max flex-nowrap items-center gap-1.5 whitespace-nowrap',
-        'rounded-md border px-2 py-0.5 font-medium',
-        tone,
-      )}
-    >
-      <Icon aria-hidden="true" className="size-3.5 shrink-0" strokeWidth={2.25} />
-      {labels[value] ?? labels.unknown}
-    </span>
   );
 }
