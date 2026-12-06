@@ -107,6 +107,14 @@ class DatasetError(ValueError):
     """Invalid dataset or source artifact."""
 
 
+def extraction_record_documents(dataset: SequenceDataset):
+    return {
+        (f"{case.case_id}--{document.document_id}", document.source_path): (case, document)
+        for case in dataset.cases
+        for document in case.documents
+    }
+
+
 def _fail(message: str) -> None:
     raise DatasetError(message)
 

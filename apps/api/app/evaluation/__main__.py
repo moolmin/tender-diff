@@ -13,7 +13,12 @@ from pydantic import TypeAdapter
 from app.db.repositories import EvaluationRunRepository
 from app.db.session import get_session_factory
 from app.evaluation.cost import validate_pricing
-from app.evaluation.datasets import DatasetError, dataset_fingerprint, load_sequence_dataset
+from app.evaluation.datasets import (
+    DatasetError,
+    dataset_fingerprint,
+    extraction_record_documents,
+    load_sequence_dataset,
+)
 from app.evaluation.end_to_end import DEFAULT_CONDITIONS, _page_texts, run_end_to_end_path
 from app.evaluation.extraction_mode import (
     _extraction_aggregates,
@@ -431,11 +436,7 @@ def _rescore_artifact(artifact, dataset, dataset_dir):
             scores.append(score)
         artifact["aggregates"] = aggregate(scores, list(cases.values()))
     else:
-        docs = {
-            (f"{c.case_id}--{d.document_id}", d.source_path): (c, d)
-            for c in dataset.cases
-            for d in c.documents
-        }
+        docs = extraction_record_documents(dataset)
         projected_cases = [
             case.model_copy(update={"case_id": row["case_id"]})
             for row in rows

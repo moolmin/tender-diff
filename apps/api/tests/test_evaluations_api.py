@@ -431,6 +431,16 @@ def test_persisted_mode_a_and_end_to_end_api_reads_are_read_only(
             case = client.get(f"{run_url}/cases/deadline-shift")
             assert case.status_code == 200
             assert case.json()["expected"]["status"] == "available"
+            case_record = case.json()["records"][0]
+            assert case_record["outcomes"]["status"] == "available"
+            outcome_text = json.dumps(case_record["outcomes"])
+            assert '"quote"' not in outcome_text
+            if artifact["mode"] == "end_to_end":
+                assert case_record["outcomes"]["documents"]
+                assert "issues" in case_record["outcomes"]
+            else:
+                assert case_record["outcomes"]["expected_items"]
+                assert case_record["outcomes"]["predicted_items"] is not None
             exported = client.get(f"{run_url}/export")
             assert exported.status_code == 200
             digest = next(
@@ -448,3 +458,94 @@ def test_persisted_mode_a_and_end_to_end_api_reads_are_read_only(
     with Session(engine) as session:
         after = session.scalar(select(func.count()).select_from(EvaluationRunRecord))
     assert after == before
+
+
+def test_case_outcomes_unavailable_reasons_and_score_integrity():
+    from types import SimpleNamespace
+
+    from app.api.evaluations import _case_outcomes
+    from app.evaluation.datasets import load_sequence_dataset
+    from app.evaluation.extraction_mode import run_extraction_mode
+    from app.evaluation.predictions import MethodCasePrediction, PredictedItem
+    from app.evaluation.scoring import SCORING_VERSION, score_case
+
+    dataset = load_sequence_dataset(
+        Path(__file__).parents[1] / "evaluation" / "synthetic-sequences-v1" / "dataset.json"
+    )
+    case = dataset.cases[0]
+    prediction = MethodCasePrediction(
+        case_id=case.case_id,
+        method="llm_only_baseline",
+        condition="baseline_unassisted",
+        execution="completed",
+        states=tuple(
+            tuple(PredictedItem(name=item.key, value=item.value, status="stated") for item in state)
+            for state in case.expected_states
+        ),
+    )
+    score = score_case(case, prediction, {})
+    run = SimpleNamespace(mode="end_to_end", scoring_version=SCORING_VERSION)
+    record = {
+        "prediction": prediction.model_dump(mode="json"),
+        "outcome": "succeeded",
+        "score": score,
+    }
+
+    def get(row=record, c=case, same=False, r=run):
+        return _case_outcomes(r, row, c, same, dataset)
+
+    available = get()
+    assert available["status"] == "available"
+    assert '"quote"' not in json.dumps(available)
+    assert get(c=None)["reason"] == "dataset_unavailable"
+    assert get(c=None, same=True)["reason"] == "fingerprint_mismatch"
+    assert (
+        get(r=SimpleNamespace(mode="end_to_end", scoring_version="old"))["reason"]
+        == "scoring_version_mismatch"
+    )
+    assert get(row={**record, "prediction": None})["reason"] == "prediction_unavailable"
+    assert get(row={**record, "score": None})["reason"] == "prediction_unavailable"
+    assert get(row={**record, "prediction": {"bad": True}})["reason"] == "prediction_unparseable"
+    assert get(row={**record, "score": {}})["reason"] == "score_mismatch"
+    assert (
+        get(row={**record, "outcome": "failed", "prediction": None})["reason"]
+        == "prediction_unavailable"
+    )
+    extraction_artifact = run_extraction_mode(
+        dataset,
+        Path(__file__).parents[1] / "evaluation" / "synthetic-sequences-v1" / "dataset.json",
+        strategies=("native_pdf",),
+        case_ids=(case.case_id,),
+    )
+    extraction_record = extraction_artifact["records"][0]
+    extraction_outcomes = _case_outcomes(
+        SimpleNamespace(mode="extraction", scoring_version=SCORING_VERSION),
+        extraction_record,
+        case,
+        False,
+        dataset,
+    )
+    assert extraction_outcomes["status"] == "available"
+    assert extraction_outcomes["expected_items"]
+    assert '"quote"' not in json.dumps(extraction_outcomes)
+    extraction_run = SimpleNamespace(mode="extraction", scoring_version=SCORING_VERSION)
+    assert (
+        _case_outcomes(
+            extraction_run,
+            {**extraction_record, "outcome": "failed"},
+            case,
+            False,
+            dataset,
+        )["reason"]
+        == "prediction_unavailable"
+    )
+    assert (
+        _case_outcomes(
+            extraction_run,
+            {**extraction_record, "source_document": None},
+            case,
+            False,
+            dataset,
+        )["reason"]
+        == "prediction_unavailable"
+    )

@@ -12,9 +12,319 @@ from app.evaluation.predictions import (
     PredictedItem,
     PredictedOperation,
 )
-from app.evaluation.scoring import Metric, aggregate, score_case, score_extraction
+from app.evaluation.scoring import (
+    Metric,
+    aggregate,
+    extraction_item_outcomes,
+    issue_outcomes,
+    score_case,
+    score_extraction,
+    state_item_outcomes,
+)
 
 DATA = Path(__file__).parents[1] / "evaluation" / "synthetic-sequences-v1"
+
+
+def test_state_item_outcomes_cover_alias_values_duplicates_extras_and_unproduced():
+    case = _case()
+    expected = case.expected_states[0][0].model_copy(
+        update={"aliases": ("alternate deadline",), "value_aliases": ("May 14",)}
+    )
+    rows = (
+        PredictedItem(name=" alternate deadline ", value="may 14", status="stated"),
+        PredictedItem(name=expected.key, value="wrong", status="stated"),
+        PredictedItem(name="unknown field", value="x", status="stated"),
+        PredictedItem(name=expected.key, value=None, status="uncertain"),
+    )
+    result = state_item_outcomes(rows, (expected,))
+    assert [item["outcome"] for item in result["items"]] == [
+        "correct",
+        "duplicate",
+        "extra",
+        "not_scored",
+    ]
+    assert result["items"][0]["expected_key"] == expected.key
+    assert result["items"][0]["value_match"] == "alias"
+    normalized = state_item_outcomes(
+        (PredictedItem(name=expected.key, value=f" {expected.value.upper()} ", status="stated"),),
+        (expected,),
+    )
+    assert normalized["items"][0]["value_match"] == "normalized"
+    overlapping_alias = expected.model_copy(
+        update={"value_aliases": (f" {expected.value.upper()} ",)}
+    )
+    overlapping = state_item_outcomes(
+        (PredictedItem(name=expected.key, value=f" {expected.value.upper()} ", status="stated"),),
+        (overlapping_alias,),
+    )
+    assert overlapping["items"][0]["value_match"] == "normalized"
+    assert (
+        score_case(
+            case,
+            MethodCasePrediction(
+                case_id=case.case_id,
+                method="llm_only_baseline",
+                condition="baseline_unassisted",
+                execution="completed",
+                states=(
+                    (
+                        PredictedItem(
+                            name=expected.key, value=f" {expected.value.upper()} ", status="stated"
+                        ),
+                    ),
+                ),
+            ),
+            {},
+        )["snapshots"][0]["exact_value_correct"]
+        == 1
+    )
+    absent = state_item_outcomes(None, (expected,))
+    assert absent == {"produced": False, "items": [], "missing_keys": [expected.key]}
+
+
+def test_issue_outcomes_keep_silent_resolution_separate_from_detection():
+    case = next(c for c in load_sequence_dataset(DATA / "dataset.json").cases if c.expected_issues)
+    prediction = MethodCasePrediction(
+        case_id=case.case_id,
+        method="llm_only_baseline",
+        condition="baseline_unassisted",
+        execution="completed",
+        states=tuple(None for _ in case.documents),
+    )
+    outcomes = issue_outcomes(case, prediction)
+    assert all(item["outcome"] == "not_detected" for item in outcomes)
+    assert all(item["flag_index"] is None and not item["silent"] for item in outcomes)
+    issue = case.expected_issues[0]
+    flag = PredictedFlag(
+        document_id=issue.document_id,
+        kind=issue.kind,
+        names=issue.keys,
+        origin="test",
+    )
+    detected_prediction = prediction.model_copy(update={"flags": (flag,)})
+    detected = issue_outcomes(case, detected_prediction)[0]
+    assert detected["outcome"] == "detected" and detected["flag_index"] == 0
+    silent_prediction = prediction.model_copy(
+        update={
+            "flags": (flag,),
+            "operations": (
+                PredictedOperation(
+                    document_id=issue.document_id,
+                    intent="update",
+                    name=issue.keys[0],
+                    value="contradictory value",
+                ),
+            ),
+        }
+    )
+    silent = issue_outcomes(case, silent_prediction)[0]
+    assert silent["outcome"] == "silently_resolved" and silent["silent"]
+
+
+def test_extraction_item_outcomes_align_alias_keys_and_keep_status_mismatch():
+    case = next(
+        c
+        for c in load_sequence_dataset(DATA / "dataset.json").cases
+        if c.case_id == "conflicting-schedule"
+    )
+    document = case.documents[0]
+    item = next(
+        item
+        for item in document.expected_extraction["requirements"]
+        if item["name"] == "Site visit date"
+    )
+    alias = next(
+        alias
+        for state in case.expected_states[0]
+        if state.key == "Site visit date"
+        for alias in state.aliases
+    )
+    prediction = {
+        "metadata": [],
+        "requirements": [{**item, "name": alias, "status": "ambiguous"}],
+        "instructions": [],
+    }
+    result = extraction_item_outcomes(document, case, prediction)
+    row = result["predicted"][0]
+    assert row["outcome"] == "incorrect"
+    expected_index = document.expected_extraction["requirements"].index(item)
+    assert row["expected"] == {"collection": "requirements", "index": expected_index}
+    expected_row = next(
+        row
+        for row in result["expected"]
+        if row["collection"] == "requirements" and row["index"] == expected_index
+    )
+    assert expected_row["outcome"] == "incorrect"
+
+
+def test_synthetic_offline_outcomes_reconcile_with_all_captured_scores():
+    from app.evaluation.baseline import ScriptedBaselineProvider, run_baseline_case
+    from app.evaluation.end_to_end import _page_texts
+    from app.evaluation.extraction_mode import run_extraction_mode
+
+    dataset = load_sequence_dataset(DATA / "dataset.json")
+    provider = ScriptedBaselineProvider.from_file(DATA / "scripted-predictions" / "baseline.json")
+    for case in dataset.cases:
+        provider.case_id = case.case_id
+        prediction, _ = run_baseline_case(case, DATA, provider)
+        score = score_case(case, prediction, _page_texts(case, DATA))
+        for index, expected in enumerate(case.expected_states):
+            items = prediction.states[index] if index < len(prediction.states) else None
+            outcome = state_item_outcomes(items, expected)
+            counts = {
+                name: sum(row["outcome"] == name for row in outcome["items"])
+                for name in ("correct", "incorrect", "extra", "duplicate")
+            }
+            snapshot = score["snapshots"][index]
+            assert counts["correct"] == snapshot["normalized_correct"]
+            assert counts["incorrect"] == snapshot["wrong"]
+            assert counts["extra"] == snapshot["extra"]
+            assert counts["duplicate"] == snapshot["duplicate"]
+            assert len(outcome["missing_keys"]) == snapshot["missing"]
+        issue_outcome = issue_outcomes(case, prediction)
+        assert (
+            sum(row["outcome"] == "detected" for row in issue_outcome)
+            == score["issues"]["recall"].numerator
+        )
+
+    captured = json.loads(
+        (Path(__file__).parent / "fixtures" / "synthetic-end-to-end-predictions.json").read_text()
+    )
+    expected_counts = {
+        # Snapshot order: normalized, exact, wrong, missing, extra, duplicate; then issue recall.
+        ("deadline-shift", "baseline_unassisted"): (
+            ((6, 6, 0, 0, 0, 0), (6, 6, 0, 0, 0, 0)),
+            (0, 0),
+        ),
+        ("deadline-shift", "tenderdiff_policy_reviewer"): (
+            ((0, 0, 0, 6, 0, 0), (0, 0, 0, 6, 0, 0)),
+            (0, 0),
+        ),
+        ("deadline-shift", "tenderdiff_oracle_reviewer"): (
+            ((0, 0, 0, 6, 0, 0), (0, 0, 0, 6, 0, 0)),
+            (0, 0),
+        ),
+        ("price-revisions", "baseline_unassisted"): (
+            ((3, 3, 0, 3, 0, 0), (3, 3, 0, 3, 0, 0), (2, 2, 1, 3, 0, 0)),
+            (0, 0),
+        ),
+        ("price-revisions", "tenderdiff_policy_reviewer"): (
+            ((0, 0, 0, 6, 0, 0), (0, 0, 0, 6, 0, 0), (0, 0, 0, 6, 0, 0)),
+            (0, 0),
+        ),
+        ("price-revisions", "tenderdiff_oracle_reviewer"): (
+            ((0, 0, 0, 6, 0, 0), (0, 0, 0, 6, 0, 0), (0, 0, 0, 6, 0, 0)),
+            (0, 0),
+        ),
+        ("equipment-add-remove", "baseline_unassisted"): (
+            ((2, 2, 1, 5, 1, 0), (2, 2, 1, 6, 1, 0), (1, 1, 1, 6, 2, 0)),
+            (0, 0),
+        ),
+        ("equipment-add-remove", "tenderdiff_policy_reviewer"): (
+            ((0, 0, 0, 8, 0, 0), (0, 0, 0, 9, 0, 0), (0, 0, 0, 8, 0, 0)),
+            (0, 0),
+        ),
+        ("equipment-add-remove", "tenderdiff_oracle_reviewer"): (
+            ((0, 0, 0, 8, 0, 0), (1, 1, 0, 8, 0, 0), (1, 1, 0, 7, 0, 0)),
+            (0, 0),
+        ),
+        ("table-and-wording", "baseline_unassisted"): (
+            ((3, 3, 0, 4, 0, 0), (3, 3, 0, 4, 0, 0)),
+            (0, 0),
+        ),
+        ("table-and-wording", "tenderdiff_policy_reviewer"): (
+            ((0, 0, 0, 7, 0, 0), (0, 0, 0, 7, 0, 0)),
+            (0, 0),
+        ),
+        ("table-and-wording", "tenderdiff_oracle_reviewer"): (
+            ((0, 0, 0, 7, 0, 0), (0, 0, 0, 7, 0, 0)),
+            (0, 0),
+        ),
+        ("unsupported-extra", "baseline_unassisted"): (
+            ((3, 3, 0, 3, 0, 0), (1, 1, 2, 4, 1, 0)),
+            (0, 0),
+        ),
+        ("unsupported-extra", "tenderdiff_policy_reviewer"): (
+            ((0, 0, 0, 6, 0, 0), (0, 0, 0, 7, 0, 0)),
+            (0, 0),
+        ),
+        ("unsupported-extra", "tenderdiff_oracle_reviewer"): (
+            ((0, 0, 0, 6, 0, 0), (1, 1, 0, 6, 0, 0)),
+            (0, 0),
+        ),
+    }
+    assert {(record["case_id"], record["condition"]) for record in captured} == set(expected_counts)
+    cases_by_id = {case.case_id: case for case in dataset.cases}
+    for record in captured:
+        case = cases_by_id[record["case_id"]]
+        expected_snapshots, expected_issues = expected_counts[
+            (record["case_id"], record["condition"])
+        ]
+        prediction = MethodCasePrediction.model_validate(record["prediction"])
+        score = score_case(case, prediction, _page_texts(case, DATA))
+        score_snapshots = []
+        for index, expected in enumerate(case.expected_states):
+            items = prediction.states[index] if index < len(prediction.states) else None
+            outcomes = state_item_outcomes(items, expected)
+            snapshot = score["snapshots"][index]
+            fields = (
+                "normalized_correct",
+                "exact_value_correct",
+                "wrong",
+                "missing",
+                "extra",
+                "duplicate",
+            )
+            score_counts = tuple(snapshot[field] for field in fields)
+            assert score_counts == expected_snapshots[index]
+            helper_counts = (
+                sum(row["outcome"] == "correct" for row in outcomes["items"]),
+                sum(row["value_match"] in {"exact", "normalized"} for row in outcomes["items"]),
+                sum(row["outcome"] == "incorrect" for row in outcomes["items"]),
+                len(outcomes["missing_keys"]),
+                sum(row["outcome"] == "extra" for row in outcomes["items"]),
+                sum(row["outcome"] == "duplicate" for row in outcomes["items"]),
+            )
+            assert helper_counts == expected_snapshots[index]
+            score_snapshots.append(score_counts)
+        assert tuple(score_snapshots) == expected_snapshots
+        issue_rows = issue_outcomes(case, prediction)
+        issue_counts = (
+            sum(row["outcome"] == "detected" for row in issue_rows),
+            len(issue_rows),
+        )
+        assert issue_counts == expected_issues
+        assert (
+            score["issues"]["recall"].numerator,
+            score["issues"]["recall"].denominator,
+        ) == expected_issues
+
+    artifact = run_extraction_mode(
+        dataset,
+        DATA / "dataset.json",
+        strategies=("native_pdf", "parsed_document"),
+        include_held_out=True,
+    )
+    documents = {
+        (case.case_id, doc.document_id): (case, doc)
+        for case in dataset.cases
+        for doc in case.documents
+    }
+    for record in artifact["records"]:
+        case_id, document_id = record["case_id"].split("--", 1)
+        case, document = documents[(case_id, document_id)]
+        if document.expected_extraction is None:
+            continue
+        outcomes = extraction_item_outcomes(document, case, record["prediction"])
+        score = record["phase9_score"]
+        assert (
+            sum(row["outcome"] == "correct" for row in outcomes["predicted"])
+            == score["precision"].numerator
+        )
+        assert (
+            sum(row["outcome"] in {"correct", "incorrect"} for row in outcomes["predicted"])
+            == score["identity_precision"].numerator
+        )
 
 
 def _case():

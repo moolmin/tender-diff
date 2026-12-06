@@ -23,9 +23,21 @@ from app.db.repositories import (
     PersistedDataIntegrityError,
 )
 from app.db.session import get_session_factory
-from app.evaluation.__main__ import _export_artifact
-from app.evaluation.datasets import DatasetError, dataset_fingerprint, load_sequence_dataset
+from app.evaluation.__main__ import _EXTRACTION_OUTPUT, _export_artifact
+from app.evaluation.datasets import (
+    DatasetError,
+    dataset_fingerprint,
+    extraction_record_documents,
+    load_sequence_dataset,
+)
+from app.evaluation.predictions import MethodCasePrediction
 from app.evaluation.redaction import redact_expected_outputs, redact_unpermitted_quotes
+from app.evaluation.scoring import (
+    SCORING_VERSION,
+    extraction_item_outcomes,
+    issue_outcomes,
+    state_item_outcomes,
+)
 from app.extraction.artifacts import canonical_artifact_bytes
 
 logger = logging.getLogger(__name__)
@@ -128,6 +140,61 @@ class RunDetailResponse(BaseModel):
     run: RunDetail
 
 
+class ItemOutcome(BaseModel):
+    index: int
+    name: str | None = None
+    status: str | None = None
+    outcome: Literal["correct", "incorrect", "extra", "duplicate", "not_scored"]
+    expected_key: str | None = None
+    value_match: Literal["exact", "alias", "normalized"] | None = None
+
+
+class DocumentOutcomes(BaseModel):
+    document_id: str
+    produced: bool
+    items: list[ItemOutcome]
+    missing_keys: list[str]
+
+
+class IssueOutcome(BaseModel):
+    index: int
+    document_id: str
+    outcome: Literal["detected", "not_detected", "silently_resolved"]
+    silent: bool
+    flag_index: int | None
+
+
+class ExtractionOutcomeItem(BaseModel):
+    collection: str
+    index: int
+    outcome: Literal["correct", "incorrect", "missing", "extra", "duplicate"]
+    expected: "ExtractionExpectedRef | None" = None
+
+
+class ExtractionExpectedRef(BaseModel):
+    collection: str
+    index: int
+
+
+class OutcomesResponse(BaseModel):
+    status: Literal["available", "unavailable"]
+    reason: (
+        Literal[
+            "dataset_unavailable",
+            "fingerprint_mismatch",
+            "scoring_version_mismatch",
+            "prediction_unavailable",
+            "prediction_unparseable",
+            "score_mismatch",
+        ]
+        | None
+    ) = None
+    documents: list[DocumentOutcomes] | None = None
+    issues: list[IssueOutcome] | None = None
+    expected_items: list[ExtractionOutcomeItem] | None = None
+    predicted_items: list[ExtractionOutcomeItem] | None = None
+
+
 class CaseRecordResponse(BaseModel):
     case_id: str
     method: str | None = None
@@ -143,6 +210,7 @@ class CaseRecordResponse(BaseModel):
     decision_provenance: Any = None
     score: dict[str, Any] | None = None
     phase9_score: dict[str, Any] | None = None
+    outcomes: OutcomesResponse
     redaction: dict[str, Any] | None = None
     latency: Any = None
     parsing_duration_seconds: float | None = None
@@ -266,6 +334,88 @@ def _record_case_id(artifact: dict[str, Any], record: dict[str, Any]) -> str:
         if case_id and any(record_id == f"{case_id}--{document}" for document in documents):
             return case_id
     return record_id
+
+
+def _case_outcomes(run, record, case, same_version, dataset):
+    def unavailable(reason):
+        return {"status": "unavailable", "reason": reason}
+
+    if case is None:
+        return unavailable("fingerprint_mismatch" if same_version else "dataset_unavailable")
+    if run.scoring_version != SCORING_VERSION:
+        return unavailable("scoring_version_mismatch")
+    prediction = record.get("prediction")
+    execution = record.get("execution")
+    execution_status = execution.get("status") if isinstance(execution, dict) else None
+    if (
+        prediction is None
+        or record.get("outcome") in {"failed", "unavailable"}
+        or execution_status in {"failed", "unavailable"}
+        or (run.mode == "end_to_end" and record.get("score") is None)
+        or (run.mode == "extraction" and record.get("outcome") != "succeeded")
+    ):
+        return unavailable("prediction_unavailable")
+    try:
+        if run.mode == "end_to_end":
+            prediction = MethodCasePrediction.model_validate(prediction)
+        else:
+            prediction = _EXTRACTION_OUTPUT.validate_json(json.dumps(prediction))
+    except Exception:
+        return unavailable("prediction_unparseable")
+    if run.mode == "end_to_end":
+        docs = []
+        for index, document in enumerate(case.documents):
+            items = prediction.states[index] if index < len(prediction.states) else None
+            result = state_item_outcomes(items, case.expected_states[index])
+            docs.append({"document_id": document.document_id, **result})
+        issues = issue_outcomes(case, prediction)
+        stored = record.get("score") or {}
+        snapshots = stored.get("snapshots", [])
+        counts_ok = len(snapshots) == len(docs)
+        for snapshot, doc in zip(snapshots, docs, strict=False):
+            counts = Counter(row["outcome"] for row in doc["items"])
+            counts_ok &= all(
+                snapshot.get(key)
+                == (len(doc["missing_keys"]) if key == "missing" else counts.get(outcome, 0))
+                for key, outcome in (
+                    ("normalized_correct", "correct"),
+                    ("wrong", "incorrect"),
+                    ("extra", "extra"),
+                    ("duplicate", "duplicate"),
+                    ("missing", "missing"),
+                )
+            )
+        issue_score = stored.get("issues", {}).get("recall", {})
+        counts_ok &= issue_score.get("numerator") == sum(x["outcome"] == "detected" for x in issues)
+        if not counts_ok:
+            logger.error("Evaluation outcome score mismatch for case %s", record.get("case_id"))
+            return unavailable("score_mismatch")
+        return {"status": "available", "documents": docs, "issues": issues}
+    record_document = extraction_record_documents(dataset).get(
+        (record.get("case_id"), record.get("source_document"))
+    )
+    if record_document is None:
+        return unavailable("prediction_unavailable")
+    extraction_case, document = record_document
+    if extraction_case.case_id != case.case_id or document.expected_extraction is None:
+        return unavailable("prediction_unavailable")
+    output = extraction_item_outcomes(document, case, prediction)
+    stored = record.get("phase9_score") or {}
+    correct = sum(item["outcome"] == "correct" for item in output["predicted"])
+    matched = sum(item["outcome"] in {"correct", "incorrect"} for item in output["predicted"])
+    if (
+        stored.get("precision", {}).get("numerator") != correct
+        or stored.get("identity_precision", {}).get("numerator") != matched
+    ):
+        logger.error(
+            "Evaluation extraction outcome score mismatch for case %s", record.get("case_id")
+        )
+        return unavailable("score_mismatch")
+    return {
+        "status": "available",
+        "expected_items": output["expected"],
+        "predicted_items": output["predicted"],
+    }
 
 
 def _headline_metrics(score: dict[str, Any] | None) -> dict[str, Any]:
@@ -544,16 +694,19 @@ def create_evaluation_router(settings: DocumentAPISettings, *, session_factory=N
                 "extractions": {d.document_id: d.expected_extraction for d in case.documents},
             }
         expected = redact_expected_outputs(expected, case)
-        safe_records = [
-            CaseRecordResponse.model_validate(
-                record
-                | {
-                    "execution": _case_execution(record.get("execution"), record),
-                    "operational": _operational(record),
-                }
+        safe_records = []
+        for record in records:
+            result = _case_outcomes(row, record, case, same_version, dataset)
+            safe_records.append(
+                CaseRecordResponse.model_validate(
+                    record
+                    | {
+                        "execution": _case_execution(record.get("execution"), record),
+                        "operational": _operational(record),
+                        "outcomes": result,
+                    }
+                )
             )
-            for record in records
-        ]
         return CaseDetailResponse(case_id=case_id, records=safe_records, expected=expected)
 
     @router.get(

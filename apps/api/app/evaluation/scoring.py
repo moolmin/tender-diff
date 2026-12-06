@@ -62,47 +62,34 @@ def _alignment(items: tuple[PredictedItem, ...], expected: tuple):
 
 
 def _snapshot(items: tuple[PredictedItem, ...] | None, expected: tuple) -> dict:
+    outcomes = state_item_outcomes(items, expected)
     uncertain = sum(i.status == "uncertain" for i in items or ())
-    if items is None:
+    counts = Counter(row["outcome"] for row in outcomes["items"])
+    if not outcomes["produced"]:
         return {
             "produced": False,
             "normalized_correct": 0,
             "exact_value_correct": 0,
             "wrong": 0,
-            "missing": len(expected),
+            "missing": len(outcomes["missing_keys"]),
             "extra": 0,
             "duplicate": 0,
             "precision": Metric.of(0, 0),
             "recall": Metric.of(0, len(expected)),
             "exact_snapshot": None,
             "uncertain_items": uncertain,
-            "missing_keys": [item.key for item in expected],
+            "missing_keys": outcomes["missing_keys"],
             "wrong_keys": [],
             "extra_names": [],
         }
-    aligned = _alignment(items, expected)
-    correct = exact = wrong = extra = duplicate = 0
-    matched: set[str] = set()
-    wrong_keys = []
-    extra_names = []
-    for row in aligned:
-        item, exp = row[:2]
-        if exp is None:
-            if row[2] == "duplicate":
-                duplicate += 1
-            else:
-                extra += 1
-            extra_names.append(item.name)
-            continue
-        matched.add(exp.key)
-        if _value(item.value) in {_value(exp.value), *(_value(v) for v in exp.value_aliases)}:
-            correct += 1
-            if _value(item.value) == _value(exp.value):
-                exact += 1
-        else:
-            wrong += 1
-            wrong_keys.append(exp.key)
-    missing = len(expected) - len(matched)
+    correct = counts["correct"]
+    exact = sum(row["value_match"] in {"exact", "normalized"} for row in outcomes["items"])
+    wrong, extra, duplicate = counts["incorrect"], counts["extra"], counts["duplicate"]
+    missing = len(outcomes["missing_keys"])
+    wrong_keys = [row["expected_key"] for row in outcomes["items"] if row["outcome"] == "incorrect"]
+    extra_names = [
+        row["name"] for row in outcomes["items"] if row["outcome"] in {"extra", "duplicate"}
+    ]
     asserted = sum(i.status == "stated" for i in items)
     return {
         "produced": True,
@@ -116,9 +103,71 @@ def _snapshot(items: tuple[PredictedItem, ...] | None, expected: tuple) -> dict:
         "recall": Metric.of(correct, len(expected)),
         "exact_snapshot": not (wrong or missing or extra or duplicate),
         "uncertain_items": uncertain,
-        "missing_keys": [item.key for item in expected if item.key not in matched],
+        "missing_keys": outcomes["missing_keys"],
         "wrong_keys": wrong_keys,
         "extra_names": extra_names,
+    }
+
+
+def state_item_outcomes(items: tuple[PredictedItem, ...] | None, expected: tuple) -> dict:
+    aligned = _alignment(items or (), expected)
+    aligned_rows = iter(aligned)
+    output = []
+    matched = set()
+    for index, item in enumerate(items or ()):
+        if item.status != "stated":
+            output.append(
+                {
+                    "index": index,
+                    "name": item.name,
+                    "status": item.status,
+                    "outcome": "not_scored",
+                    "expected_key": None,
+                    "value_match": None,
+                }
+            )
+            continue
+        row = next(aligned_rows)
+        exp = row[1]
+        if exp is None:
+            output.append(
+                {
+                    "index": index,
+                    "name": item.name,
+                    "status": item.status,
+                    "outcome": row[2],
+                    "expected_key": None,
+                    "value_match": None,
+                }
+            )
+            continue
+        matched.add(exp.key)
+        value = _value(item.value)
+        expected_value = _value(exp.value)
+        aliases = {_value(value) for value in exp.value_aliases}
+        value_match = (
+            "exact"
+            if item.value == exp.value
+            else "normalized"
+            if value == expected_value
+            else "alias"
+            if value in aliases
+            else None
+        )
+        output.append(
+            {
+                "index": index,
+                "name": item.name,
+                "status": item.status,
+                "outcome": "correct" if value_match else "incorrect",
+                "expected_key": exp.key,
+                "value_match": value_match,
+            }
+        )
+    return {
+        "produced": items is not None,
+        "items": output,
+        "missing_keys": [item.key for item in expected if item.key not in matched],
     }
 
 
@@ -274,6 +323,19 @@ def _candidate_diagnostics(case, prediction):
 
 
 def _score_issues(case, prediction):
+    outcomes = issue_outcomes(case, prediction)
+    detected = sum(row["outcome"] == "detected" for row in outcomes)
+    silent = sum(row["silent"] for row in outcomes)
+    claimed = {row["flag_index"] for row in outcomes if row["flag_index"] is not None}
+    flags = _issue_flags(case, prediction)
+    return {
+        "recall": Metric.of(detected, len(case.expected_issues)),
+        "silent_resolution_rate": Metric.of(silent, len(case.expected_issues)),
+        "flag_false_discovery_proportion": Metric.of(len(flags) - len(claimed), len(flags)),
+    }
+
+
+def _issue_flags(case, prediction):
     flags = list(prediction.flags)
     for index, items in enumerate(prediction.states):
         for item in items or ():
@@ -284,9 +346,14 @@ def _score_issues(case, prediction):
                 flags.append(
                     type("Flag", (), {"document_id": document_id, "names": (item.name,)})()
                 )
+    return flags
+
+
+def issue_outcomes(case, prediction):
+    flags = _issue_flags(case, prediction)
     claimed: set[int] = set()
-    detected = silent = 0
-    for issue in case.expected_issues:
+    outcomes = []
+    for issue_index, issue in enumerate(case.expected_issues):
         index = next((d.order for d in case.documents if d.document_id == issue.document_id), -1)
         prior_items = case.expected_states[index - 1] if index > 0 else ()
         prior_by_key = {item.key: item for item in prior_items}
@@ -323,7 +390,7 @@ def _score_issues(case, prediction):
             and _value(op.value) != _value(prior[normalize_alias(op.name)])
             for op in issue_ops
         )
-        silent += bool(target and (changed or conflicting_op))
+        silent = bool(target and (changed or conflicting_op))
         matched = next(
             (
                 i
@@ -334,14 +401,22 @@ def _score_issues(case, prediction):
             ),
             None,
         )
-        if matched is not None and not (changed or conflicting_op):
+        if matched is not None and not silent:
             claimed.add(matched)
-            detected += 1
-    return {
-        "recall": Metric.of(detected, len(case.expected_issues)),
-        "silent_resolution_rate": Metric.of(silent, len(case.expected_issues)),
-        "flag_false_discovery_proportion": Metric.of(len(flags) - len(claimed), len(flags)),
-    }
+        outcomes.append(
+            {
+                "index": issue_index,
+                "document_id": issue.document_id,
+                "outcome": "silently_resolved"
+                if silent
+                else "detected"
+                if matched is not None
+                else "not_detected",
+                "silent": silent,
+                "flag_index": matched if matched is not None and not silent else None,
+            }
+        )
+    return outcomes
 
 
 def _score_evidence(case, items, page_texts):
@@ -622,39 +697,34 @@ def score_extraction(
         name = normalize_alias(item.get("name", ""))
         return collection, item.get("category"), keys.get(name, name)
 
+    outcomes = extraction_item_outcomes(document, case, raw)
     expected_ids = [identity(collection, item) for collection, item in expected]
     predicted_ids = [identity(collection, item) for collection, item in actual]
-    remaining = Counter(expected_ids)
-    matched_pairs = []
-    duplicate = 0
-    extra = 0
-    for pair, item in zip(predicted_ids, actual, strict=True):
-        if remaining[pair]:
-            remaining[pair] -= 1
-            expected_index = next(
-                i
-                for i, expected_pair in enumerate(expected_ids)
-                if expected_pair == pair and i not in {x[0] for x in matched_pairs}
+    matched_pairs = [
+        (
+            sum(
+                len(expected_raw.get(field, []))
+                for field in fields[: fields.index(row["expected"]["collection"])]
             )
-            matched_pairs.append((expected_index, item))
-        elif pair in expected_ids:
-            duplicate += 1
-        else:
-            extra += 1
+            + row["expected"]["index"],
+            actual[
+                sum(len(raw.get(field, [])) for field in fields[: fields.index(row["collection"])])
+                + row["index"]
+            ],
+        )
+        for row in outcomes["predicted"]
+        if row["outcome"] in {"correct", "incorrect"}
+    ]
+    duplicate = sum(row["outcome"] == "duplicate" for row in outcomes["predicted"])
+    extra = sum(row["outcome"] == "extra" for row in outcomes["predicted"])
     matched = len(matched_pairs)
     identity_precision = Metric.of(matched, len(actual))
     identity_recall = Metric.of(matched, len(expected))
-    correct = 0
+    correct = sum(row["outcome"] == "correct" for row in outcomes["predicted"])
     value_pairs = []
     for expected_index, (_, predicted_item) in matched_pairs:
         expected_item = expected[expected_index][1]
         same_status = predicted_item.get("status") == expected_item.get("status")
-        if same_status and (
-            expected_item.get("status") != "extracted"
-            or _value(predicted_item.get("extracted_value"))
-            == _value(expected_item.get("extracted_value"))
-        ):
-            correct += 1
         if same_status and expected_item.get("status") == "extracted":
             value_pairs.append((expected_item, predicted_item))
     precision, recall = Metric.of(correct, len(actual)), Metric.of(correct, len(expected))
@@ -740,7 +810,7 @@ def score_extraction(
         ),
         "exact_value_correct": Metric.of(exact_values, len(value_pairs)),
         "normalized_value_correct": Metric.of(normalized_values, len(value_pairs)),
-        "missing": sum(remaining.values()),
+        "missing": sum(row["outcome"] == "missing" for row in outcomes["expected"]),
         "extra": extra,
         "duplicate": duplicate,
         "evidence_reference_validity": Metric.of(sum(valid), len(refs)),
@@ -769,3 +839,72 @@ def score_extraction(
             "recall": Metric.of(prop_matches, len(proposal_expected)),
         },
     }
+
+
+def extraction_item_outcomes(document, case, predicted):
+    expected_raw = document.expected_extraction or {}
+    raw = predicted.model_dump(mode="json") if hasattr(predicted, "model_dump") else predicted or {}
+    fields = ("metadata", "requirements", "instructions")
+    expected = [(field, item) for field in fields for item in expected_raw.get(field, [])]
+    actual = [(field, item) for field in fields for item in raw.get(field, [])]
+    state = case.expected_states[document.order]
+    keys = {
+        normalize_alias(alias): item.key for item in state for alias in (item.key, *item.aliases)
+    }
+
+    def identity(collection, item):
+        name = normalize_alias(item.get("name", ""))
+        return collection, item.get("category"), keys.get(name, name)
+
+    expected_ids = [identity(*row) for row in expected]
+    predicted_ids = [identity(*row) for row in actual]
+    remaining = Counter(expected_ids)
+    expected_status = []
+    expected_positions = {}
+    for index, row in enumerate(expected):
+        collection_index = sum(1 for previous in expected[:index] if previous[0] == row[0])
+        expected_positions[index] = collection_index
+        expected_status.append(
+            {"collection": row[0], "index": collection_index, "outcome": "missing"}
+        )
+    output = []
+    matched_indices = set()
+    predicted_positions = Counter()
+    for pair, (collection, item) in zip(predicted_ids, actual, strict=True):
+        collection_index = predicted_positions[collection]
+        predicted_positions[collection] += 1
+        if remaining[pair]:
+            remaining[pair] -= 1
+            expected_index = next(
+                i
+                for i, candidate in enumerate(expected_ids)
+                if candidate == pair and i not in matched_indices
+            )
+            matched_indices.add(expected_index)
+            exp = expected[expected_index][1]
+            correct = item.get("status") == exp.get("status") and (
+                exp.get("status") != "extracted"
+                or _value(item.get("extracted_value")) == _value(exp.get("extracted_value"))
+            )
+            expected_status[expected_index]["outcome"] = "correct" if correct else "incorrect"
+            output.append(
+                {
+                    "collection": collection,
+                    "index": collection_index,
+                    "outcome": "correct" if correct else "incorrect",
+                    "expected": {
+                        "collection": expected[expected_index][0],
+                        "index": expected_positions[expected_index],
+                    },
+                }
+            )
+        else:
+            output.append(
+                {
+                    "collection": collection,
+                    "index": collection_index,
+                    "outcome": "duplicate" if pair in expected_ids else "extra",
+                    "expected": None,
+                }
+            )
+    return {"expected": expected_status, "predicted": output}

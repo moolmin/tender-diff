@@ -1,0 +1,691 @@
+[
+  {
+    "case_id": "deadline-shift",
+    "condition": "baseline_unassisted",
+    "method": "llm_only_baseline",
+    "prediction": {
+      "case_id": "deadline-shift",
+      "condition": "baseline_unassisted",
+      "execution": "completed",
+      "flags": [],
+      "method": "llm_only_baseline",
+      "operations": [
+        {
+          "document_id": "amendment-1",
+          "intent": "update",
+          "name": "Submission deadline",
+          "value": "2027-05-21"
+        }
+      ],
+      "states": [
+        [
+          {
+            "name": "Tender title",
+            "status": "stated",
+            "value": "Riverside Pump Station Renewal"
+          },
+          {
+            "name": "Solicitation number",
+            "status": "stated",
+            "value": "TD-2027-041"
+          },
+          {
+            "name": "Submission deadline",
+            "status": "stated",
+            "value": "2027-05-14"
+          },
+          {
+            "name": "Site location",
+            "status": "stated",
+            "value": "Riverside District"
+          },
+          {
+            "name": "Contract duration",
+            "status": "stated",
+            "value": "18 months"
+          },
+          {
+            "name": "Performance bond",
+            "status": "stated",
+            "value": "5 percent of contract value"
+          }
+        ],
+        [
+          {
+            "name": "Tender title",
+            "status": "stated",
+            "value": "Riverside Pump Station Renewal"
+          },
+          {
+            "name": "Solicitation number",
+            "status": "stated",
+            "value": "TD-2027-041"
+          },
+          {
+            "name": "Submission deadline",
+            "status": "stated",
+            "value": "2027-05-21"
+          },
+          {
+            "name": "Site location",
+            "status": "stated",
+            "value": "Riverside District"
+          },
+          {
+            "name": "Contract duration",
+            "status": "stated",
+            "value": "18 months"
+          },
+          {
+            "name": "Performance bond",
+            "status": "stated",
+            "value": "5 percent of contract value"
+          }
+        ]
+      ]
+    }
+  },
+  {
+    "case_id": "deadline-shift",
+    "condition": "tenderdiff_policy_reviewer",
+    "method": "tenderdiff",
+    "prediction": {
+      "case_id": "deadline-shift",
+      "condition": "tenderdiff_policy_reviewer",
+      "execution": "completed",
+      "flags": [
+        {
+          "document_id": "amendment-1",
+          "kind": "uncertain",
+          "names": [
+            "Submission deadline"
+          ],
+          "origin": "verification"
+        }
+      ],
+      "method": "tenderdiff",
+      "operations": [],
+      "states": [
+        [],
+        []
+      ]
+    }
+  },
+  {
+    "case_id": "deadline-shift",
+    "condition": "tenderdiff_oracle_reviewer",
+    "method": "tenderdiff",
+    "prediction": {
+      "case_id": "deadline-shift",
+      "condition": "tenderdiff_oracle_reviewer",
+      "execution": "completed",
+      "flags": [
+        {
+          "document_id": "amendment-1",
+          "kind": "uncertain",
+          "names": [
+            "Submission deadline"
+          ],
+          "origin": "verification"
+        }
+      ],
+      "method": "tenderdiff",
+      "operations": [],
+      "states": [
+        [],
+        []
+      ]
+    }
+  },
+  {
+    "case_id": "price-revisions",
+    "condition": "baseline_unassisted",
+    "method": "llm_only_baseline",
+    "prediction": {
+      "case_id": "price-revisions",
+      "condition": "baseline_unassisted",
+      "execution": "completed",
+      "flags": [],
+      "method": "llm_only_baseline",
+      "operations": [
+        {
+          "document_id": "amendment-1",
+          "intent": "update",
+          "name": "Maximum contract value",
+          "value": "EUR 14,000.00"
+        }
+      ],
+      "states": [
+        [
+          {
+            "name": "Maximum contract value",
+            "status": "stated",
+            "value": "EUR 12,500.00"
+          },
+          {
+            "name": "Service region",
+            "status": "stated",
+            "value": "Cedar Valley"
+          },
+          {
+            "name": "Contract duration",
+            "status": "stated",
+            "value": "24 months"
+          }
+        ],
+        [
+          {
+            "name": "Maximum contract value",
+            "status": "stated",
+            "value": "EUR 14,000.00"
+          },
+          {
+            "name": "Service region",
+            "status": "stated",
+            "value": "Cedar Valley"
+          },
+          {
+            "name": "Contract duration",
+            "status": "stated",
+            "value": "24 months"
+          }
+        ],
+        [
+          {
+            "name": "Maximum contract value",
+            "status": "stated",
+            "value": "EUR 14,000.00"
+          },
+          {
+            "name": "Service region",
+            "status": "stated",
+            "value": "Cedar Valley"
+          },
+          {
+            "name": "Contract duration",
+            "status": "stated",
+            "value": "24 months"
+          }
+        ]
+      ]
+    }
+  },
+  {
+    "case_id": "price-revisions",
+    "condition": "tenderdiff_policy_reviewer",
+    "method": "tenderdiff",
+    "prediction": {
+      "case_id": "price-revisions",
+      "condition": "tenderdiff_policy_reviewer",
+      "execution": "completed",
+      "flags": [
+        {
+          "document_id": "amendment-1",
+          "kind": "uncertain",
+          "names": [
+            "Maximum contract value"
+          ],
+          "origin": "verification"
+        },
+        {
+          "document_id": "amendment-2",
+          "kind": "uncertain",
+          "names": [
+            "Maximum contract value"
+          ],
+          "origin": "verification"
+        }
+      ],
+      "method": "tenderdiff",
+      "operations": [],
+      "states": [
+        [],
+        [],
+        []
+      ]
+    }
+  },
+  {
+    "case_id": "price-revisions",
+    "condition": "tenderdiff_oracle_reviewer",
+    "method": "tenderdiff",
+    "prediction": {
+      "case_id": "price-revisions",
+      "condition": "tenderdiff_oracle_reviewer",
+      "execution": "completed",
+      "flags": [
+        {
+          "document_id": "amendment-1",
+          "kind": "uncertain",
+          "names": [
+            "Maximum contract value"
+          ],
+          "origin": "verification"
+        },
+        {
+          "document_id": "amendment-2",
+          "kind": "uncertain",
+          "names": [
+            "Maximum contract value"
+          ],
+          "origin": "verification"
+        }
+      ],
+      "method": "tenderdiff",
+      "operations": [],
+      "states": [
+        [],
+        [],
+        []
+      ]
+    }
+  },
+  {
+    "case_id": "equipment-add-remove",
+    "condition": "baseline_unassisted",
+    "method": "llm_only_baseline",
+    "prediction": {
+      "case_id": "equipment-add-remove",
+      "condition": "baseline_unassisted",
+      "execution": "completed",
+      "flags": [],
+      "method": "llm_only_baseline",
+      "operations": [
+        {
+          "document_id": "amendment-1",
+          "intent": "add",
+          "name": "First-aid kit",
+          "value": "Required"
+        },
+        {
+          "document_id": "amendment-2",
+          "intent": "update",
+          "name": "Portable generator output",
+          "value": "5 kW"
+        }
+      ],
+      "states": [
+        [
+          {
+            "name": "Portable generator output",
+            "status": "stated",
+            "value": "4 kW"
+          },
+          {
+            "name": "Safety vests",
+            "status": "stated",
+            "value": "Fluorescent yellow"
+          },
+          {
+            "name": "Delivery location",
+            "status": "stated",
+            "value": "Meadow County Depot"
+          },
+          {
+            "name": "Warranty",
+            "status": "stated",
+            "value": "24 months"
+          }
+        ],
+        [
+          {
+            "name": "Portable generator output",
+            "status": "stated",
+            "value": "4 kW"
+          },
+          {
+            "name": "Safety vests",
+            "status": "stated",
+            "value": "Fluorescent yellow"
+          },
+          {
+            "name": "Delivery location",
+            "status": "stated",
+            "value": "Meadow County Depot"
+          },
+          {
+            "name": "Warranty",
+            "status": "stated",
+            "value": "24 months"
+          }
+        ],
+        [
+          {
+            "name": "Portable generator output",
+            "status": "stated",
+            "value": "5 kW"
+          },
+          {
+            "name": "Safety vests",
+            "status": "stated",
+            "value": "Removed"
+          },
+          {
+            "name": "Delivery location",
+            "status": "stated",
+            "value": "Meadow County Depot"
+          },
+          {
+            "name": "Warranty",
+            "status": "stated",
+            "value": "24 months"
+          }
+        ]
+      ]
+    }
+  },
+  {
+    "case_id": "equipment-add-remove",
+    "condition": "tenderdiff_policy_reviewer",
+    "method": "tenderdiff",
+    "prediction": {
+      "case_id": "equipment-add-remove",
+      "condition": "tenderdiff_policy_reviewer",
+      "execution": "completed",
+      "flags": [
+        {
+          "document_id": "amendment-1",
+          "kind": "uncertain",
+          "names": [
+            "First-aid kit"
+          ],
+          "origin": "verification"
+        },
+        {
+          "document_id": "amendment-2",
+          "kind": "uncertain",
+          "names": [
+            "Safety vests"
+          ],
+          "origin": "verification"
+        },
+        {
+          "document_id": "amendment-2",
+          "kind": "uncertain",
+          "names": [
+            "Portable generator output"
+          ],
+          "origin": "verification"
+        }
+      ],
+      "method": "tenderdiff",
+      "operations": [],
+      "states": [
+        [],
+        [],
+        []
+      ]
+    }
+  },
+  {
+    "case_id": "equipment-add-remove",
+    "condition": "tenderdiff_oracle_reviewer",
+    "method": "tenderdiff",
+    "prediction": {
+      "case_id": "equipment-add-remove",
+      "condition": "tenderdiff_oracle_reviewer",
+      "execution": "completed",
+      "flags": [
+        {
+          "document_id": "amendment-1",
+          "kind": "uncertain",
+          "names": [
+            "First-aid kit"
+          ],
+          "origin": "verification"
+        },
+        {
+          "document_id": "amendment-2",
+          "kind": "uncertain",
+          "names": [
+            "Safety vests"
+          ],
+          "origin": "verification"
+        },
+        {
+          "document_id": "amendment-2",
+          "kind": "uncertain",
+          "names": [
+            "Portable generator output"
+          ],
+          "origin": "verification"
+        }
+      ],
+      "method": "tenderdiff",
+      "operations": [
+        {
+          "document_id": "amendment-1",
+          "intent": "add",
+          "name": "First-aid kit",
+          "value": "First-aid kit required"
+        }
+      ],
+      "states": [
+        [],
+        [
+          {
+            "name": "First-aid kit",
+            "status": "stated",
+            "value": "First-aid kit required"
+          }
+        ],
+        [
+          {
+            "name": "First-aid kit",
+            "status": "stated",
+            "value": "First-aid kit required"
+          }
+        ]
+      ]
+    }
+  },
+  {
+    "case_id": "table-and-wording",
+    "condition": "baseline_unassisted",
+    "method": "llm_only_baseline",
+    "prediction": {
+      "case_id": "table-and-wording",
+      "condition": "baseline_unassisted",
+      "execution": "completed",
+      "flags": [],
+      "method": "llm_only_baseline",
+      "operations": [],
+      "states": [
+        [
+          {
+            "name": "Sampling frequency",
+            "status": "stated",
+            "value": "Monthly"
+          },
+          {
+            "name": "Technical approach score",
+            "status": "stated",
+            "value": "70 points"
+          },
+          {
+            "name": "Price score",
+            "status": "stated",
+            "value": "30 points"
+          }
+        ],
+        [
+          {
+            "name": "Sampling frequency",
+            "status": "stated",
+            "value": "Monthly"
+          },
+          {
+            "name": "Technical approach score",
+            "status": "stated",
+            "value": "70 points"
+          },
+          {
+            "name": "Price score",
+            "status": "stated",
+            "value": "30 points"
+          }
+        ]
+      ]
+    }
+  },
+  {
+    "case_id": "table-and-wording",
+    "condition": "tenderdiff_policy_reviewer",
+    "method": "tenderdiff",
+    "prediction": {
+      "case_id": "table-and-wording",
+      "condition": "tenderdiff_policy_reviewer",
+      "execution": "completed",
+      "flags": [],
+      "method": "tenderdiff",
+      "operations": [],
+      "states": [
+        [],
+        []
+      ]
+    }
+  },
+  {
+    "case_id": "table-and-wording",
+    "condition": "tenderdiff_oracle_reviewer",
+    "method": "tenderdiff",
+    "prediction": {
+      "case_id": "table-and-wording",
+      "condition": "tenderdiff_oracle_reviewer",
+      "execution": "completed",
+      "flags": [],
+      "method": "tenderdiff",
+      "operations": [],
+      "states": [
+        [],
+        []
+      ]
+    }
+  },
+  {
+    "case_id": "unsupported-extra",
+    "condition": "baseline_unassisted",
+    "method": "llm_only_baseline",
+    "prediction": {
+      "case_id": "unsupported-extra",
+      "condition": "baseline_unassisted",
+      "execution": "completed",
+      "flags": [],
+      "method": "llm_only_baseline",
+      "operations": [
+        {
+          "document_id": "amendment-1",
+          "intent": "add",
+          "name": "Named safety officer",
+          "value": "Required"
+        }
+      ],
+      "states": [
+        [
+          {
+            "name": "Insurance coverage",
+            "status": "stated",
+            "value": "EUR 1,000,000"
+          },
+          {
+            "name": "Work address",
+            "status": "stated",
+            "value": "18 Orchard Lane, Eastfield"
+          },
+          {
+            "name": "Builder's risk coverage",
+            "status": "stated",
+            "value": "Full replacement value"
+          }
+        ],
+        [
+          {
+            "name": "Insurance coverage",
+            "status": "stated",
+            "value": "EUR 1,500,000"
+          },
+          {
+            "name": "Insurance waiver",
+            "status": "stated",
+            "value": "No coverage required"
+          },
+          {
+            "name": "Work address",
+            "status": "stated",
+            "value": "18 Orchard Lane, Eastfield"
+          },
+          {
+            "name": "Named safety officer",
+            "status": "stated",
+            "value": "Required"
+          }
+        ]
+      ]
+    }
+  },
+  {
+    "case_id": "unsupported-extra",
+    "condition": "tenderdiff_policy_reviewer",
+    "method": "tenderdiff",
+    "prediction": {
+      "case_id": "unsupported-extra",
+      "condition": "tenderdiff_policy_reviewer",
+      "execution": "completed",
+      "flags": [
+        {
+          "document_id": "amendment-1",
+          "kind": "uncertain",
+          "names": [
+            "Named safety officer"
+          ],
+          "origin": "verification"
+        }
+      ],
+      "method": "tenderdiff",
+      "operations": [],
+      "states": [
+        [],
+        []
+      ]
+    }
+  },
+  {
+    "case_id": "unsupported-extra",
+    "condition": "tenderdiff_oracle_reviewer",
+    "method": "tenderdiff",
+    "prediction": {
+      "case_id": "unsupported-extra",
+      "condition": "tenderdiff_oracle_reviewer",
+      "execution": "completed",
+      "flags": [
+        {
+          "document_id": "amendment-1",
+          "kind": "uncertain",
+          "names": [
+            "Named safety officer"
+          ],
+          "origin": "verification"
+        }
+      ],
+      "method": "tenderdiff",
+      "operations": [
+        {
+          "document_id": "amendment-1",
+          "intent": "add",
+          "name": "Named safety officer",
+          "value": "Named safety officer required"
+        }
+      ],
+      "states": [
+        [],
+        [
+          {
+            "name": "Named safety officer",
+            "status": "stated",
+            "value": "Named safety officer required"
+          }
+        ]
+      ]
+    }
+  }
+]
