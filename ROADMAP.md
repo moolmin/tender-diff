@@ -151,29 +151,41 @@ A visual and usability refinement of the completed Phase 8 workspace before Phas
 
 ### Phase 9 — Evaluation & Reliability
 
-See the [Phase 9 implementation plan](docs/plans/phase-9.md) for the approved evaluation protocol, scoring contract, evaluation conditions, and milestone specifications.
+See the [Phase 9 implementation plan](docs/plans/phase-9.md) for the evaluation protocol, scoring contract, evaluation conditions, and decisions, and the [evaluation guide](docs/evaluation.md) for usage.
 
-Accepted milestones: 9.0 (protocol), 9.1 (dataset schema 2 with validation, the fictional `synthetic-sequences-v1` sequence dataset with ground truth authored by construction and not human reviewed, hand-written scripted extraction predictions, annotation guidelines, and a real-world template), 9.2 (canonical method-neutral predictions and the deterministic `reliability-scoring-v1` scorer with explicit null semantics, scored and all-case views, and hand-computed tests), 9.3 (Extraction Strategy mode over sequence datasets through the existing comparative runner, Phase 9 extraction scores, pricing-file cost estimates that stay null when unknown, and a gated `python -m app.evaluation` CLI), 9.4 (the joint full-history LLM-only baseline `llm-only-baseline-v1`: production semantic rules reused with a drift test, strict structured output, same model and retry settings, a provider sharing the extraction error mapping, canonicalization, and hand-written scripted outputs; defined, not yet run against a live model), 9.5 (full-system TenderDiff execution through the real API in-process against an isolated sandbox database and storage, simulated `policy-reviewer-v1` and labelled `oracle-reviewer-v1` conditions, and an offline `python -m app.evaluation run --mode end_to_end` path; observed limitation V10: with sentence-level evidence quotes no original candidate is eligible, so the policy reviewer may accept nothing), 9.6 (insert-only `evaluation_runs` persistence of canonical run artifacts with digest verification, `--persist`, `rescore`, and `export` CLI commands, and explicit deny-by-default real-world `artifact_storage_permitted` and `quote_redistribution_permitted` flags enforced before storage and export; runs with redacted quotes cannot be rescored), 9.7 (a read-only, GET-only `/api/evaluations` API behind the trusted-local boundary: dataset summaries, run lists and details, case detail with expected outputs from the fingerprint-matched dataset or an explicit `unavailable` status, and canonical export; null, `not_applicable`, and `unknown` values stay distinct, raw provider output is never returned, and real-world quotes in records and expected outputs go through the shared redaction policy; experiment execution stays CLI-only), 9.8 (the Evaluations workspace under the single Evaluations navigation entry: path-owned Extraction Strategy and End-to-End Comparison tabs, URL-owned run selection, per-cohort and per-split comparison tables that never pool groups, an oracle column labelled as an upper bound, separate TenderDiff-only diagnostics, case results, and case detail with expected-versus-predicted states per document, applied operations, flags, decision provenance, execution and operational details, and evidence references; null, not-applicable, unknown, and redacted values stay distinct, predictions stay visible when expected data is unavailable, and there are no execution controls), 9.9 (the evaluation guide in `docs/evaluation.md`: normal local setup, sandbox database configuration, offline run/rescore/export/dry-run commands, live-run gates and the pricing-file cost formula without stated prices, real-world permissions, and limitations; the documented offline lifecycle was validated end to end for both modes against isolated sandbox databases). No human-annotated or real-world dataset exists yet.
+**Status:** evaluation infrastructure is complete; empirical evaluation is pending.
 
-Phase 9 extends the Phase 5B harness into the Evaluations workspace with two distinct modes: **Extraction Strategy** compares native PDF extraction with parsed-document input; **End-to-End Comparison** compares a competitive LLM-only baseline with the complete TenderDiff pipeline. Run both modes through the shared harness and existing application services rather than duplicating extraction, verification, or reconciliation logic. Do not claim an advantage over the baseline before reproducible evaluation supports it.
+Phase 9 extends the Phase 5B harness into two evaluation modes, presented in the Evaluations workspace:
 
-- [x] Define versioned sequence datasets with expected outputs covering sequential amendments and critical failure cases (synthetic `synthetic-sequences-v1`, ground truth authored by construction)
-- [ ] Expand human-annotated expected outputs and real-world datasets (open gate O1: human annotation)
+- **Extraction Strategy** compares native PDF extraction (`native_pdf`) with parsed-document input (`parsed_document`).
+- **End-to-End Comparison** compares the competitive LLM-only baseline (`llm-only-baseline-v1`) with the complete TenderDiff pipeline under a simulated review policy (`policy-reviewer-v1`) and a labelled oracle-assisted upper bound (`oracle-reviewer-v1`). A genuine human-review condition is defined but unavailable.
+
+Both modes run through the shared harness and existing application services rather than duplicating extraction, verification, or reconciliation logic; End-to-End runs exercise the real API in-process against an isolated sandbox database and storage. Scoring is deterministic (`reliability-scoring-v1`), keeps undefined, not-applicable, unavailable, and zero values distinct, and never pools cohorts or splits. Runs execute only through the CLI and are persisted as insert-only, digest-verified artifacts that can be rescored and exported; the read-only evaluation API and the Evaluations workspace only inspect them, and case-level outcomes are derived from the scorer rather than recomputed in the browser. Real-world data is deny-by-default for artifact storage and quote redistribution, with redaction before storage, on export, and on API reads.
+
+Both modes have completed synthetic functional validation on the fictional `synthetic-sequences-v1` dataset using deterministic scripted fake providers. These runs validate the evaluation machinery only: they are not model results and establish no advantage of TenderDiff over the baseline. Do not claim an advantage before reproducible evaluation supports it. A known limitation on current data (V10) is that sentence-level evidence quotes make original candidates ineligible under the simulated policy, so it may accept nothing.
+
+Empirical evaluation depends on three open gates: human-reviewed annotation of real-world sequences (O1), provider budget authorization for live runs (O2), and redistribution and external-processing rights for real-world sources (O3).
+
+#### Evaluation infrastructure
+
+- [x] Define versioned sequence datasets with expected outputs covering sequential amendments and critical failure cases (synthetic `synthetic-sequences-v1`, ground truth authored by construction and not human reviewed)
 - [x] Define the competitive LLM-only baseline (`llm-only-baseline-v1`)
-- [ ] Run the competitive LLM-only baseline against the complete pipeline on comparable cases with a live model (open gate O2: provider budget)
-- [x] Extend the harness to evaluate full-system extraction, reconciliation/current-state accuracy, evidence grounding, verification effectiveness, conflicts, and uncertainty
-- [x] Record versioned experiment runs and execution metadata, including latency, token usage, and estimated cost
-- [x] Expose both evaluation modes through a complete evaluation API and Evaluations workspace UI with side-by-side metrics and test case results
-- [x] Show expected outputs, evidence references, reconciliation history, and failure analysis alongside results
-- [x] Export reproducible evaluation results with dataset, method, version, and limitation details
+- [x] Extend the harness to evaluate full-system extraction, reconciliation and current-state accuracy, evidence grounding, verification effectiveness, conflicts, and uncertainty
 - [x] Implement acceptance precision, false acceptance rate, review burden, conflict detection, and preservation metrics (`reliability-scoring-v1`)
-- [ ] Evaluate acceptance accuracy, false acceptance rates, review burden, conflict detection, and preservation of unaffected requirements on human-annotated or live runs (open gates O1, O2)
+- [x] Record versioned experiment runs and execution metadata, including latency, token usage, and estimated cost
+- [x] Expose both evaluation modes through a read-only evaluation API and the Evaluations workspace with side-by-side metrics and case results
+- [x] Show expected outputs, scorer-derived case outcomes, evidence references, reconciliation history, and failure analysis alongside results
+- [x] Export reproducible evaluation results with dataset, method, version, and limitation details
+- [x] Validate both evaluation modes end to end on synthetic data with deterministic fake providers
 
-#### Deferred Validation — Real-World Comparative Extraction
+#### Empirical evaluation
 
-- [ ] Compare native PDF extraction with parsed-document input on human-reviewed representative real-world procurement documents using comparable contracts, models, instructions, and metrics; record per-case results and execution metadata
+- [ ] Build human-annotated real-world sequence datasets (O1, O3)
+- [ ] Run the competitive LLM-only baseline against the complete pipeline on comparable cases with a live model (O2)
+- [ ] Evaluate acceptance accuracy, false acceptance rates, review burden, conflict detection, and preservation of unaffected requirements on human-annotated live runs (O1, O2)
+- [ ] Compare native PDF extraction with parsed-document input on human-reviewed representative real-world procurement documents using comparable contracts, models, instructions, and metrics, recording per-case results and execution metadata (O1, O2, O3)
 
-Review this extraction-level milestone during Phase 9 as part of Extraction Strategy, separately from the end-to-end LLM-only versus TenderDiff comparison. It remains open until representative real-world procurement documents have human-reviewed annotations, extraction instructions align with approved annotation scope, external processing is authorized for those documents, and comparable configurations are evaluated. It does not block subsequent implementation phases.
+The real-world extraction comparison is part of Extraction Strategy and is assessed separately from the End-to-End comparison. It requires extraction instructions aligned with the approved annotation scope. Empirical evaluation does not block subsequent phases.
 
 ### Phase 10 — Release
 

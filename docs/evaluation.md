@@ -3,9 +3,9 @@
 Phase 9 provides two reproducible evaluation modes:
 
 - **Extraction Strategy** compares `native_pdf` with `parsed_document` for extraction quality and operational measurements.
-- **End-to-End Comparison** compares the LLM-only baseline with the complete TenderDiff pipeline under `tenderdiff_policy_reviewer` (simulated policy) and `tenderdiff_oracle_reviewer` (oracle-assisted upper bound).
+- **End-to-End Comparison** compares the LLM-only baseline with the complete TenderDiff pipeline under `tenderdiff_policy_reviewer` (simulated policy) and `tenderdiff_oracle_reviewer` (oracle-assisted upper bound). The `tenderdiff_human_reviewer` condition is defined but unavailable; no genuine human decisions are recorded.
 
-Both modes use `reliability-scoring-v1`. Results distinguish `scored` cases from `all_cases`; undefined metrics are `null` (shown as `n/a`), while `not_applicable` is shown as “Not applicable.” Results are grouped by cohort and split and are never pooled across those groups. Execution is CLI-only (D9); the API and Evaluations workspace only inspect recorded results.
+Both modes use `reliability-scoring-v1`. Results distinguish `scored` cases from `all_cases`; undefined metrics are `null` (shown as `n/a`), `not_applicable` is shown as “Not applicable,” and a method with no cases in the selected view shows “No scored cases.” Results are grouped by cohort and split and are never pooled across those groups. Execution is CLI-only (D9); the API and Evaluations workspace only inspect recorded results.
 
 ## Local setup
 
@@ -58,7 +58,7 @@ uv run --locked python -m app.evaluation run --mode end_to_end evaluation/synthe
 
 Dry-run prints the plan to stdout and writes nothing to `--output`; the redirection above saves the plan.
 
-The CLI also accepts `--case` (repeatable), `--strategy` (repeatable), `--condition` (repeatable), and `--include-held-out`. Held-out cases are excluded unless explicitly included. Extraction strategies are `native_pdf` and `parsed_document`; End-to-End conditions default to `tenderdiff_policy_reviewer` and `tenderdiff_oracle_reviewer`.
+The CLI also accepts `--case` (repeatable), `--strategy` (repeatable), `--condition` (repeatable), and `--include-held-out`. Held-out cases are excluded unless explicitly included, and runs that include them require a clean Git working tree. Extraction strategies are `native_pdf` and `parsed_document`; End-to-End conditions default to `tenderdiff_policy_reviewer` and `tenderdiff_oracle_reviewer`.
 
 To rescore or export an existing persisted run, use its UUID:
 
@@ -71,11 +71,11 @@ Rescore refuses runs whose quotes were redacted. Exported canonical bytes have t
 
 ## Inspecting results
 
-Run selection is URL-owned (`?run=`). The workspace keeps cohort and split comparisons separate, shows unavailable metrics as `n/a`, labels the oracle condition as an upper bound, and labels offline provider results `Scripted fake`. TenderDiff-only diagnostics remain separate from method comparisons. Case detail shows expected and predicted states by document, operations, evidence references, decisions, execution details, and flags. Use the run's Export action to retrieve its canonical artifact. See [DESIGN.md, “Evaluations”](../DESIGN.md#evaluations) for display conventions.
+Run selection is URL-owned (`?run=`). The workspace keeps cohort and split comparisons separate, shows unavailable metrics as `n/a`, labels the oracle condition as an upper bound, and labels offline provider results `Scripted fake`. TenderDiff-only diagnostics remain separate from method comparisons. Case detail shows expected and predicted states by document, operations, evidence references, decisions, execution details, and flags. Per-item outcomes (for example correct, wrong value, missing, extra, or not detected) come from the scorer through the API and are cross-checked against the stored score; when the dataset is unavailable, its fingerprint or the scoring version differs, or the check fails, outcomes are shown as unavailable rather than recomputed. Use the run's Export action to retrieve its canonical artifact. See [DESIGN.md, “Evaluations”](../DESIGN.md#evaluations) for display conventions.
 
 ## Live runs and cost
 
-Live runs are gated and are not authorized in the repository's current state. A live invocation requires `--allow-live`, a matching `--dataset-sha256` copied from dry-run, a `--max-requests` ceiling covering every planned call, zero retries, and eligible real-world annotations. Held-out evaluation also requires a clean-tree record. Real-world use additionally depends on annotation and rights gates below.
+Live runs are gated and are not authorized in the repository's current state. A live invocation requires `--allow-live`, a matching `--dataset-sha256` copied from dry-run, a `--max-requests` ceiling covering every planned call, zero retries, and eligible real-world annotations. Real-world use additionally depends on annotation and rights gates below.
 
 For `synthetic-sequences-v1` with the default development-split selection, dry-run plans **24** Extraction Strategy requests (two strategies over selected documents) and **17** End-to-End requests. A cost estimate requires an explicit dated JSON pricing file supplied with `--pricing`, shaped like this:
 
@@ -102,4 +102,4 @@ Real-world manifests require explicit `artifact_storage_permitted` and `quote_re
 
 ## Limitations and open work
 
-The available dataset is synthetic, and all recorded runs so far use `scripted_fake`. Observed limitations V9 and V10 mean the simulated policy reviewer accepts nothing on this synthetic data. Human-annotated real-world sequences remain open (O1), live provider runs lack budget authorization (O2), and redistribution or external-processing rights are not established (O3). These results do not support significance or superiority claims.
+Both modes have completed synthetic functional validation: the offline lifecycle (run, persist, inspect, rescore, export) works end to end on `synthetic-sequences-v1` with deterministic `scripted_fake` providers. That dataset is fictional, its ground truth is authored by construction rather than human reviewed, and scripted results are not model results. Under observed limitation V10, sentence-level evidence quotes make original candidates ineligible, so the simulated policy reviewer may accept nothing on this data. Under V9, amendments target requirements only, so metadata facts cannot be amended. Human-annotated real-world sequences remain open (O1), live provider runs lack budget authorization (O2), and redistribution or external-processing rights are not established (O3). These results do not support significance or superiority claims.
