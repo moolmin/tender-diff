@@ -260,8 +260,11 @@ function renderApp(
     metricNotApplicable?: boolean;
     noCases?: boolean;
     unknownScope?: boolean;
+    longCohortSplit?: boolean;
     quietCompletedRun?: boolean;
     caveatOrder?: boolean;
+    limitationsOnly?: boolean;
+    fieldCaveatsOnly?: boolean;
     noMetricRecorded?: boolean;
     undefinedMetric?: boolean;
     structuredCaseSummaries?: boolean;
@@ -285,6 +288,11 @@ function renderApp(
     scopedCase.cohort = null;
     scopedCase.split = null;
   }
+  if (options.longCohortSplit) {
+    const scopedCase = data.cases[0] as { cohort: string | null; split: string | null };
+    scopedCase.cohort = 'cohort'.repeat(20);
+    scopedCase.split = 'split'.repeat(20);
+  }
   if (options.quietCompletedRun) {
     data.status = 'completed';
     data.provider_kind = 'native';
@@ -294,6 +302,13 @@ function renderApp(
     data.redaction.redacted_record_count = 3;
     data.limitations = ['First limitation: keep this wording.', 'Second limitation, unchanged.'];
   }
+  if (options.limitationsOnly) {
+    data.status = 'completed';
+    data.provider_kind = 'native';
+    data.redaction.redacted_record_count = 0;
+    data.limitations = ['A limitation without field caveats.'];
+  }
+  if (options.fieldCaveatsOnly) data.limitations = [];
   if (options.noMetricRecorded) {
     const extraction = data.aggregates['native_pdf'] as unknown as {
       synthetic: {
@@ -806,12 +821,19 @@ describe('Evaluations workspace', () => {
   it('preserves caveat order and verbatim limitation text', async () => {
     renderApp('/evaluations/extraction', 'extraction', { caveatOrder: true });
     await screen.findByRole('heading', { name: 'Method comparison' });
-    const caveats = screen.getByRole('heading', { name: 'Interpretation' }).parentElement!;
-    const visibleNotes = Array.from(caveats.querySelectorAll('p')).map((note) => note.textContent);
-    expect(visibleNotes).toEqual([
+    const caveats = screen.getByRole('region', { name: 'Interpretation' });
+    expect(Array.from(caveats.querySelectorAll('dt')).map((label) => label.textContent)).toEqual([
+      'Provider',
+      'Redaction',
+      'Run status',
+    ]);
+    expect(caveats).toHaveTextContent(
       'Scripted fake provider: validates the pipeline, not model quality',
-      'Quotes redacted for 3 records; rescoring unavailable',
-      'Run status: Partial',
+    );
+    expect(caveats).toHaveTextContent('Quotes redacted for 3 records; rescoring unavailable');
+    expect(within(caveats).getByText('Partial')).toBeInTheDocument();
+    expect(within(caveats).getByRole('heading', { name: 'Limitations (2)' })).toBeInTheDocument();
+    expect(Array.from(caveats.querySelectorAll('ol li')).map((item) => item.textContent)).toEqual([
       'First limitation: keep this wording.',
       'Second limitation, unchanged.',
     ]);
@@ -857,6 +879,51 @@ describe('Evaluations workspace', () => {
     });
     await screen.findByText('No cases recorded');
     expect(screen.queryByRole('heading', { name: 'Interpretation' })).not.toBeInTheDocument();
+  });
+  it('renders limitations without an empty caveat list or divider', async () => {
+    renderApp('/evaluations/extraction', 'extraction', { limitationsOnly: true });
+    const interpretation = await screen.findByRole('region', { name: 'Interpretation' });
+    expect(interpretation.querySelector('dl')).not.toBeInTheDocument();
+    expect(
+      within(interpretation).getByRole('heading', { name: 'Limitations (1)' }),
+    ).toBeInTheDocument();
+    expect(interpretation.querySelector('div.border-t')).not.toBeInTheDocument();
+  });
+  it('omits the limitations heading when there are only field caveats', async () => {
+    renderApp('/evaluations/extraction', 'extraction', { fieldCaveatsOnly: true });
+    const interpretation = await screen.findByRole('region', { name: 'Interpretation' });
+    expect(interpretation.querySelector('dl')).toBeInTheDocument();
+    expect(
+      within(interpretation).queryByRole('heading', { name: /Limitations/ }),
+    ).not.toBeInTheDocument();
+  });
+  it('shows a two-line run option with selected state, date/time, provider, and status', async () => {
+    renderApp('/evaluations/extraction');
+    await screen.findByRole('heading', { name: 'Method comparison' });
+    const trigger = screen.getByRole('combobox', { name: 'Experiment run' });
+    expect(trigger).toHaveTextContent('44444444');
+    expect(trigger).toHaveTextContent('Dec 1, 2026, 00:00 UTC');
+    expect(trigger).toHaveTextContent('Partial');
+    expect(trigger).toHaveTextContent('Scripted fake');
+    fireEvent.click(trigger);
+    const option = await screen.findByRole('option', { name: new RegExp(id) });
+    expect(option).toHaveAttribute('aria-selected', 'true');
+    expect(option).toHaveAttribute('data-state', 'checked');
+    expect(option).toHaveTextContent('Dec 1, 2026, 00:00 UTC');
+    expect(option).toHaveTextContent('Partial');
+
+    cleanup();
+    renderApp('/evaluations/extraction', 'extraction', { status: 'failed' });
+    await screen.findByRole('heading', { name: 'Method comparison' });
+    fireEvent.click(screen.getByRole('combobox', { name: 'Experiment run' }));
+    expect(await screen.findByRole('option', { name: new RegExp(id) })).toHaveTextContent('Failed');
+  });
+  it('allows long cohort and split tags to wrap within the case row', async () => {
+    renderApp('/evaluations/extraction', 'extraction', { longCohortSplit: true });
+    const cohort = 'cohort'.repeat(20);
+    const split = 'split'.repeat(20);
+    const tag = await screen.findByText(`${cohort} / ${split}`);
+    expect(tag).toHaveClass('block', 'w-fit', 'max-w-full', 'wrap-anywhere');
   });
   it('shows end-to-end methods and the oracle upper-bound label', async () => {
     renderApp('/evaluations/end-to-end', 'end_to_end');
