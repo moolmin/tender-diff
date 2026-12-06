@@ -9,6 +9,7 @@ import { ApiError } from '@/lib/api/client';
 import { CopyButton, Identifier, TintedIcon } from '@/components/workspace';
 import { formatDate } from '@/lib/format';
 import { cn } from '@/lib/utils';
+import { useDocumentTitle } from '@/hooks/useDocumentTitle';
 
 const tabs = [
   { label: 'Overview', route: '/tenders/$tenderId/' },
@@ -90,6 +91,8 @@ function TenderWorkspace() {
   const { tenderId } = Route.useParams();
   const pathname = useRouterState({ select: (state) => state.location.pathname });
   const tender = useTender(tenderId);
+  const tab = tabLabels[pathname.split('/').at(-1) ?? ''] ?? 'Overview';
+  useDocumentTitle(tab, undefined, !tender.isSuccess);
   const heading = useRef<HTMLHeadingElement>(null);
   const tabNav = useRef<HTMLElement>(null);
   useEffect(() => {

@@ -1,6 +1,7 @@
 import { createFileRoute } from '@tanstack/react-router';
 import { optionalString } from '@/lib/search-params';
 import { ComparisonWorkspace } from '@/features/analysis/ComparisonWorkspace';
+import { useDocumentTitle } from '@/hooks/useDocumentTitle';
 function validateSearch(search: Record<string, unknown>) {
   return {
     from: optionalString(search.from),
@@ -15,6 +16,7 @@ export const Route = createFileRoute('/tenders/$tenderId/analysis')({
 });
 function AnalysisRoute() {
   const { tenderId } = Route.useParams();
+  useDocumentTitle('Analysis', tenderId);
   const { from, to, inspect, proposals } = Route.useSearch();
   return (
     <ComparisonWorkspace

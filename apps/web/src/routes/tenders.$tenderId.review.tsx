@@ -1,6 +1,7 @@
 import { createFileRoute } from '@tanstack/react-router';
 import { optionalUuid } from '@/lib/search-params';
 import { VerificationWorkspace } from '@/features/verification/VerificationWorkspace';
+import { useDocumentTitle } from '@/hooks/useDocumentTitle';
 
 function validateSearch(search: Record<string, unknown>) {
   return {
@@ -30,5 +31,6 @@ export const Route = createFileRoute('/tenders/$tenderId/review')({
 
 function ReviewRoute() {
   const { tenderId } = Route.useParams();
+  useDocumentTitle('Review', tenderId);
   return <VerificationWorkspace tenderId={tenderId} search={Route.useSearch()} />;
 }

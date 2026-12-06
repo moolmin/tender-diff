@@ -70,6 +70,56 @@ function renderApp(path = '/tenders') {
 afterEach(() => vi.unstubAllGlobals());
 
 describe('tender list (F1)', () => {
+  it('updates the browser title for list, tender tabs, and evaluation pages', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((input: RequestInfo | URL) =>
+        String(input) === `/api/tenders/${tender.id}`
+          ? Promise.resolve(Response.json(tender))
+          : Promise.resolve(Response.json([])),
+      ),
+    );
+    const { router } = renderApp();
+    await waitFor(() => expect(document.title).toBe('Tenders | TenderDiff'));
+    await act(() => router.navigate({ to: '/tenders/$tenderId', params: { tenderId: tender.id } }));
+    await waitFor(() => expect(document.title).toBe('Overview · Bridge repair | TenderDiff'));
+    await act(() =>
+      router.navigate({
+        to: '/tenders/$tenderId/documents',
+        params: { tenderId: tender.id },
+        search: { document: undefined },
+      }),
+    );
+    await waitFor(() => expect(document.title).toBe('Documents · Bridge repair | TenderDiff'));
+    await act(() =>
+      router.navigate({
+        to: '/evaluations/$mode',
+        params: { mode: 'extraction' },
+        search: { run: undefined },
+      }),
+    );
+    await waitFor(() => expect(document.title).toBe('Extraction Strategy | TenderDiff'));
+    await act(() =>
+      router.navigate({
+        to: '/evaluations/$mode/runs/$runId/cases/$caseId',
+        params: { mode: 'extraction', runId: 'run-1', caseId: 'case-1' },
+        search: { run: undefined },
+      }),
+    );
+    await waitFor(() =>
+      expect(document.title).toBe('Case details · Extraction Strategy | TenderDiff'),
+    );
+  });
+
+  it('uses a page title while tender details load', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(() => new Promise<Response>(() => {})),
+    );
+    renderApp(`/tenders/${tender.id}/review`);
+    await waitFor(() => expect(document.title).toBe('Review | TenderDiff'));
+  });
+
   it('shows top-level pages without a breadcrumb', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json({ runs: [] })));
     renderApp('/evaluations');

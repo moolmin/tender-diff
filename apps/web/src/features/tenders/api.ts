@@ -28,8 +28,8 @@ export function useTenders() {
   });
 }
 
-export function useTender(id: string) {
-  return useQuery({ queryKey: tenderKeys.detail(id), queryFn: () => getTender(id) });
+export function useTender(id: string, enabled = true) {
+  return useQuery({ queryKey: tenderKeys.detail(id), queryFn: () => getTender(id), enabled });
 }
 
 export function useCreateTender() {
