@@ -14,6 +14,48 @@ export type VerificationExecution = {
     semantic: { status: string; rule_id: string | null; diagnostic: string | null };
   };
   policy: { status: string; reason: string; verification_policy_version: string };
+  record_sequence: number | null;
+  recorded_at: string | null;
+};
+
+export type VerificationResultItem = {
+  candidate: VerificationInputs['candidate'];
+  inputs: VerificationInputs;
+  current_state: 'current' | 'unordered' | 'none';
+  current_basis: 'recorded_order' | 'single_result' | null;
+  current_execution: VerificationExecution | null;
+  reverification_eligible: boolean;
+  reverification_reason: 'not_verified' | 'earlier_policy_only' | 'current_policy_unordered' | null;
+  history: {
+    total: number;
+    current_version: number;
+    earlier_version: number;
+    unsequenced: number;
+    decisions_on_other_executions: number;
+  };
+};
+
+export type VerificationResultsResponse = {
+  extraction_run_id: string;
+  parse_run_id: string;
+  source_document_id: string;
+  document_kind: string;
+  versions: {
+    verification_policy_version: string;
+    implementation_version: string;
+    acceptance_policy_version: string;
+  };
+  totals: {
+    clues: number;
+    current: number;
+    unordered: number;
+    none: number;
+    reverification_eligible: number;
+  };
+  limit: number;
+  offset: number;
+  total_matching: number;
+  items: VerificationResultItem[];
 };
 
 export type VerificationInputs = {

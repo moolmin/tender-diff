@@ -21,6 +21,14 @@ function validateSearch(search: Record<string, unknown>) {
       search.inspect === true || search.inspect === 'true' || search.inspect === '1'
         ? true
         : undefined,
+    currentState: ['current', 'unordered', 'none'].includes(String(search.currentState))
+      ? (search.currentState as 'current' | 'unordered' | 'none')
+      : undefined,
+    sourceMatch: ['unique', 'ambiguous', 'not_matched', 'unassessed'].includes(
+      String(search.sourceMatch),
+    )
+      ? (search.sourceMatch as 'unique' | 'ambiguous' | 'not_matched' | 'unassessed')
+      : undefined,
   };
 }
 

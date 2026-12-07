@@ -219,6 +219,7 @@ A reliability follow-up to the policy revision, prompted by a read-only audit of
 
 - [x] Record a PostgreSQL-assigned execution order (`record_sequence`, assigned under the tender row lock) and a display-only `recorded_at` for new verification executions; legacy executions keep NULL and no inferred chronology
 - [x] Resolve the current applicable verification result and re-verification eligibility server-side for one exact extraction and parse artifact scope (`GET /api/tenders/{id}/verification-results`), independent of history pagination; unordered legacy histories are reported, never tie-broken, and decisions stay on their own execution
+- [x] Make current verification results the primary Review view (state, policy versions, exact versus whitespace-normalized matches, filters, server-counted bulk re-verification) and keep the full history as an ordered audit trail; the Documents pipeline verifies only server-eligible clues
 
 ### Phase 10 — Release
 

@@ -10,6 +10,8 @@ export const reviewSearch = {
   execution: undefined,
   location: undefined,
   inspect: undefined,
+  currentState: undefined,
+  sourceMatch: undefined,
 };
 
 export function ReviewLink({ tenderId }: { tenderId: string }) {

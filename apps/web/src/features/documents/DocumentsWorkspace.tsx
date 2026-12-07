@@ -49,12 +49,7 @@ import {
   useParseRuns,
   useWorkspaceBusy,
 } from './api';
-import {
-  clueInputs,
-  listAllExecutions,
-  sameInputs,
-  verifyCandidate,
-} from '@/features/verification/api';
+import { listEligibleVerificationInputs, verifyCandidate } from '@/features/verification/api';
 import { isPlaced } from './utils';
 import type {
   Candidate,
@@ -741,12 +736,7 @@ function DocumentDetail({
           if (extracted.outcome !== 'success' || !extracted.artifact_available)
             throw new Error('Extraction did not produce candidates.');
         }
-        setProcessStep('Loading candidates…');
-        const candidates = await loadExtractionArtifact(extracted.id);
-        const recorded = await listAllExecutions(tenderId, extracted.id);
-        const pending = clueInputs(candidates, document, extracted, parsed).filter(
-          (inputs) => !recorded.some((item) => sameInputs(item.verification.inputs, inputs)),
-        );
+        const pending = await listEligibleVerificationInputs(tenderId, extracted.id, parsed.id);
         for (const [index, inputs] of pending.entries()) {
           setProcessStep(`Verifying ${index + 1} of ${pending.length}…`);
           await verifyCandidate(tenderId, inputs);
@@ -784,6 +774,9 @@ function DocumentDetail({
         queryClient.invalidateQueries({ queryKey: documentKeys.extractionRuns(document.id) }),
         queryClient.invalidateQueries({
           queryKey: ['tenders', tenderId, 'verification-executions'],
+        }),
+        queryClient.invalidateQueries({
+          queryKey: ['tenders', tenderId, 'verification-results'],
         }),
       ]),
   });
@@ -875,6 +868,8 @@ function DocumentDetail({
                 execution: undefined,
                 location: undefined,
                 inspect: undefined,
+                currentState: undefined,
+                sourceMatch: undefined,
               }}
               className="text-sm font-medium underline"
             >

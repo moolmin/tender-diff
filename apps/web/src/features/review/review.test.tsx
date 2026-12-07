@@ -97,6 +97,8 @@ function execution(overrides: Partial<VerificationExecution> = {}): Verification
   return {
     id: execId,
     tender_id: tender,
+    record_sequence: 1,
+    recorded_at: '2026-01-01T00:00:00Z',
     verification: {
       policy_version: 'v',
       inputs: {
