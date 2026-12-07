@@ -330,7 +330,11 @@ def run_tenderdiff_case(
         "snapshots": [],
         "analysis": [],
         "notes": [
-            "Eligibility requires value-only evidence quotes; proposals are outside "
+            "Deterministic support is limited to normalized-scalar-equality-v1 on value-only "
+            "quotes. Under human-review-readiness-v2, uniquely matched text may be eligible only "
+            "for explicit human judgment; source presence does not prove correctness. "
+            "policy-reviewer-v2 is simulated and accepts only supported_unique_evidence "
+            "originals; no human decisions are recorded. Amendment proposals remain outside "
             "semantic verification scope."
         ],
     }
@@ -488,7 +492,7 @@ def run_tenderdiff_case(
                             checks.append((inputs, execution))
                         if not checks:
                             continue
-                        eligible = next(
+                        policy_eligible = next(
                             (
                                 check
                                 for check in checks
@@ -496,8 +500,17 @@ def run_tenderdiff_case(
                             ),
                             None,
                         )
+                        deterministic_eligible = next(
+                            (
+                                check
+                                for check in checks
+                                if check[1]["policy"]["status"] == "eligible_for_human_decision"
+                                and check[1]["policy"]["reason"] == "supported_unique_evidence"
+                            ),
+                            None,
+                        )
                         if condition == "tenderdiff_oracle_reviewer":
-                            accepted = eligible is not None and oracle_candidate(
+                            accepted = policy_eligible is not None and oracle_candidate(
                                 oracle_case,
                                 name=candidate.get("name", ""),
                                 value=candidate.get("extracted_value"),
@@ -511,13 +524,27 @@ def run_tenderdiff_case(
                                 ORACLE_REVIEWER_VERSION,
                             )
                         else:
-                            accepted = eligible is not None
-                            choice = policy_original(
-                                "eligible_for_human_decision"
-                                if accepted
-                                else checks[0][1]["policy"]["status"]
+                            accepted = deterministic_eligible is not None
+                            candidate_policy = next(
+                                (
+                                    check[1]["policy"]
+                                    for check in checks
+                                    if check[1]["policy"]["status"] == "eligible_for_human_decision"
+                                ),
+                                checks[0][1]["policy"],
                             )
-                        selected = eligible if accepted else checks[0]
+                            choice = policy_original(
+                                candidate_policy["status"], candidate_policy["reason"]
+                            )
+                        selected = (
+                            (
+                                policy_eligible
+                                if condition == "tenderdiff_oracle_reviewer"
+                                else deterministic_eligible
+                            )
+                            if accepted
+                            else checks[0]
+                        )
                         inputs, execution = selected
                         decision = _response(
                             client,
@@ -530,16 +557,6 @@ def run_tenderdiff_case(
                                     f"[evaluation {choice.reviewer_version}] {choice.rationale}"
                                 ),
                                 "decided_at": datetime.now(UTC).isoformat(),
-                                **(
-                                    {
-                                        "metadata_approval": {
-                                            "category": {"action": "unknown"},
-                                            "normalized": {"action": "unknown"},
-                                        }
-                                    }
-                                    if collection == "metadata" and choice.decision == "accept"
-                                    else {}
-                                ),
                             },
                         )
                         record["decisions"].append(
@@ -618,7 +635,7 @@ def run_tenderdiff_case(
                                 "as_of_order": prior["as_of_order"],
                             },
                             "rationale": (
-                                "[evaluation policy-reviewer-v1] Non-persisting target probe"
+                                "[evaluation policy-reviewer-v2] Non-persisting target probe"
                             ),
                             "reviewed_at": datetime.now(UTC).isoformat(),
                         }

@@ -9,6 +9,7 @@ from typing import Literal
 from pydantic import BaseModel
 
 from app.parsing.models import ParsedPage, ParsingStatus
+from app.verification.whitespace import whitespace_equivalent
 
 ExcerptStatus = Literal[
     "at_recorded_offsets",
@@ -44,7 +45,7 @@ def source_excerpt(
     if (
         start_offset is not None
         and end_offset is not None
-        and text[start_offset:end_offset] == quote
+        and whitespace_equivalent(text[start_offset:end_offset], quote)
     ):
         return _window(text, start_offset, end_offset, "at_recorded_offsets")
     # Same exact-substring rule as source matching; several hits are not guessed between.

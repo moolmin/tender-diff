@@ -191,6 +191,35 @@ describe('Documents workspace', () => {
     expect(screen.queryByText('More documents may exist.')).not.toBeInTheDocument();
   });
 
+  it('shows each document’s latest parse and extraction outcome without selecting it', async () => {
+    renderApp(
+      docsPath(),
+      defaultFetch({
+        documents: [
+          document(docA),
+          document(docB, { kind: 'amendment', amendment_order: 1, filename: 'amendment.pdf' }),
+        ],
+        parseRuns: {
+          [docA]: [
+            parseRun('p1', 'failed', '2026-01-01T00:00:00Z'),
+            parseRun('p2', 'success', '2026-01-02T00:00:00Z'),
+          ],
+        },
+        extractionRuns: { [docA]: [extractionRun({ outcome: 'failed' }), extractionRun()] },
+      }),
+    );
+    const rowA = (await screen.findByText('source.pdf')).closest('tr')!;
+    const rowB = screen.getByText('amendment.pdf').closest('tr')!;
+    // Parse history is oldest first; extraction history is newest first.
+    const [, , , parsingA, extractionA] = within(rowA).getAllByRole('cell');
+    const [, , , parsingB, extractionB] = within(rowB).getAllByRole('cell');
+    await waitFor(() => expect(parsingA).toHaveTextContent('success'));
+    await waitFor(() => expect(extractionA).toHaveTextContent('failed'));
+    await waitFor(() => expect(parsingB).toHaveTextContent('Not run'));
+    expect(extractionB).toHaveTextContent('Not run');
+    expect(screen.getByRole('columnheader', { name: 'Parsing' })).toBeInTheDocument();
+  });
+
   it('loads later extraction history when the first run page is full', async () => {
     const first = Array.from({ length: 100 }, (_, index) => extractionRun({ id: `run-${index}` }));
     const second = [extractionRun({ id: 'run-100' })];
@@ -490,7 +519,7 @@ describe('Documents workspace', () => {
     const tables = screen.getAllByRole('table');
     expect(tables.map((table) => table.className)).toEqual(
       expect.arrayContaining([
-        expect.stringContaining('min-w-175'),
+        expect.stringContaining('min-w-240'),
         expect.stringContaining('min-w-175'),
         expect.stringContaining('min-w-210'),
       ]),
@@ -575,6 +604,72 @@ describe('Documents workspace', () => {
     expect(await screen.findByRole('button', { name: 'Registering…' })).toBeDisabled();
     expect(fetchMock.mock.calls.filter(([, init]) => init?.method === 'POST')).toHaveLength(1);
     await act(async () => resolve(Response.json(document(docB), { status: 201 })));
+  });
+
+  it('processes a new document: parse, extract, then verify every clue', async () => {
+    const posts: string[] = [];
+    const fetchMock = defaultFetch({
+      documents: [document()],
+      onRequest: (path, init) => {
+        if (init?.method === 'POST')
+          posts.push(path.replace(/\/api\/(tenders|documents)\/[^/]+/, ''));
+        if (path.endsWith('/parse-runs') && init?.method === 'POST')
+          return Response.json(parseRun('p-new', 'success', '2026-01-01'), { status: 201 });
+        if (path.endsWith('/extraction-runs') && init?.method === 'POST')
+          return Response.json(extractionRun(), { status: 201 });
+        if (path.endsWith('/artifact')) return Response.json(artifactFixture);
+        if (path.includes('/verification-executions?')) return Response.json([]);
+        if (path.endsWith('/verification-executions'))
+          return Response.json({ id: 'exec' }, { status: 201 });
+      },
+    });
+    renderApp(docsPath(docA), fetchMock);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: 'Process document' }));
+    expect(await screen.findByText(/Document processed\. 1 clue verified/)).toBeInTheDocument();
+    expect(posts).toEqual(['/parse-runs', '/extraction-runs', '/verification-executions']);
+    expect(screen.getByRole('link', { name: 'Review results' })).toHaveAttribute(
+      'href',
+      expect.stringContaining(`run=${runId}`),
+    );
+  });
+
+  it('resumes processing without re-running extraction or re-verifying clues', async () => {
+    let posts = 0;
+    const parsed = parseRun('p-old', 'success', '2026-01-01');
+    const fetchMock = defaultFetch({
+      documents: [document()],
+      parseRuns: { [docA]: [parsed] },
+      extractionRuns: { [docA]: [extractionRun()] },
+      onRequest: (path, init) => {
+        if (init?.method === 'POST') posts += 1;
+        if (path.endsWith('/artifact')) return Response.json(artifactFixture);
+        if (path.includes('/verification-executions?'))
+          return Response.json([
+            {
+              id: 'exec',
+              verification: {
+                inputs: {
+                  extraction_run_id: runId,
+                  extraction_artifact_sha256: 'd'.repeat(64),
+                  document_kind: 'original',
+                  candidate: { collection: 'requirements', candidate_index: 0, evidence_index: 0 },
+                  source_document_id: docA,
+                  source_sha256: 'a'.repeat(64),
+                  parse_artifact: { run_id: 'p-old', artifact_sha256: 'c'.repeat(64) },
+                },
+              },
+            },
+          ]);
+      },
+    });
+    renderApp(docsPath(docA), fetchMock);
+    const user = userEvent.setup();
+    const button = await screen.findByRole('button', { name: 'Process document' });
+    await screen.findByText('pymupdf');
+    await user.click(button);
+    expect(await screen.findByText(/Document processed\. 0 clues verified/)).toBeInTheDocument();
+    expect(posts).toBe(0);
   });
 
   it('F-D7 presents ascending parse history newest first and treats failed as a recorded run', async () => {

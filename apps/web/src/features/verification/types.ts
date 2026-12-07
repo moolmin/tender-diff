@@ -5,7 +5,12 @@ export type VerificationExecution = {
     policy_version: string;
     inputs: VerificationInputs;
     resolution: { status: string; diagnostic: string | null };
-    source_match: { status: string; diagnostic: string | null; locations: VerifiedLocation[] };
+    source_match: {
+      status: string;
+      diagnostic: string | null;
+      locations: VerifiedLocation[];
+      method?: 'exact' | 'whitespace_normalized' | null;
+    };
     semantic: { status: string; rule_id: string | null; diagnostic: string | null };
   };
   policy: { status: string; reason: string; verification_policy_version: string };

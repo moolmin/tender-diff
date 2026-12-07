@@ -25,6 +25,9 @@ from app.verification.policy import (
 from app.verification.resolution import ResolvedEvidence, resolve_evidence
 from app.verification.semantics import assess_semantics
 
+SOURCE_MATCH_POLICY_VERSION = "source-match-and-bounded-semantics-v2"
+VERIFICATION_IMPLEMENTATION_VERSION = "trusted-local-verification-v2"
+
 __all__ = [
     "CandidateReference",
     "EvidenceResolution",
@@ -35,6 +38,8 @@ __all__ = [
     "SemanticStatus",
     "SourceMatch",
     "SourceMatchStatus",
+    "SOURCE_MATCH_POLICY_VERSION",
+    "VERIFICATION_IMPLEMENTATION_VERSION",
     "VerificationInputs",
     "VerifiedLocation",
     "ResolvedEvidence",

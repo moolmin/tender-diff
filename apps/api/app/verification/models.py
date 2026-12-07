@@ -94,6 +94,7 @@ class SourceMatch(DomainModel):
     status: SourceMatchStatus
     locations: tuple[VerifiedLocation, ...] = ()
     diagnostic: str | None = Field(default=None, min_length=1)
+    method: Literal["exact", "whitespace_normalized"] | None = None
 
     @model_validator(mode="after")
     def valid_locations(self) -> "SourceMatch":
@@ -109,6 +110,11 @@ class SourceMatch(DomainModel):
             raise ValueError("Source match outcome must agree with possible locations")
         if len(set(self.locations)) != count:
             raise ValueError("Ambiguous locations must be distinct")
+        if (
+            self.status in {SourceMatchStatus.NOT_MATCHED, SourceMatchStatus.UNASSESSED}
+            and self.method is not None
+        ):
+            raise ValueError("Unmatched outcomes cannot have a matching method")
         return self
 
 

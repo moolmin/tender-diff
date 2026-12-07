@@ -11,6 +11,7 @@ from app.extraction.models import CandidateStatus, InformationCandidate, Procure
 from app.extraction.normalization import normalize_value
 from app.parsing.models import ParsedPage, ParsingStatus
 from app.verification import (
+    AcceptancePolicyResult,
     AcceptancePolicyStatus,
     EvidenceResolution,
     EvidenceResolutionStatus,
@@ -30,13 +31,22 @@ from app.verification.models import CandidateReference, ParseArtifactReference
 from app.verification.resolution import ResolvedEvidence
 
 
-def setup_case(*, candidate_status=CandidateStatus.EXTRACTED, document_kind="original"):
+def setup_case(
+    *,
+    candidate_status=CandidateStatus.EXTRACTED,
+    document_kind="original",
+    extracted_value="10 units",
+    page_text=None,
+    category=ProcurementCategory.MANDATORY_REQUIREMENT,
+    evidence_quote=None,
+):
+    evidence_quote = extracted_value if evidence_quote is None else evidence_quote
     candidate = InformationCandidate(
-        category=ProcurementCategory.MANDATORY_REQUIREMENT,
+        category=category,
         name="minimum quantity",
         status=candidate_status,
-        extracted_value="10 units" if candidate_status == CandidateStatus.EXTRACTED else None,
-        evidence=({"quote": "10 units"},),
+        extracted_value=extracted_value if candidate_status == CandidateStatus.EXTRACTED else None,
+        evidence=({"quote": evidence_quote},),
         issue=(
             "unclear"
             if candidate_status
@@ -82,7 +92,11 @@ def setup_case(*, candidate_status=CandidateStatus.EXTRACTED, document_kind="ori
             "value": json.loads(json.dumps(normalized, default=json_value)),
         },
         evidence=candidate.evidence[0].model_dump(mode="json"),
-        page=ParsedPage(page_number=1, text="10 units", status=ParsingStatus.SUCCESS),
+        page=ParsedPage(
+            page_number=1,
+            text=evidence_quote if page_text is None else page_text,
+            status=ParsingStatus.SUCCESS,
+        ),
         normalization_version="procurement-values-v1",
     )
     match = match_evidence(resolved)
@@ -104,6 +118,150 @@ def test_supported_unique_candidate_is_only_eligible_for_human_decision():
     assert outcome.status == AcceptancePolicyStatus.ELIGIBLE_FOR_HUMAN_DECISION
     assert outcome == evaluate_acceptance_policy(resolved, verification)
     assert not hasattr(outcome, "accepted_fact")
+
+
+def test_value_only_scalar_quote_adjacent_to_punctuation_stays_deterministically_eligible():
+    resolved, verification = setup_case(
+        extracted_value="USD 5 million", page_text="Total: (USD 5 million),"
+    )
+    outcome = evaluate_acceptance_policy(resolved, verification)
+    assert verification.semantic.status == SemanticStatus.SUPPORTED
+    assert outcome.status == AcceptancePolicyStatus.ELIGIBLE_FOR_HUMAN_DECISION
+    assert outcome.reason == "supported_unique_evidence"
+
+
+def test_sentence_quote_for_normalized_date_requires_review():
+    resolved, verification = setup_case(
+        category=ProcurementCategory.DATE,
+        extracted_value="2027-04-30",
+        evidence_quote="Submission deadline: 2027-04-30.",
+        page_text="Submission deadline: 2027-04-30.",
+    )
+    outcome = evaluate_acceptance_policy(resolved, verification)
+    assert resolved.normalization["value"]["status"] == "normalized"
+    assert verification.source_match.status == SourceMatchStatus.UNIQUE
+    assert verification.source_match.method == "exact"
+    assert verification.semantic.status == SemanticStatus.UNSUPPORTED
+    assert verification.semantic.diagnostic == "quote_value_not_safely_normalized"
+    assert outcome.status == AcceptancePolicyStatus.REVIEW_REQUIRED
+    assert outcome.reason == "verification_not_decisive"
+    with pytest.raises(ValidationError):
+        HumanReviewDecision(
+            decision=HumanDecisionKind.ACCEPT,
+            rationale="The source sentence contains the date.",
+            decided_at=datetime.now(UTC),
+            policy=outcome,
+            verification=verification,
+        )
+
+
+def test_free_text_unique_evidence_is_eligible_only_for_explicit_human_judgment():
+    resolved, verification = setup_case(extracted_value="Supplier will provide a staffed help desk")
+    outcome = evaluate_acceptance_policy(resolved, verification)
+    assert outcome.policy_version == "human-review-readiness-v2"
+    assert outcome.status == AcceptancePolicyStatus.ELIGIBLE_FOR_HUMAN_DECISION
+    assert outcome.reason == "source_matched_text_requires_human_judgment"
+    assert verification.semantic.status == SemanticStatus.UNSUPPORTED
+    decision = HumanReviewDecision(
+        decision=HumanDecisionKind.ACCEPT,
+        rationale="Reviewed against the source.",
+        decided_at=datetime.now(UTC),
+        policy=outcome,
+        verification=verification,
+    )
+    assert decision.verification.semantic.status == SemanticStatus.UNSUPPORTED
+
+
+def test_whitespace_matched_free_text_is_eligible_for_human_judgment():
+    quote = "Supplier will provide a staffed help desk"
+    resolved, verification = setup_case(
+        extracted_value=quote,
+        page_text="Supplier will provide a staffed\nhelp desk",
+    )
+    assert verification.source_match.method == "whitespace_normalized"
+    outcome = evaluate_acceptance_policy(resolved, verification)
+    assert outcome.status == AcceptancePolicyStatus.ELIGIBLE_FOR_HUMAN_DECISION
+    assert outcome.reason == "source_matched_text_requires_human_judgment"
+
+
+def test_textual_reason_is_invalid_under_v1_policy():
+    resolved, verification = setup_case(extracted_value="Supplier will provide a staffed help desk")
+    snapshot = evaluate_acceptance_policy(resolved, verification).model_dump(mode="json")
+    snapshot["policy_version"] = "human-review-readiness-v1"
+    with pytest.raises(ValidationError):
+        AcceptancePolicyResult.model_validate_json(json.dumps(snapshot))
+
+
+@pytest.mark.parametrize(
+    "page_text",
+    [
+        "Supplier will provide a staffed help desk / Supplier will provide a staffed help desk",
+        "missing",
+    ],
+)
+def test_non_unique_or_missing_text_match_cannot_be_textually_eligible(page_text):
+    quote = "Supplier will provide a staffed help desk"
+    resolved, verification = setup_case(extracted_value=quote, page_text=page_text)
+    assert (
+        evaluate_acceptance_policy(resolved, verification).status
+        == AcceptancePolicyStatus.REVIEW_REQUIRED
+    )
+
+
+@pytest.mark.parametrize("status", ["absent", "unresolved", "ambiguous", "invalid"])
+def test_non_unsupported_normalization_status_cannot_use_text_eligibility(status):
+    resolved, verification = setup_case(extracted_value="Supplier will provide a staffed help desk")
+    normalization = {**resolved.normalization, "value": {"status": status}}
+    resolved = replace(resolved, normalization=normalization)
+    outcome = evaluate_acceptance_policy(resolved, verification)
+    assert outcome.status == AcceptancePolicyStatus.REVIEW_REQUIRED
+    assert outcome.reason == "normalization_unavailable"
+
+
+@pytest.mark.parametrize(
+    "semantic",
+    [
+        SemanticAssessment(status=SemanticStatus.CONTRADICTED, rule_id="test"),
+        SemanticAssessment(status=SemanticStatus.INSUFFICIENT_CONTEXT, diagnostic="test"),
+        SemanticAssessment(status=SemanticStatus.UNASSESSED, diagnostic="test"),
+    ],
+)
+def test_free_text_candidate_is_not_eligible_for_other_semantic_outcomes(semantic):
+    resolved, verification = setup_case(extracted_value="Supplier will provide a staffed help desk")
+    outcome = evaluate_acceptance_policy(
+        resolved, verification.model_copy(update={"semantic": semantic})
+    )
+    assert outcome.status == AcceptancePolicyStatus.REVIEW_REQUIRED
+
+
+def test_acceptance_decision_rejects_ineligible_textual_semantics():
+    resolved, verification = setup_case(extracted_value="Supplier will provide a staffed help desk")
+    contradicted = verification.model_copy(
+        update={"semantic": SemanticAssessment(status=SemanticStatus.CONTRADICTED, rule_id="rule")}
+    )
+    policy = evaluate_acceptance_policy(resolved, contradicted)
+    with pytest.raises(ValidationError):
+        HumanReviewDecision(
+            decision=HumanDecisionKind.ACCEPT,
+            rationale="Reviewed",
+            decided_at=datetime.now(UTC),
+            policy=policy,
+            verification=contradicted,
+        )
+
+
+def test_acceptance_decision_rejects_ambiguous_textual_match():
+    quote = "Supplier will provide a staffed help desk"
+    resolved, verification = setup_case(extracted_value=quote, page_text=f"{quote} / {quote}")
+    policy = evaluate_acceptance_policy(resolved, verification)
+    with pytest.raises(ValidationError):
+        HumanReviewDecision(
+            decision=HumanDecisionKind.ACCEPT,
+            rationale="Reviewed",
+            decided_at=datetime.now(UTC),
+            policy=policy,
+            verification=verification,
+        )
 
 
 @pytest.mark.parametrize(
@@ -229,6 +387,29 @@ def test_decisions_require_exact_provenance_rationale_and_timezone():
             policy=policy,
             verification=verification,
         )
+
+
+def test_persisted_v1_policy_and_decision_snapshot_still_validates():
+    resolved, verification = setup_case()
+    policy = evaluate_acceptance_policy(resolved, verification).model_copy(
+        update={"policy_version": "human-review-readiness-v1"}
+    )
+    legacy_verification = verification.model_copy(
+        update={"source_match": verification.source_match.model_copy(update={"method": None})}
+    )
+    legacy_decision = HumanReviewDecision(
+        decision=HumanDecisionKind.ACCEPT,
+        rationale="Reviewed against the original policy.",
+        decided_at=datetime.now(UTC),
+        policy=policy,
+        verification=legacy_verification,
+    )
+    snapshot = legacy_decision.model_dump(mode="json")
+    snapshot["verification"]["source_match"].pop("method", None)
+    restored = HumanReviewDecision.model_validate_json(json.dumps(snapshot))
+    assert restored == legacy_decision
+    assert restored.policy.policy_version == "human-review-readiness-v1"
+    assert restored.verification.source_match.method is None
     with pytest.raises(ValidationError):
         HumanReviewDecision(
             decision=HumanDecisionKind.ACCEPT,

@@ -37,7 +37,11 @@ from app.extraction.normalization import NORMALIZATION_VERSION, NormalizationSta
 from app.reconciliation.conflicts import BaselineConflict, BaselineConflictInput, record_conflict
 from app.reconciliation.models import OriginalCandidateAcceptance
 from app.verification.models import CandidateReference, SourceMatchStatus
-from app.verification.policy import AcceptancePolicyStatus, HumanDecisionKind
+from app.verification.policy import (
+    TEXTUAL_EVIDENCE_REASON,
+    AcceptancePolicyStatus,
+    HumanDecisionKind,
+)
 
 
 class BaselineError(ValueError):
@@ -273,9 +277,16 @@ def build_baseline(
             raise BaselineError("evidence_mismatch")
         try:
             normalized = normalization[path.collection][path.candidate_index]
-            if (
-                normalized["candidate"] != candidate.model_dump(mode="json")
-                or normalized["value"]["status"] != NormalizationStatus.NORMALIZED.value
+            if normalized["candidate"] != candidate.model_dump(mode="json") or normalized["value"][
+                "status"
+            ] not in (
+                {NormalizationStatus.NORMALIZED.value}
+                | (
+                    {NormalizationStatus.UNSUPPORTED.value}
+                    if execution.policy.policy_version == "human-review-readiness-v2"
+                    and execution.policy.reason == TEXTUAL_EVIDENCE_REASON
+                    else set()
+                )
             ):
                 raise ValueError
         except (KeyError, IndexError, TypeError, ValueError) as exc:
@@ -469,7 +480,7 @@ def build_baseline(
         version=1,
         as_of_order=0,
         requirements=tuple(requirements),
-        accepted_facts=tuple(facts),
+        accepted_facts=tuple(sorted(facts, key=lambda item: item.id)),
     )
     canonical_request = request.model_copy(
         update={

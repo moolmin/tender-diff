@@ -468,14 +468,19 @@ def apply_amendment(
                 amendments.add_operation(op)
                 amendments.add_acceptance(op.id, tender_id, decision, item.operation_sha256)
             facts = tuple(
-                AcceptedFact(
-                    id=_id("fact", str(new_state_id), str(fact.id)),
-                    tender_id=tender_id,
-                    field_name=fact.field_name,
-                    value=fact.value,
-                    evidence_ids=fact.evidence_ids,
+                sorted(
+                    (
+                        AcceptedFact(
+                            id=_id("fact", str(new_state_id), str(fact.id)),
+                            tender_id=tender_id,
+                            field_name=fact.field_name,
+                            value=fact.value,
+                            evidence_ids=fact.evidence_ids,
+                        )
+                        for fact in current.accepted_facts
+                    ),
+                    key=lambda item: item.id,
                 )
-                for fact in current.accepted_facts
             )
             next_state = TenderState(
                 id=new_state_id,

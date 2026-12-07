@@ -71,14 +71,15 @@ def span(start, end, mapping=GeometryMapping.SOURCE):
 
 
 def test_exact_match_binds_offsets_geometry_and_all_repeated_occurrences():
-    text = "source text; source text"
+    text = "source text / source text"
     parsed = make_resolved(text, "source text", (span(0, len(text[:11])),))
     result = match_evidence(parsed)
     assert result == match_evidence(parsed)
+    assert result.method == "exact"
     assert result.status == SourceMatchStatus.AMBIGUOUS
     assert [loc.location for loc in result.locations] == [
         EvidenceLocation(page=4, start_offset=0, end_offset=11),
-        EvidenceLocation(page=4, start_offset=13, end_offset=24),
+        EvidenceLocation(page=4, start_offset=14, end_offset=25),
     ]
     assert [loc.geometry_mapping for loc in result.locations] == [
         GeometryMapping.SOURCE,
@@ -178,3 +179,54 @@ def test_failed_or_unresolved_page_is_unassessed():
         page=None,
     )
     assert match_evidence(unresolved).status == SourceMatchStatus.UNASSESSED
+
+
+def test_whitespace_normalized_match_preserves_quote_and_original_offsets():
+    parsed = make_resolved("Supply\nshall begin", "Supply shall begin")
+    result = match_evidence(parsed)
+    assert result.status == SourceMatchStatus.UNIQUE
+    assert result.method == "whitespace_normalized"
+    location = result.locations[0].location
+    assert (location.start_offset, location.end_offset) == (0, len("Supply\nshall begin"))
+    assert "\n" in parsed.page.text[location.start_offset : location.end_offset]
+    assert parsed.evidence["quote"] == "Supply shall begin"
+
+
+def test_value_only_quotes_match_with_adjacent_punctuation():
+    exact = match_evidence(make_resolved("Submission deadline: (2027-05-14).", "2027-05-14"))
+    normalized = match_evidence(make_resolved("Total: USD\n5 million,", "USD 5 million"))
+
+    assert exact.status == SourceMatchStatus.UNIQUE
+    assert exact.method == "exact"
+    assert normalized.status == SourceMatchStatus.UNIQUE
+    assert normalized.method == "whitespace_normalized"
+
+
+@pytest.mark.parametrize(
+    "text,quote",
+    [
+        ("a\n\nb", "a b"),
+        ("a\n\nb", "a\n\nb"),
+        ("foobar", "foo bar"),
+        ("foobar", "foo bar"),
+        ("foo bar", "foobar"),
+        ("cost is 6", "cost is six"),
+        ("$1,000", "$1000"),
+        ("a\u2028b", "a b"),
+        ("a\x1fb", "a b"),
+        ("a\u200bb", "a b"),
+        ("paragraph ... ending", "paragraph ...; ending"),
+    ],
+)
+def test_whitespace_match_does_not_change_tokens_or_cross_blocks(text, quote):
+    assert match_evidence(make_resolved(text, quote)).status == SourceMatchStatus.NOT_MATCHED
+
+
+def test_exact_and_whitespace_variant_occurrences_are_ambiguous_and_overlaps_count():
+    result = match_evidence(make_resolved("foo bar / foo\nbar", "foo bar"))
+    assert result.status == SourceMatchStatus.AMBIGUOUS
+    assert len(result.locations) == 2
+    assert result.method == "whitespace_normalized"
+    overlapping = match_evidence(make_resolved("a a a", "a a"))
+    assert overlapping.status == SourceMatchStatus.AMBIGUOUS
+    assert len(overlapping.locations) == 2

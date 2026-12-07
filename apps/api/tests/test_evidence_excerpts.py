@@ -32,6 +32,12 @@ def test_stale_offsets_fall_back_to_a_unique_exact_match():
     assert highlighted(excerpt) == "12:00"
 
 
+def test_whitespace_matched_recorded_offsets_render_original_page_text():
+    excerpt = source_excerpt(page("begin\nservice"), "begin service", 0, len("begin\nservice"))
+    assert excerpt.status == "at_recorded_offsets"
+    assert highlighted(excerpt) == "begin\nservice"
+
+
 def test_window_stops_at_page_edges():
     excerpt = source_excerpt(page(), "Title", None, None)
     assert excerpt.text == "Title\nl1\nl2"

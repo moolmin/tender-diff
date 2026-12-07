@@ -5,7 +5,7 @@ from typing import Literal
 
 from app.evaluation.datasets import SequenceCase, normalize_alias
 
-POLICY_REVIEWER_VERSION = "policy-reviewer-v1"
+POLICY_REVIEWER_VERSION = "policy-reviewer-v2"
 ORACLE_REVIEWER_VERSION = "oracle-reviewer-v1"
 
 
@@ -25,11 +25,17 @@ class ReviewChoice:
         }
 
 
-def policy_original(policy_status: str) -> ReviewChoice:
-    accepted = policy_status == "eligible_for_human_decision"
+def policy_original(policy_status: str, reason: str | None = None) -> ReviewChoice:
+    accepted = (
+        policy_status == "eligible_for_human_decision" and reason == "supported_unique_evidence"
+    )
     return ReviewChoice(
         "accept" if accepted else "defer",
-        "Acceptance policy permits review" if accepted else "Acceptance policy requires deferral",
+        "Acceptance policy permits review"
+        if accepted
+        else "Requires human judgment; simulated reviewer defers"
+        if policy_status == "eligible_for_human_decision"
+        else "Acceptance policy requires deferral",
         POLICY_REVIEWER_VERSION,
     )
 

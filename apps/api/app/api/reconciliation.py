@@ -58,6 +58,8 @@ from app.reconciliation import (
 )
 from app.reconciliation.operations import load_amendment_proposal, proposal_fingerprint
 from app.verification import (
+    SOURCE_MATCH_POLICY_VERSION,
+    VERIFICATION_IMPLEMENTATION_VERSION,
     HumanDecisionKind,
     VerificationInputs,
     assess_semantics,
@@ -423,8 +425,8 @@ def create_reconciliation_router(settings, *, session_factory=None, storage=None
             ) from exc
         matched = match_evidence(resolved)
         verification = EvidenceVerification(
-            policy_version="source-match-and-bounded-semantics-v1",
-            implementation_version="trusted-local-verification-v1",
+            policy_version=SOURCE_MATCH_POLICY_VERSION,
+            implementation_version=VERIFICATION_IMPLEMENTATION_VERSION,
             inputs=inputs,
             resolution=resolved.resolution,
             source_match=matched,

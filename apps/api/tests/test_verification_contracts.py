@@ -1,3 +1,4 @@
+import json
 from uuid import uuid4
 
 import pytest
@@ -109,6 +110,16 @@ def test_unique_match_does_not_imply_semantic_support_or_acceptance():
         verification.model_dump(mode="json")["source_match"]["locations"][0]["geometry_mapping"]
         == "source"
     )
+
+
+def test_legacy_snapshot_without_source_match_method_round_trips_equal():
+    provenance = inputs()
+    verification = result(provenance)
+    snapshot = verification.model_dump(mode="json")
+    snapshot["source_match"].pop("method")
+    restored = EvidenceVerification.model_validate_json(json.dumps(snapshot))
+    assert restored.source_match.method is None
+    assert restored == verification
 
 
 def test_ambiguous_and_unmatched_outcomes_keep_their_distinction():

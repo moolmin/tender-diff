@@ -8,6 +8,7 @@ from app.verification.models import (
     VerifiedLocation,
 )
 from app.verification.resolution import ResolvedEvidence
+from app.verification.whitespace import whitespace_matches
 
 
 def match_evidence(resolved: ResolvedEvidence) -> SourceMatch:
@@ -26,11 +27,7 @@ def match_evidence(resolved: ResolvedEvidence) -> SourceMatch:
     if not isinstance(quote, str) or not quote.strip():
         return SourceMatch(status=SourceMatchStatus.UNASSESSED, diagnostic="quote_unavailable")
 
-    offsets = []
-    start = 0
-    while (found := page.text.find(quote, start)) != -1:
-        offsets.append((found, found + len(quote)))
-        start = found + 1
+    offsets = whitespace_matches(page.text, quote)
     if not offsets:
         if any(
             cell.text is not None and quote in cell.text
@@ -44,7 +41,6 @@ def match_evidence(resolved: ResolvedEvidence) -> SourceMatch:
 
     locations = []
     for start, end in offsets:
-        assert page.text[start:end] == quote
         geometry = resolve_text_range(page, start, end)
         cursor = start
         fully_source_backed = True
@@ -80,4 +76,9 @@ def match_evidence(resolved: ResolvedEvidence) -> SourceMatch:
             )
         )
     status = SourceMatchStatus.UNIQUE if len(locations) == 1 else SourceMatchStatus.AMBIGUOUS
-    return SourceMatch(status=status, locations=tuple(locations))
+    method = (
+        "exact"
+        if all(page.text[start:end] == quote for start, end in offsets)
+        else "whitespace_normalized"
+    )
+    return SourceMatch(status=status, locations=tuple(locations), method=method)

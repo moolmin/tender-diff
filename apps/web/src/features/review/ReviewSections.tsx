@@ -57,8 +57,10 @@ export function DecisionForm({
     execution.policy.status === 'eligible_for_human_decision' &&
     execution.verification.resolution.status === 'resolved' &&
     execution.verification.source_match.status === 'unique' &&
-    execution.verification.semantic.status === 'supported' &&
-    !!execution.verification.semantic.rule_id &&
+    ((execution.verification.semantic.status === 'supported' &&
+      !!execution.verification.semantic.rule_id) ||
+      (execution.policy.reason === 'source_matched_text_requires_human_judgment' &&
+        execution.verification.semantic.status === 'unsupported')) &&
     execution.verification.inputs.document_kind === 'original';
   const mutation = useMutation({
     mutationKey: ['review-decision', tenderId, execution.id],

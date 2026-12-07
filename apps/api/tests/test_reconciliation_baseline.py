@@ -75,7 +75,7 @@ from app.verification.policy import (
 pytest_plugins = ("test_persistence_integration",)
 
 
-def case(monkeypatch, *, second=True, conflict=False, two_conflicts=False):
+def case(monkeypatch, *, second=True, conflict=False, two_conflicts=False, textual=False):
     tender_id, source_id, run_id, parse_id = (uuid4() for _ in range(4))
     sha = "a" * 64
     source = SourceDocument(
@@ -89,8 +89,13 @@ def case(monkeypatch, *, second=True, conflict=False, two_conflicts=False):
         category=ProcurementCategory.MANDATORY_REQUIREMENT,
         name="deadline",
         status=CandidateStatus.EXTRACTED,
-        extracted_value="June 1",
-        evidence=({"page_number": 1, "quote": "June 1"},),
+        extracted_value=("Supplier will provide a staffed help desk" if textual else "June 1"),
+        evidence=(
+            {
+                "page_number": 1,
+                "quote": "Supplier will provide a staffed help desk" if textual else "June 1",
+            },
+        ),
     )
     metadata = InformationCandidate(
         category=ProcurementCategory.TENDER_METADATA,
@@ -121,7 +126,12 @@ def case(monkeypatch, *, second=True, conflict=False, two_conflicts=False):
         "source_sha256": sha,
         "version": "procurement-values-v1",
         "requirements": [
-            {"candidate": item.model_dump(mode="json"), "value": {"status": "normalized"}}
+            {
+                "candidate": item.model_dump(mode="json"),
+                "value": {
+                    "status": "unsupported" if textual and item is requirement else "normalized"
+                },
+            }
             for item in output.requirements
         ],
         "metadata": [
@@ -173,7 +183,9 @@ def case(monkeypatch, *, second=True, conflict=False, two_conflicts=False):
             parse_artifact=ParseArtifactReference(run_id=parse_id, artifact_sha256="b" * 64),
         )
         verification = EvidenceVerification(
-            policy_version="test-v1",
+            policy_version="human-review-readiness-v2"
+            if textual and collection == "requirements"
+            else "test-v1",
             implementation_version="test-v1",
             inputs=inputs,
             resolution=EvidenceResolution(status=EvidenceResolutionStatus.RESOLVED),
@@ -191,11 +203,27 @@ def case(monkeypatch, *, second=True, conflict=False, two_conflicts=False):
                     ),
                 ),
             ),
-            semantic=SemanticAssessment(status=SemanticStatus.SUPPORTED, rule_id="test-v1"),
+            semantic=(
+                SemanticAssessment(
+                    status=SemanticStatus.UNSUPPORTED,
+                    diagnostic="candidate_value_not_normalized",
+                )
+                if textual and collection == "requirements"
+                else SemanticAssessment(status=SemanticStatus.SUPPORTED, rule_id="test-v1")
+            ),
         )
         policy = AcceptancePolicyResult(
             status=AcceptancePolicyStatus.ELIGIBLE_FOR_HUMAN_DECISION,
-            reason="supported_unique_evidence",
+            reason=(
+                "source_matched_text_requires_human_judgment"
+                if textual and collection == "requirements"
+                else "supported_unique_evidence"
+            ),
+            policy_version=(
+                "human-review-readiness-v2"
+                if textual and collection == "requirements"
+                else "human-review-readiness-v1"
+            ),
             inputs=inputs,
             verification_schema_version=verification.schema_version,
             verification_policy_version=verification.policy_version,

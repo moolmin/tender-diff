@@ -296,6 +296,26 @@ def test_verification_review_retrieval_and_cross_tender_rejection(migrated_schem
         assert history.status_code == 200
         assert len(history.json()) == 1
         assert history.json() == jsonable_encoder(stored_decisions)
+        reverified = client.post(
+            f"/api/tenders/{tender_id}/verification-executions",
+            headers={"host": "localhost:8000"},
+            json={"inputs": execution.verification.inputs.model_dump(mode="json")},
+        )
+        assert reverified.status_code == 201
+        reverified_id = reverified.json()["id"]
+        assert reverified_id != created_id
+        new_history = client.get(
+            f"/api/tenders/{tender_id}/verification-executions/{reverified_id}/decisions",
+            headers={"host": "localhost:8000"},
+        )
+        assert new_history.status_code == 200
+        assert new_history.json() == []
+        unchanged_history = client.get(
+            f"/api/tenders/{tender_id}/verification-executions/{created_id}/decisions",
+            headers={"host": "localhost:8000"},
+        )
+        assert unchanged_history.status_code == 200
+        assert unchanged_history.json() == history.json()
         cross_tender = client.post(
             f"/api/tenders/{other_tender.id}/verification-executions",
             headers={"host": "localhost:8000"},
@@ -672,6 +692,45 @@ def test_baseline_api_persists_accepted_lineage_and_retrieves_state(migrated_sch
 
 
 @pytest.mark.integration
+def test_textual_review_acceptance_builds_baseline_with_quote_offsets_and_lineage(
+    migrated_schema, monkeypatch
+):
+    engine, _ = migrated_schema
+    request, source, run, executions, decisions = baseline_case(monkeypatch, textual=True)
+    monkeypatch.undo()
+    persist_case(engine, request, source, run, executions, decisions)
+    with _client(monkeypatch, engine) as client:
+        response = client.post(
+            f"/api/tenders/{request.tender_id}/baseline",
+            headers={"host": "localhost:8000"},
+            json={"request": request.model_dump(mode="json")},
+        )
+        assert response.status_code == 201
+        result = response.json()["result"]
+        requirement = result["state"]["requirements"][0]
+        assert requirement["value"] == {
+            "kind": "text",
+            "value": "Supplier will provide a staffed help desk",
+        }
+        lineage = next(
+            item for item in result["lineage"] if item["candidate"]["collection"] == "requirements"
+        )
+        evidence = next(item for item in result["evidence"] if item["id"] == lineage["evidence_id"])
+        assert evidence["quote"] == "Supplier will provide a staffed help desk"
+        assert (evidence["location"]["start_offset"], evidence["location"]["end_offset"]) == (
+            0,
+            len(evidence["quote"]),
+        )
+        accepted = next(
+            item
+            for item in request.acceptances
+            if item.verification.candidate.collection == "requirements"
+        )
+        assert lineage["verification_id"] == str(accepted.verification_id)
+        assert lineage["decision_id"] == str(accepted.decision_id)
+
+
+@pytest.mark.integration
 def test_baseline_rejects_superseded_acceptance_without_authoritative_writes(
     migrated_schema, monkeypatch
 ):
@@ -757,6 +816,89 @@ def test_baseline_rejects_superseded_acceptance_without_authoritative_writes(
             )
             == 2
         )
+
+
+@pytest.mark.integration
+def test_textual_accept_reject_accept_rebuilds_baseline_from_latest_decision(
+    migrated_schema, monkeypatch
+):
+    engine, _ = migrated_schema
+    request, source, run, executions, decisions = baseline_case(
+        monkeypatch, second=False, textual=True
+    )
+    monkeypatch.undo()
+    selected = request.acceptances[0]
+    original = decisions[selected.decision_id].decision
+    assert executions[selected.verification_id].policy.reason == (
+        "source_matched_text_requires_human_judgment"
+    )
+    persist_case(engine, request, source, run, executions, decisions)
+    headers = {"host": "localhost:8000"}
+    base = f"/api/tenders/{request.tender_id}"
+    with _client(monkeypatch, engine) as client:
+        reject = client.post(
+            f"{base}/verification-executions/{selected.verification_id}/decisions",
+            headers=headers,
+            json={
+                "decision": "reject",
+                "rationale": "The textual evidence needs a different review outcome.",
+                "decided_at": datetime.now(UTC).isoformat(),
+            },
+        )
+        assert reject.status_code == 201
+        with Session(engine) as session:
+            before_inventory = _baseline_write_inventory(session, request.tender_id)
+        before = client.post(
+            f"{base}/baseline",
+            headers=headers,
+            json={"request": request.model_dump(mode="json")},
+        )
+        assert before.status_code == 409
+        assert before.json()["error"]["code"] == "baseline_unavailable"
+        with Session(engine) as session:
+            assert _baseline_write_inventory(session, request.tender_id) == before_inventory
+            for model in (TenderStateRecord, RequirementRevision, EvidenceSpanRecord):
+                assert not before_inventory[model.__tablename__]
+
+        accepted = client.post(
+            f"{base}/verification-executions/{selected.verification_id}/decisions",
+            headers=headers,
+            json={
+                "decision": "accept",
+                "rationale": "Reviewed the textual requirement against the source.",
+                "decided_at": datetime.now(UTC).isoformat(),
+            },
+        )
+        assert accepted.status_code == 201
+        new_request = request.model_copy(
+            update={
+                "acceptances": (
+                    selected.model_copy(update={"decision_id": UUID(accepted.json()["id"])}),
+                )
+            }
+        )
+        initialized = client.post(
+            f"{base}/baseline",
+            headers=headers,
+            json={"request": new_request.model_dump(mode="json")},
+        )
+        assert initialized.status_code == 201
+        result = initialized.json()["result"]
+        lineage = next(
+            item for item in result["lineage"] if item["candidate"]["collection"] == "requirements"
+        )
+        assert lineage["decision_id"] == accepted.json()["id"]
+        history = client.get(
+            f"{base}/verification-executions/{selected.verification_id}/decisions",
+            headers=headers,
+        )
+        assert history.status_code == 200
+        rows = history.json()
+        assert [row["decision"]["decision"] for row in rows] == ["accept", "reject", "accept"]
+        assert rows[0]["decision"] == original.model_dump(mode="json")
+
+    with Session(engine) as session:
+        assert _baseline_write_inventory(session, request.tender_id) != before_inventory
 
 
 @pytest.mark.integration

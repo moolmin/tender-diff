@@ -162,7 +162,7 @@ Phase 9 extends the Phase 5B harness into two evaluation modes, presented in the
 
 Both modes run through the shared harness and existing application services rather than duplicating extraction, verification, or reconciliation logic; End-to-End runs exercise the real API in-process against an isolated sandbox database and storage. Scoring is deterministic (`reliability-scoring-v1`), keeps undefined, not-applicable, unavailable, and zero values distinct, and never pools cohorts or splits. Runs execute only through the CLI and are persisted as insert-only, digest-verified artifacts that can be rescored and exported; the read-only evaluation API and the Evaluations workspace only inspect them, and case-level outcomes are derived from the scorer rather than recomputed in the browser. Real-world data is deny-by-default for artifact storage and quote redistribution, with redaction before storage, on export, and on API reads.
 
-Both modes have completed synthetic functional validation on the fictional `synthetic-sequences-v1` dataset using deterministic scripted fake providers. These runs validate the evaluation machinery only: they are not model results and establish no advantage of TenderDiff over the baseline. Do not claim an advantage before reproducible evaluation supports it. A known limitation on current data (V10) is that sentence-level evidence quotes make original candidates ineligible under the simulated policy, so it may accept nothing.
+Both modes have completed synthetic functional validation on the fictional `synthetic-sequences-v1` dataset using deterministic scripted fake providers. These runs validate the evaluation machinery only: they are not model results and establish no advantage of TenderDiff over the baseline. Do not claim an advantage before reproducible evaluation supports it. A known limitation on current data (V10) was that sentence-level evidence quotes made original candidates ineligible; the Evidence Verification Policy Revision below partially addresses it, but the simulated `policy-reviewer-v2` still accepts only deterministically supported candidates and may accept nothing.
 
 Empirical evaluation depends on three open gates: human-reviewed annotation of real-world sequences (O1), provider budget authorization for live runs (O2), and redistribution and external-processing rights for real-world sources (O3).
 
@@ -195,6 +195,23 @@ A presentation-only refinement of the Phase 9 Evaluations workspace, part of the
 - [x] Improve method comparison readability: aligned cohort tables, clearer view controls, and secondary fractions and sample counts
 - [x] Make case results scannable with a compact per-method status and headline-metric grid
 - [x] Validate responsive layouts, keyboard navigation, focus, and accessible names in a browser
+
+### Evidence Verification Policy Revision
+
+A correctness and reliability revision prompted by a real-world Shuttle Services RFP with two amendments: of 49 distinct original evidence clues, 26 failed exact source matching only because of line-break whitespace, and none of the 11 matched clues could be accepted because acceptance required a normalized scalar value. Verification identities are now `source-match-and-bounded-semantics-v2`, `trusted-local-verification-v2`, and `human-review-readiness-v2`; see [evidence verification](docs/evidence-verification.md).
+
+- [x] Match evidence quotes across bounded whitespace differences (space, tab, LF, CR, NBSP; at most one line break per gap), recording exact versus whitespace-normalized matches and keeping original quotes and source offsets
+- [x] Keep rejecting missing, altered, ambiguous, and noncontiguous quotes, counting exact and whitespace-variant occurrences together
+- [x] Make uniquely matched free-text original candidates eligible for explicit human judgment (`source_matched_text_requires_human_judgment`) without representing them as deterministically verified
+- [x] Establish baselines from explicitly accepted textual candidates with verification and decision lineage
+- [x] Keep stored v1 verification results, policy results, decisions, and snapshots valid and uninterpreted, and append re-verification under the current versions without transferring decisions
+- [x] Show the source match method and the human-judgment reason in the workspace, and re-verify clues verified under an earlier policy
+- [x] Keep the simulated evaluation reviewer from accepting human-judgment candidates (`policy-reviewer-v2`)
+- [x] Order accepted facts canonically so tender states with several accepted facts replay after amendments
+- [x] Measure before-and-after verification outcomes on the real-world RFP without persisting results (original-document clues eligible for human decision: 0 to 31 of 49; 12 noncontiguous quotes remain unmatched)
+- [ ] Validate explicit acceptance, baseline establishment, and amendment reconciliation on the real-world sequence with genuinely reviewed decisions (blocked: amendment 001 is not available, so amendment 002 cannot be applied)
+- [ ] Support quotations assembled from noncontiguous or multi-column content without joining unrelated regions
+- [ ] Decide whether normalized scalar candidates with sentence-level quotes may be routed to human judgment (V10 remainder)
 
 ### Phase 10 — Release
 
