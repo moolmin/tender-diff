@@ -40,6 +40,7 @@ import type {
   Proposal,
 } from '@/features/documents/types';
 import { DecisionForm, ReviewSections } from '@/features/review/ReviewSections';
+import { BulkAcceptDialog } from '@/features/review/BulkAcceptDialog';
 import { DecisionHistory } from '@/features/review/DecisionHistory';
 import {
   getDecisions,
@@ -612,6 +613,30 @@ export function VerificationWorkspace({ tenderId, search }: { tenderId: string; 
                 ? `Verifying ${progress.done + 1} of ${progress.total}…`
                 : `Verify ${totals?.reverification_eligible ?? 0} ${totals?.reverification_eligible === 1 ? 'clue' : 'clues'} without a current result`}
             </Button>
+            <BulkAcceptDialog
+              tenderId={tenderId}
+              rows={resultRows}
+              // Reviewers need the extracted values, and the already-decided check needs every clue.
+              disabled={
+                busy || !artifact || results.isPending || results.isError || results.hasNextPage
+              }
+              label={(row) => {
+                const clue = clues.find((candidate) =>
+                  sameInputs(row.candidate, {
+                    collection: candidate.collection,
+                    candidate_index: candidate.candidateIndex,
+                    evidence_index: candidate.evidenceIndex,
+                  }),
+                );
+                const path = inputsPath(row.inputs);
+                return clue && 'extracted_value' in clue.candidate
+                  ? {
+                      title: `${clue.candidate.name} (${path})`,
+                      value: clue.candidate.extracted_value ?? 'No value provided',
+                    }
+                  : { title: path, value: 'Load the extraction artifact to see the value' };
+              }}
+            />
             <Select
               value={search.currentState ?? 'all'}
               onValueChange={(value) =>
