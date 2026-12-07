@@ -331,8 +331,9 @@ def run_tenderdiff_case(
         "analysis": [],
         "notes": [
             "Deterministic support is limited to normalized-scalar-equality-v1 on value-only "
-            "quotes. Under human-review-readiness-v2, uniquely matched text may be eligible only "
-            "for explicit human judgment; source presence does not prove correctness. "
+            "quotes. Under human-review-readiness-v3, uniquely matched text, and normalized "
+            "scalars quoted within a sentence, may be eligible only for explicit human judgment; "
+            "source presence does not prove correctness. "
             "policy-reviewer-v2 is simulated and accepts only supported_unique_evidence "
             "originals; no human decisions are recorded. Amendment proposals remain outside "
             "semantic verification scope."
@@ -525,13 +526,8 @@ def run_tenderdiff_case(
                             )
                         else:
                             accepted = deterministic_eligible is not None
-                            candidate_policy = next(
-                                (
-                                    check[1]["policy"]
-                                    for check in checks
-                                    if check[1]["policy"]["status"] == "eligible_for_human_decision"
-                                ),
-                                checks[0][1]["policy"],
+                            candidate_policy = _simulated_review_policy(
+                                checks, deterministic_eligible
                             )
                             choice = policy_original(
                                 candidate_policy["status"], candidate_policy["reason"]
@@ -1032,3 +1028,22 @@ def run_tenderdiff_case(
     )
     record["prediction"] = prediction.model_dump(mode="json")
     return prediction, record
+
+
+def _simulated_review_policy(checks, deterministic_eligible):
+    """Pick the policy result the simulated reviewer judges for one candidate.
+
+    A deterministically supported clue wins over an earlier human-judgment clue: under
+    human-review-readiness-v3 one normalized candidate can have both a sentence quote and a
+    value-only quote, and the reviewer must not defer what it would otherwise accept.
+    """
+    if deterministic_eligible is not None:
+        return deterministic_eligible[1]["policy"]
+    return next(
+        (
+            check[1]["policy"]
+            for check in checks
+            if check[1]["policy"]["status"] == "eligible_for_human_decision"
+        ),
+        checks[0][1]["policy"],
+    )

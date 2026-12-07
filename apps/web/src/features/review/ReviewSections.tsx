@@ -43,7 +43,10 @@ export function isAcceptEligible(execution: VerificationExecution) {
     ((execution.verification.semantic.status === 'supported' &&
       !!execution.verification.semantic.rule_id) ||
       (execution.policy.reason === 'source_matched_text_requires_human_judgment' &&
-        execution.verification.semantic.status === 'unsupported')) &&
+        execution.verification.semantic.status === 'unsupported') ||
+      (execution.policy.reason === 'source_matched_scalar_requires_human_judgment' &&
+        execution.verification.semantic.status === 'unsupported' &&
+        execution.verification.semantic.diagnostic === 'quote_value_not_safely_normalized')) &&
     execution.verification.inputs.document_kind === 'original'
   );
 }

@@ -162,7 +162,7 @@ def test_value_only_scalar_quote_adjacent_to_punctuation_stays_deterministically
     assert outcome.reason == "supported_unique_evidence"
 
 
-def test_sentence_quote_for_normalized_date_requires_review():
+def test_sentence_quote_for_normalized_date_is_eligible_only_for_human_judgment():
     resolved, verification = setup_case(
         category=ProcurementCategory.DATE,
         extracted_value="2027-04-30",
@@ -172,25 +172,103 @@ def test_sentence_quote_for_normalized_date_requires_review():
     outcome = evaluate_acceptance_policy(resolved, verification)
     assert resolved.normalization["value"]["status"] == "normalized"
     assert verification.source_match.status == SourceMatchStatus.UNIQUE
-    assert verification.source_match.method == "exact"
     assert verification.semantic.status == SemanticStatus.UNSUPPORTED
     assert verification.semantic.diagnostic == "quote_value_not_safely_normalized"
+    assert outcome.policy_version == "human-review-readiness-v3"
+    assert outcome.status == AcceptancePolicyStatus.ELIGIBLE_FOR_HUMAN_DECISION
+    assert outcome.reason == "source_matched_scalar_requires_human_judgment"
+    decision = HumanReviewDecision(
+        decision=HumanDecisionKind.ACCEPT,
+        rationale="The source sentence states this deadline.",
+        decided_at=datetime.now(UTC),
+        policy=outcome,
+        verification=verification,
+    )
+    # Human acceptance never upgrades the deterministic assessment.
+    assert decision.verification.semantic.status == SemanticStatus.UNSUPPORTED
+
+
+@pytest.mark.parametrize(
+    ("extracted_value", "quote", "semantic_status"),
+    [
+        # A value-only quote with a different date is a deterministic contradiction.
+        ("2027-04-30", "2027-05-14", SemanticStatus.CONTRADICTED),
+        # Ambiguous quote values stay insufficient_context.
+        ("10 days", "10", SemanticStatus.INSUFFICIENT_CONTEXT),
+    ],
+)
+def test_contradicted_or_insufficient_scalar_quotes_stay_review_required(
+    extracted_value, quote, semantic_status
+):
+    resolved, verification = setup_case(
+        category=ProcurementCategory.DATE
+        if extracted_value.startswith("2027")
+        else ProcurementCategory.OTHER_REQUIREMENT,
+        extracted_value=extracted_value,
+        evidence_quote=quote,
+        page_text=quote,
+    )
+    assert verification.semantic.status == semantic_status
+    outcome = evaluate_acceptance_policy(resolved, verification)
     assert outcome.status == AcceptancePolicyStatus.REVIEW_REQUIRED
-    assert outcome.reason == "verification_not_decisive"
+    assert outcome.reason != "source_matched_scalar_requires_human_judgment"
     with pytest.raises(ValidationError):
         HumanReviewDecision(
             decision=HumanDecisionKind.ACCEPT,
-            rationale="The source sentence contains the date.",
+            rationale="Reviewed.",
             decided_at=datetime.now(UTC),
             policy=outcome,
             verification=verification,
         )
 
 
+def test_table_cell_scalar_sentence_match_stays_review_required():
+    resolved, verification = setup_case(
+        category=ProcurementCategory.DATE,
+        extracted_value="2027-04-30",
+        evidence_quote="Submission deadline: 2027-04-30.",
+        page_text="unrelated page text",
+        table_cell=True,
+    )
+    assert verification.source_match.locations[0].representation == "table_cell"
+    outcome = evaluate_acceptance_policy(resolved, verification)
+    assert outcome.status == AcceptancePolicyStatus.REVIEW_REQUIRED
+
+
+def test_scalar_reason_is_invalid_before_policy_v3():
+    resolved, verification = setup_case(
+        category=ProcurementCategory.DATE,
+        extracted_value="2027-04-30",
+        evidence_quote="Submission deadline: 2027-04-30.",
+        page_text="Submission deadline: 2027-04-30.",
+    )
+    snapshot = evaluate_acceptance_policy(resolved, verification).model_dump(mode="json")
+    for version in ("human-review-readiness-v1", "human-review-readiness-v2"):
+        with pytest.raises(ValidationError):
+            AcceptancePolicyResult.model_validate_json(
+                json.dumps(snapshot | {"policy_version": version})
+            )
+
+
+def test_stored_v2_textual_results_and_accepts_remain_valid():
+    resolved, verification = setup_case(extracted_value="Supplier will provide a staffed help desk")
+    snapshot = evaluate_acceptance_policy(resolved, verification).model_dump(mode="json")
+    stored = AcceptancePolicyResult.model_validate_json(
+        json.dumps(snapshot | {"policy_version": "human-review-readiness-v2"})
+    )
+    HumanReviewDecision(
+        decision=HumanDecisionKind.ACCEPT,
+        rationale="Reviewed under the earlier policy.",
+        decided_at=datetime.now(UTC),
+        policy=stored,
+        verification=verification,
+    )
+
+
 def test_free_text_unique_evidence_is_eligible_only_for_explicit_human_judgment():
     resolved, verification = setup_case(extracted_value="Supplier will provide a staffed help desk")
     outcome = evaluate_acceptance_policy(resolved, verification)
-    assert outcome.policy_version == "human-review-readiness-v2"
+    assert outcome.policy_version == "human-review-readiness-v3"
     assert outcome.status == AcceptancePolicyStatus.ELIGIBLE_FOR_HUMAN_DECISION
     assert outcome.reason == "source_matched_text_requires_human_judgment"
 

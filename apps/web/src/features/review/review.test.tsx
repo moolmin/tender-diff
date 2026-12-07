@@ -372,6 +372,38 @@ describe('original review and baseline acceptance scenarios', () => {
     );
     expect(screen.getByRole('radio', { name: 'accept' })).toBeEnabled();
   });
+  it('R1 allows acceptance of a sentence-quoted scalar only with the v3 human judgment reason', () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => Response.json([])),
+    );
+    const scalar = (reason: string) =>
+      execution({
+        verification: {
+          ...execution().verification,
+          semantic: {
+            status: 'unsupported',
+            rule_id: null,
+            diagnostic: 'quote_value_not_safely_normalized',
+          },
+        },
+        policy: {
+          status: 'eligible_for_human_decision',
+          reason,
+          verification_policy_version: 'human-review-readiness-v3',
+        },
+      });
+    const { unmount } = harness(
+      <DecisionForm
+        tenderId={tender}
+        execution={scalar('source_matched_scalar_requires_human_judgment')}
+      />,
+    );
+    expect(screen.getByRole('radio', { name: 'accept' })).toBeEnabled();
+    unmount();
+    harness(<DecisionForm tenderId={tender} execution={scalar('unrecognized_reason')} />);
+    expect(screen.getByRole('radio', { name: 'accept' })).toBeDisabled();
+  });
   it('R2 rejects blank rationale without a request and associates the field error', async () => {
     const fetcher = vi.fn(async () => Response.json([]));
     vi.stubGlobal('fetch', fetcher);

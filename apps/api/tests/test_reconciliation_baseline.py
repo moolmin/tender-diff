@@ -84,6 +84,7 @@ def case(
     two_conflicts=False,
     textual=False,
     table_cell_evidence=False,
+    scalar=False,
 ):
     tender_id, source_id, run_id, parse_id = (uuid4() for _ in range(4))
     sha = "a" * 64
@@ -102,7 +103,11 @@ def case(
         evidence=(
             {
                 "page_number": 1,
-                "quote": "Supplier will provide a staffed help desk" if textual else "June 1",
+                "quote": "Supplier will provide a staffed help desk"
+                if textual
+                else "The deadline is June 1."
+                if scalar
+                else "June 1",
             },
         ),
     )
@@ -239,6 +244,11 @@ def case(
                     diagnostic="candidate_value_not_normalized",
                 )
                 if textual and collection == "requirements"
+                else SemanticAssessment(
+                    status=SemanticStatus.UNSUPPORTED,
+                    diagnostic="quote_value_not_safely_normalized",
+                )
+                if scalar and collection == "requirements"
                 else SemanticAssessment(status=SemanticStatus.SUPPORTED, rule_id="test-v1")
             ),
         )
@@ -247,11 +257,15 @@ def case(
             reason=(
                 "source_matched_text_requires_human_judgment"
                 if textual and collection == "requirements"
+                else "source_matched_scalar_requires_human_judgment"
+                if scalar and collection == "requirements"
                 else "supported_unique_evidence"
             ),
             policy_version=(
                 "human-review-readiness-v2"
                 if textual and collection == "requirements"
+                else "human-review-readiness-v3"
+                if scalar and collection == "requirements"
                 else "human-review-readiness-v1"
             ),
             inputs=inputs,

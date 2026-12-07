@@ -436,3 +436,19 @@ def test_upload_uses_injected_session_factory_and_storage(monkeypatch):
 
 
 pytestmark = pytest.mark.filterwarnings("ignore::DeprecationWarning")
+
+
+def test_simulated_reviewer_judges_the_deterministic_clue_over_an_earlier_scalar_clue():
+    from app.evaluation.reviewers import policy_original
+    from app.evaluation.tenderdiff_adapter import _simulated_review_policy
+
+    def check(reason):
+        return ({}, {"policy": {"status": "eligible_for_human_decision", "reason": reason}})
+
+    sentence = check("source_matched_scalar_requires_human_judgment")
+    value_only = check("supported_unique_evidence")
+    policy = _simulated_review_policy([sentence, value_only], value_only)
+    assert policy_original(policy["status"], policy["reason"]).decision == "accept"
+    # Without a deterministic clue the human-judgment reason is still deferred.
+    policy = _simulated_review_policy([sentence], None)
+    assert policy_original(policy["status"], policy["reason"]).decision == "defer"

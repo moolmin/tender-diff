@@ -110,6 +110,7 @@ from app.verification.models import (
     EvidenceResolution,
     EvidenceResolutionStatus,
     ParseArtifactReference,
+    SemanticStatus,
     SourceMatch,
     SourceMatchStatus,
     TableCellLocation,
@@ -1457,6 +1458,44 @@ def test_baseline_rejects_superseded_acceptance_without_authoritative_writes(
             )
             == 2
         )
+
+
+@pytest.mark.integration
+def test_scalar_human_judgment_accept_establishes_baseline_without_claiming_support(
+    migrated_schema, monkeypatch
+):
+    engine, _ = migrated_schema
+    request, source, run, executions, decisions = baseline_case(
+        monkeypatch, second=False, scalar=True
+    )
+    monkeypatch.undo()
+    selected = request.acceptances[0]
+    execution = executions[selected.verification_id]
+    assert execution.policy.policy_version == "human-review-readiness-v3"
+    assert execution.policy.reason == "source_matched_scalar_requires_human_judgment"
+    persist_case(engine, request, source, run, executions, decisions)
+    base = f"/api/tenders/{request.tender_id}"
+    with _client(monkeypatch, engine) as client:
+        initialized = client.post(
+            f"{base}/baseline",
+            headers={"host": "localhost:8000"},
+            json={"request": request.model_dump(mode="json")},
+        )
+    assert initialized.status_code == 201
+    result = initialized.json()["result"]
+    (requirement,) = result["state"]["requirements"]
+    assert requirement["name"] == "deadline"
+    lineage = next(
+        item for item in result["lineage"] if item["candidate"]["collection"] == "requirements"
+    )
+    assert lineage["decision_id"] == str(selected.decision_id)
+    with Session(engine) as session:
+        stored = VerificationExecutionRepository(session).get(
+            request.tender_id, selected.verification_id
+        )
+        # Acceptance records human judgment; the stored assessment is never upgraded.
+        assert stored.verification.semantic.status == SemanticStatus.UNSUPPORTED
+        assert stored.policy.reason == "source_matched_scalar_requires_human_judgment"
 
 
 @pytest.mark.integration

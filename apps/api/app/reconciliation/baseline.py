@@ -40,6 +40,7 @@ from app.reconciliation.models import OriginalCandidateAcceptance
 from app.verification.models import CandidateReference, SourceMatchStatus
 from app.verification.policy import (
     TEXTUAL_EVIDENCE_REASON,
+    TEXTUAL_POLICY_VERSIONS,
     AcceptancePolicyStatus,
     HumanDecisionKind,
 )
@@ -290,7 +291,7 @@ def build_baseline(
                 {NormalizationStatus.NORMALIZED.value}
                 | (
                     {NormalizationStatus.UNSUPPORTED.value}
-                    if execution.policy.policy_version == "human-review-readiness-v2"
+                    if execution.policy.policy_version in TEXTUAL_POLICY_VERSIONS
                     and execution.policy.reason == TEXTUAL_EVIDENCE_REASON
                     else set()
                 )

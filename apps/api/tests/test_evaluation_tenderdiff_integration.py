@@ -20,6 +20,7 @@ from app.evaluation.tenderdiff_adapter import (
     run_tenderdiff_case,
     tenderdiff_outputs,
 )
+from app.verification import ACCEPTANCE_POLICY_VERSION
 
 pytest_plugins = ("test_persistence_integration",)
 pytestmark = pytest.mark.integration
@@ -88,7 +89,7 @@ def test_tenderdiff_adapter_uses_sandbox_api_and_captures_snapshots(
     assert not any(key.startswith("failure_") for key in artifact)
     assert any("source presence does not prove correctness" in note for note in artifact["notes"])
     assert any("policy-reviewer-v2 is simulated" in note for note in artifact["notes"])
-    assert any("human-review-readiness-v2" in note for note in artifact["notes"])
+    assert any(ACCEPTANCE_POLICY_VERSION in note for note in artifact["notes"])
     assert any(
         "accepts only supported_unique_evidence originals" in note for note in artifact["notes"]
     )

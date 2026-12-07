@@ -14,8 +14,14 @@ from app.extraction.normalization import NORMALIZATION_VERSION, NormalizationSta
 from app.verification.models import EvidenceVerification, VerificationInputs
 from app.verification.resolution import ResolvedEvidence
 
-ACCEPTANCE_POLICY_VERSION = "human-review-readiness-v2"
+ACCEPTANCE_POLICY_VERSION = "human-review-readiness-v3"
 TEXTUAL_EVIDENCE_REASON = "source_matched_text_requires_human_judgment"
+# A normalized scalar whose uniquely matched quote is a sentence rather than the bare value.
+# The bounded rule cannot compare them, so only the quote's presence is established (V10).
+SCALAR_EVIDENCE_REASON = "source_matched_scalar_requires_human_judgment"
+# Policy versions whose human-judgment paths remain valid when stored results are read.
+TEXTUAL_POLICY_VERSIONS = frozenset({"human-review-readiness-v2", "human-review-readiness-v3"})
+SCALAR_POLICY_VERSIONS = frozenset({"human-review-readiness-v3"})
 
 
 class AcceptancePolicyStatus(StrEnum):
@@ -25,9 +31,9 @@ class AcceptancePolicyStatus(StrEnum):
 
 
 class AcceptancePolicyResult(DomainModel):
-    policy_version: Literal["human-review-readiness-v1", "human-review-readiness-v2"] = (
-        ACCEPTANCE_POLICY_VERSION
-    )
+    policy_version: Literal[
+        "human-review-readiness-v1", "human-review-readiness-v2", "human-review-readiness-v3"
+    ] = ACCEPTANCE_POLICY_VERSION
     status: AcceptancePolicyStatus
     reason: str = Field(min_length=1)
     inputs: VerificationInputs
@@ -38,10 +44,15 @@ class AcceptancePolicyResult(DomainModel):
     @model_validator(mode="after")
     def valid_textual_reason(self) -> "AcceptancePolicyResult":
         if self.reason == TEXTUAL_EVIDENCE_REASON and (
-            self.policy_version != ACCEPTANCE_POLICY_VERSION
+            self.policy_version not in TEXTUAL_POLICY_VERSIONS
             or self.status != AcceptancePolicyStatus.ELIGIBLE_FOR_HUMAN_DECISION
         ):
-            raise ValueError("Textual evidence eligibility requires policy v2")
+            raise ValueError("Textual evidence eligibility requires policy v2 or later")
+        if self.reason == SCALAR_EVIDENCE_REASON and (
+            self.policy_version not in SCALAR_POLICY_VERSIONS
+            or self.status != AcceptancePolicyStatus.ELIGIBLE_FOR_HUMAN_DECISION
+        ):
+            raise ValueError("Scalar evidence eligibility requires policy v3")
         return self
 
 
@@ -138,6 +149,19 @@ def evaluate_acceptance_policy(
             AcceptancePolicyStatus.ELIGIBLE_FOR_HUMAN_DECISION,
             TEXTUAL_EVIDENCE_REASON,
         )
+    # Only an unsupported sentence quote qualifies: contradicted values, ambiguous or unresolved
+    # quote values (insufficient_context), and table-cell matches stay with review_required.
+    if (
+        normalization["value"].get("status") == NormalizationStatus.NORMALIZED.value
+        and verification.semantic.status == "unsupported"
+        and verification.semantic.diagnostic == "quote_value_not_safely_normalized"
+        and verification.source_match.locations[0].representation == "page_text"
+    ):
+        return _result(
+            verification,
+            AcceptancePolicyStatus.ELIGIBLE_FOR_HUMAN_DECISION,
+            SCALAR_EVIDENCE_REASON,
+        )
     return _result(
         verification, AcceptancePolicyStatus.REVIEW_REQUIRED, "verification_not_decisive"
     )
@@ -201,10 +225,16 @@ class HumanReviewDecision(DomainModel):
                     and self.verification.semantic.rule_id is not None
                 )
                 or (
-                    self.policy.policy_version == "human-review-readiness-v2"
+                    self.policy.policy_version in TEXTUAL_POLICY_VERSIONS
                     and self.policy.reason == TEXTUAL_EVIDENCE_REASON
                     and self.verification.semantic.status == "unsupported"
                     and self.verification.semantic.diagnostic == "candidate_value_not_normalized"
+                )
+                or (
+                    self.policy.policy_version in SCALAR_POLICY_VERSIONS
+                    and self.policy.reason == SCALAR_EVIDENCE_REASON
+                    and self.verification.semantic.status == "unsupported"
+                    and self.verification.semantic.diagnostic == "quote_value_not_safely_normalized"
                 )
             )
             or self.verification.inputs.document_kind != "original"

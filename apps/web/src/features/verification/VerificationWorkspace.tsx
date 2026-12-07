@@ -60,6 +60,7 @@ import type {
   VerifiedLocation,
 } from './types';
 import {
+  humanJudgmentReasons,
   policyPresentation,
   resolutionPresentation,
   semanticPresentation,
@@ -793,10 +794,9 @@ export function VerificationWorkspace({ tenderId, search }: { tenderId: string; 
                           {item && (
                             <>
                               {asPresentation(policyPresentation(item.policy.status))}
-                              {item.policy.reason ===
-                                'source_matched_text_requires_human_judgment' && (
+                              {humanJudgmentReasons[item.policy.reason] && (
                                 <div className="text-xs text-muted-foreground">
-                                  Source text found — correctness needs your judgment
+                                  {humanJudgmentReasons[item.policy.reason]}
                                 </div>
                               )}
                             </>
@@ -1323,9 +1323,7 @@ function ExecutionPanel({
           [
             'Acceptance policy',
             policyPresentation(execution.policy.status),
-            execution.policy.reason === 'source_matched_text_requires_human_judgment'
-              ? 'Source text found — correctness needs your judgment'
-              : execution.policy.reason,
+            humanJudgmentReasons[execution.policy.reason] ?? execution.policy.reason,
           ],
         ].map(([label, presentation, diagnostic]) => (
           <div key={String(label)}>
