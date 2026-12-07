@@ -2,29 +2,13 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
 import { useEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
-import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { Checkbox } from '@/components/ui/checkbox';
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select';
-import {
-  decideConflict,
-  recordDecision,
-  reviewKeys,
-  useConflicts,
-  useTenderState,
-} from '@/features/review/api';
+import { decideConflict, reviewKeys, useConflicts, useTenderState } from '@/features/review/api';
 import type { ConflictRecord } from '@/features/review/types';
 import { verificationKeys } from '@/features/verification/api';
 import { analysisKeys } from '@/features/analysis/api';
 import type { VerificationExecution } from '@/features/verification/types';
-import type { ProcurementCategory } from '@/features/documents/types';
 import { ApiError } from '@/lib/api/client';
 import {
   applyAmendment,
@@ -38,6 +22,10 @@ import {
 } from './api';
 import type { AmendmentDecision, ApplyResult, Resolution } from './types';
 import { AmendmentConflicts } from './AmendmentConflicts';
+import { CategorySelect, TargetDiscovery } from './AmendmentDecisionFields';
+import { AmendmentPreview, ApplicationOutcome, ApplyConfirmDialog } from './AmendmentApplication';
+import { AmendmentReviewForm, useAmendmentReviewDecision } from './AmendmentReviewForm';
+import { BlockingDecisions } from './BlockingDecisions';
 import {
   decisionErrorExplanation,
   pendingBodyKey,
@@ -102,10 +90,7 @@ export function AmendmentReconciliation({
   const [conflictsVisible, setConflictsVisible] = useState(false);
   const [conflictIds, setConflictIds] = useState<string[]>([]);
   const [conflictOperationCount, setConflictOperationCount] = useState(0);
-  const [reviewChoice, setReviewChoice] = useState('');
-  const [reviewRationale, setReviewRationale] = useState('');
-  const [reviewError, setReviewError] = useState('');
-  const [reviewNotice, setReviewNotice] = useState('');
+  const review = useAmendmentReviewDecision(tenderId, execution.id);
   const opener = useRef<HTMLButtonElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   const lock = useRef(false);
@@ -145,39 +130,6 @@ export function AmendmentReconciliation({
     application?.status === 'applied' ||
     outcomeStatus === 'applied' ||
     outcomeStatus === 'already_applied';
-  const reviewMutation = useMutation({
-    mutationFn: (body: { decision: string; rationale: string; decided_at: string }) =>
-      recordDecision(tenderId, execution.id, body),
-    retry: false,
-    onSuccess: async () => {
-      setReviewChoice('');
-      setReviewRationale('');
-      setReviewError('');
-      setReviewNotice('Decision recorded.');
-      await Promise.all([
-        client.invalidateQueries({ queryKey: verificationKeys.decisions(tenderId, execution.id) }),
-        client.invalidateQueries({ queryKey: ['tenders', tenderId, 'executions'] }),
-        client.invalidateQueries({
-          queryKey: reconciliationKeys.application(tenderId, execution.id),
-        }),
-      ]);
-    },
-    onError: async (error) => {
-      if (
-        error instanceof ApiError &&
-        (['network_error', 'invalid_response'].includes(error.code) ||
-          (error.status >= 500 && error.code === 'http_error'))
-      ) {
-        setReviewNotice('The decision outcome is unknown. Decision history is being refreshed.');
-        await client.refetchQueries({
-          queryKey: verificationKeys.decisions(tenderId, execution.id),
-        });
-      } else
-        setReviewError(
-          error instanceof ApiError ? error.message : 'The decision could not be recorded.',
-        );
-    },
-  });
   useEffect(() => {
     if (pendingDecisionApplied) writePendingBody(bodyKey, undefined);
   }, [bodyKey, pendingDecisionApplied]);
@@ -546,7 +498,6 @@ export function AmendmentReconciliation({
     ]);
   };
   const intent = proposal?.proposal.intent;
-  const allowedTargets = discovery ?? [];
 
   return (
     <section className="space-y-4 border-t pt-4" aria-label="Amendment reconciliation">
@@ -619,134 +570,30 @@ export function AmendmentReconciliation({
         <p role="alert">Review history is ambiguous. Preview is unavailable.</p>
       )}
       {blockers?.status === 'blocked' && (
-        <div className="space-y-2">
-          <p>
-            {application?.status === 'applied'
-              ? 'Recorded review decisions:'
-              : 'Effective review decisions block application:'}
-          </p>
-          {(blockers.blocking_decisions ?? []).map((decision) => (
-            <article key={decision.id} className="rounded-md border bg-card p-2">
-              {appliedSupersededIds.has(decision.id) ? (
-                <p>Superseded by the applied decision.</p>
-              ) : application?.status === 'applied' ? (
-                <p>Recorded review decision; not superseded by the applied decision.</p>
-              ) : null}
-              <p>Type: {decision.decision.decision}</p>
-              <p>Rationale: {decision.decision.rationale}</p>
-              <p>Decided at: {decision.decision.decided_at}</p>
-              <p className="break-all">Decision ID: {decision.id}</p>
-              <p className="break-all">Execution ID: {decision.verification_execution_id}</p>
-              {decision.verification_execution_id !== execution.id && (
-                <p>Recorded on another execution with identical inputs.</p>
-              )}
-            </article>
-          ))}
-          {application?.status !== 'applied' && (
-            <label className="flex items-start gap-2">
-              <Checkbox
-                aria-label={`Supersede these ${ids.length} decisions for this application only; history is kept`}
-                checked={supersede}
-                disabled={outcomePending || applicationComplete || !applicationAllowsAction}
-                onCheckedChange={(checked) => {
-                  const selected = checked === true;
-                  setSupersede(selected);
-                  setConfirmedBlockerIds(selected ? [...ids] : undefined);
-                  setBlockerSetChanged(false);
-                  discardPreview();
-                }}
-              />
-              <span>
-                Supersede these {ids.length} decisions for this application only; history is kept
-              </span>
-            </label>
-          )}
-          {blockerSetChanged && !outcomePending && (
-            <p role="alert">The blocker set changed and must be reviewed again.</p>
-          )}
-        </div>
+        <BlockingDecisions
+          blockers={blockers}
+          application={application}
+          appliedSupersededIds={appliedSupersededIds}
+          executionId={execution.id}
+          ids={ids}
+          supersede={supersede}
+          supersedeDisabled={outcomePending || applicationComplete || !applicationAllowsAction}
+          blockerSetChanged={blockerSetChanged && !outcomePending}
+          onSupersedeChange={(selected) => {
+            setSupersede(selected);
+            setConfirmedBlockerIds(selected ? [...ids] : undefined);
+            setBlockerSetChanged(false);
+            discardPreview();
+          }}
+        />
       )}
       {!applicationComplete && (
-        <section className="space-y-2 border-t pt-4" aria-label="Amendment review status">
-          {applicationQuery.isPending ? (
-            <p>Decision form unavailable while application status loads.</p>
-          ) : applicationQuery.isError ? (
-            <p>Decision form unavailable because application status could not be loaded.</p>
-          ) : application?.status === 'ambiguous' ? (
-            <p>Decision form unavailable because application status is ambiguous.</p>
-          ) : application?.status === 'applied' ? (
-            <p>
-              Already applied in state v{application.applications?.[0]?.resulting_state.version};
-              further decisions are not offered because they cannot change the applied state.
-            </p>
-          ) : (
-            <form
-              className="space-y-3"
-              onSubmit={(event) => {
-                event.preventDefault();
-                const rationale = reviewRationale.trim();
-                if (!reviewChoice || !rationale) {
-                  setReviewError('Choose Reject or Defer and enter a rationale.');
-                  return;
-                }
-                setReviewError('');
-                setReviewNotice('');
-                reviewMutation.mutate({
-                  decision: reviewChoice,
-                  rationale,
-                  decided_at: new Date().toISOString(),
-                });
-              }}
-            >
-              <h4 className="font-medium">Record amendment review decision</h4>
-              <fieldset
-                className="flex gap-4"
-                disabled={reviewMutation.isPending}
-                aria-describedby={
-                  reviewError ? `amendment-review-error-${execution.id}` : undefined
-                }
-              >
-                <legend>Decision</legend>
-                {(['reject', 'defer'] as const).map((choice) => (
-                  <label key={choice} className="inline-flex items-center gap-2">
-                    <input
-                      type="radio"
-                      name={`amendment-review-${execution.id}`}
-                      value={choice}
-                      checked={reviewChoice === choice}
-                      onChange={() => setReviewChoice(choice)}
-                    />
-                    {choice === 'reject' ? 'Reject' : 'Defer'}
-                  </label>
-                ))}
-              </fieldset>
-              <label className="block space-y-1 text-sm">
-                Why reject or defer?
-                <textarea
-                  className="min-h-20 w-full rounded-md border bg-card p-2"
-                  value={reviewRationale}
-                  disabled={reviewMutation.isPending}
-                  aria-describedby={
-                    reviewError ? `amendment-review-error-${execution.id}` : undefined
-                  }
-                  onChange={(event) => setReviewRationale(event.target.value)}
-                />
-              </label>
-              {reviewError && (
-                <p id={`amendment-review-error-${execution.id}`} role="alert">
-                  {reviewError}
-                </p>
-              )}
-              {reviewNotice && <p role="status">{reviewNotice}</p>}
-              <Button
-                type="submit"
-                disabled={reviewMutation.isPending || !reviewChoice || !reviewRationale.trim()}
-              >
-                {reviewMutation.isPending ? 'Recording…' : 'Record decision'}
-              </Button>
-            </form>
-          )}
-        </section>
+        <AmendmentReviewForm
+          executionId={execution.id}
+          application={application}
+          applicationQuery={applicationQuery}
+          review={review}
+        />
       )}
       {stateQuery.isPending && <p role="status">Loading prior state…</p>}
       {stateQuery.isError &&
@@ -759,56 +606,27 @@ export function AmendmentReconciliation({
         <p>This proposal intent cannot be applied through amendment reconciliation.</p>
       )}
       {!applicationComplete && state && proposal && ['update', 'remove'].includes(intent ?? '') && (
-        <div className="space-y-2">
-          <Button
-            type="button"
-            variant="outline"
-            disabled={
-              outcomePending ||
-              !applicationAllowsAction ||
-              applicationComplete ||
-              !docsQuery.isSuccess ||
-              discoveryMutation.isPending
-            }
-            onClick={() => discoveryMutation.mutate()}
-          >
-            Find server-matched targets
-          </Button>
-          {discoveryMutation.isError && <p role="alert">{applyError}</p>}
-          {discovery && (
-            <fieldset className="space-y-2">
-              <legend>Server-matched target</legend>
-              {allowedTargets.length === 0 ? (
-                <p>No server-matched target exists.</p>
-              ) : (
-                allowedTargets.map((id) => {
-                  const req = state.requirements.find((item) => item.id === id);
-                  return req ? (
-                    <label key={id} className="flex items-start gap-2">
-                      <input
-                        type="radio"
-                        name={`target-${execution.id}`}
-                        checked={selectedTarget === id}
-                        disabled={outcomePending || applicationComplete || !applicationAllowsAction}
-                        onChange={() => {
-                          setSelectedTarget(id);
-                          discardPreview();
-                        }}
-                      />
-                      <span>
-                        {req.name} <span className="font-mono text-xs break-all">{id}</span>
-                      </span>
-                    </label>
-                  ) : (
-                    <p key={id} className="break-all">
-                      Server target {id} is not in the selected state.
-                    </p>
-                  );
-                })
-              )}
-            </fieldset>
-          )}
-        </div>
+        <TargetDiscovery
+          state={state}
+          executionId={execution.id}
+          discovery={discovery}
+          selectedTarget={selectedTarget}
+          discoverDisabled={
+            outcomePending ||
+            !applicationAllowsAction ||
+            applicationComplete ||
+            !docsQuery.isSuccess ||
+            discoveryMutation.isPending
+          }
+          discoveryFailed={discoveryMutation.isError}
+          applyError={applyError}
+          inputsDisabled={outcomePending || applicationComplete || !applicationAllowsAction}
+          onDiscover={() => discoveryMutation.mutate()}
+          onSelectTarget={(id) => {
+            setSelectedTarget(id);
+            discardPreview();
+          }}
+        />
       )}
       {!applicationComplete && intent === 'add' && (
         <div className="space-y-1">
@@ -825,50 +643,15 @@ export function AmendmentReconciliation({
         </div>
       )}
       {!applicationComplete && ['add', 'update'].includes(intent ?? '') && (
-        <div className="space-y-1">
-          <Label id={`amendment-category-label-${execution.id}`}>
-            Requirement category — human decision, distinct from accepting the proposed value
-          </Label>
-          <Select
-            value={categoryChoice || 'omit'}
-            onValueChange={(value) => {
-              setCategoryChoice(value === 'omit' ? '' : value);
-              discardPreview();
-            }}
-            disabled={outcomePending || applicationComplete || !applicationAllowsAction}
-          >
-            <SelectTrigger
-              id={`amendment-category-${execution.id}`}
-              aria-labelledby={`amendment-category-label-${execution.id}`}
-            >
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="omit">No category decision</SelectItem>
-              <SelectItem value="unknown">Category unknown</SelectItem>
-              {(
-                [
-                  'tender_metadata',
-                  'date',
-                  'eligibility',
-                  'mandatory_requirement',
-                  'submission_document',
-                  'submission_instruction',
-                  'evaluation_criterion',
-                  'financial_requirement',
-                  'insurance_requirement',
-                  'bonding_requirement',
-                  'amendment_instruction',
-                  'other_requirement',
-                ] as ProcurementCategory[]
-              ).map((category) => (
-                <SelectItem key={category} value={category}>
-                  {category}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        </div>
+        <CategorySelect
+          executionId={execution.id}
+          categoryChoice={categoryChoice}
+          disabled={outcomePending || applicationComplete || !applicationAllowsAction}
+          onCategoryChange={(category) => {
+            setCategoryChoice(category);
+            discardPreview();
+          }}
+        />
       )}
       {!applicationComplete && proposal && ['add', 'update', 'remove'].includes(intent ?? '') && (
         <div className="space-y-1">
@@ -920,96 +703,29 @@ export function AmendmentReconciliation({
       )}
       {previewNotice && !outcomePending && <p role="status">{previewNotice}</p>}
       {!applicationComplete && preview && !outcomePending && applicationAllowsAction && (
-        <section className="space-y-2 rounded-md border bg-card p-3">
-          <p>Resolution status: {preview.resolution.status}</p>
-          <p>Reason: {preview.resolution.reason}</p>
-          {preview.resolution.status === 'resolved' && preview.resolution.accepted && (
-            <div>
-              <h4>Proposed operation (not applied)</h4>
-              <p>Kind: {preview.resolution.accepted.operation.kind}</p>
-              <p>
-                Target ID: {preview.resolution.accepted.operation.target_requirement_id ?? 'none'}
-              </p>
-              <p>
-                {preview.resolution.accepted.operation.kind === 'add'
-                  ? 'Requirement name: '
-                  : 'Target name: '}
-                {state?.requirements.find(
-                  (x) => x.id === preview.resolution?.accepted?.operation.target_requirement_id,
-                )?.name ??
-                  preview.resolution.accepted.operation.requirement?.name ??
-                  'unknown'}
-              </p>
-              {preview.resolution.accepted.operation.kind === 'remove' ? (
-                <p>The requirement will be removed.</p>
-              ) : (
-                <p>
-                  New value:{' '}
-                  {String(
-                    preview.resolution.accepted.operation.kind === 'add'
-                      ? (preview.resolution.accepted.operation.requirement?.value.value ??
-                          'unknown')
-                      : (preview.resolution.accepted.operation.new_value?.value ?? 'unknown'),
-                  )}
-                </p>
-              )}
-              <p>Evidence quote: {preview.resolution.evidence?.quote ?? 'unknown'}</p>
-            </div>
-          )}
-          {preview.resolution.status === 'resolved' &&
-            isPreconditions(preview.resolution.preconditions) && (
-              <Button
-                id={`apply-amendment-${execution.id}`}
-                type="button"
-                onClick={(event) => {
-                  opener.current = event.currentTarget;
-                  setApplyOpen(true);
-                }}
-              >
-                Apply amendment
-              </Button>
-            )}
-        </section>
+        <AmendmentPreview
+          preview={preview}
+          state={state}
+          executionId={execution.id}
+          onApply={(event) => {
+            opener.current = event.currentTarget;
+            setApplyOpen(true);
+          }}
+        />
       )}
       {applyError && !previewMutation.isError && <p role="alert">{applyError}</p>}
-      {outcomePending ? (
-        <p role="status">
-          The application outcome is unknown. A changed state version does not prove whether it was
-          applied. The only safe action is to resend the identical request.
-        </p>
-      ) : (
-        outcome && <p role="status">{outcome}</p>
-      )}
-      {outcomeStatus && <p>Status: {outcomeStatus}</p>}
-      {outcomeReason && (
-        <p>
-          Reason code: {outcomeReason}
-          {decisionErrorExplanation(outcomeReason)}
-        </p>
-      )}
-      {notApplied && <p>The amendment was not applied.</p>}
-      {applicationComplete && (
-        <p>This proposal was applied; a new preview would create a different operation.</p>
-      )}
-      {outcome.startsWith('Applied —') && (
-        <Link
-          to="/tenders/$tenderId/current-state"
-          params={{ tenderId }}
-          search={{ revision: undefined, item: undefined }}
-        >
-          Current state
-        </Link>
-      )}
-      {outcomePending && storedBody && (
-        <Button
-          type="button"
-          variant="outline"
-          disabled={applyMutation.isPending}
-          onClick={() => submitApply(storedBody, true)}
-        >
-          Resend the identical request
-        </Button>
-      )}
+      <ApplicationOutcome
+        tenderId={tenderId}
+        outcomePending={outcomePending}
+        outcome={outcome}
+        outcomeStatus={outcomeStatus}
+        outcomeReason={outcomeReason}
+        notApplied={notApplied}
+        applicationComplete={applicationComplete}
+        storedBody={storedBody}
+        applying={applyMutation.isPending}
+        onResend={(body) => submitApply(body, true)}
+      />
       {conflictsVisible && (
         <AmendmentConflicts
           conflicts={(conflictsQuery.data ?? []).filter((item) => conflictIds.includes(item.id))}
@@ -1019,41 +735,27 @@ export function AmendmentReconciliation({
           onSave={saveConflict}
         />
       )}
-      <Dialog open={applyOpen && applicationAllowsAction} onOpenChange={setApplyOpen}>
-        <DialogContent
-          onCloseAutoFocus={(event) => {
-            event.preventDefault();
-            window.setTimeout(() => {
-              const target = opener.current?.isConnected ? opener.current : heading.current;
-              target?.focus();
-            }, 0);
-          }}
-        >
-          <DialogTitle>Confirm amendment application</DialogTitle>
-          <DialogDescription>
-            This appends a new authoritative version to state version{' '}
-            {preview?.decision.prior_state.version} (state{' '}
-            <span className="font-mono break-all">{preview?.decision.prior_state.id}</span>).
-          </DialogDescription>
-          <Button
-            type="button"
-            disabled={applyMutation.isPending}
-            onClick={() => {
-              if (!preview || !isPreconditions(preview.resolution.preconditions)) return;
-              const body = JSON.stringify({
-                expected: preview.decision.prior_state,
-                decisions: [preview.decision],
-                preconditions: [preview.resolution.preconditions],
-              });
-              writePendingBody(bodyKey, body);
-              setStoredBody(body);
-              submitApply(body);
-            }}
-          >
-            {applyMutation.isPending ? 'Applying…' : 'Confirm apply'}
-          </Button>
-        </DialogContent>
-      </Dialog>
+      <ApplyConfirmDialog
+        open={applyOpen && applicationAllowsAction}
+        preview={preview}
+        applying={applyMutation.isPending}
+        onOpenChange={setApplyOpen}
+        restoreFocus={() => {
+          const target = opener.current?.isConnected ? opener.current : heading.current;
+          target?.focus();
+        }}
+        onConfirm={() => {
+          if (!preview || !isPreconditions(preview.resolution.preconditions)) return;
+          const body = JSON.stringify({
+            expected: preview.decision.prior_state,
+            decisions: [preview.decision],
+            preconditions: [preview.resolution.preconditions],
+          });
+          writePendingBody(bodyKey, body);
+          setStoredBody(body);
+          submitApply(body);
+        }}
+      />
     </section>
   );
 }
