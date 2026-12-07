@@ -110,6 +110,19 @@ def _client(monkeypatch, engine, *, raise_server_exceptions=True, capacity=None)
     )
 
 
+def _assert_execution_response_matches(actual, expected):
+    encoded_expected = jsonable_encoder(expected)
+    actual = dict(actual)
+    actual_timestamp = actual.pop("recorded_at")
+    expected_timestamp = encoded_expected.pop("recorded_at")
+    assert actual_timestamp is not None
+    assert expected_timestamp is not None
+    assert datetime.fromisoformat(
+        actual_timestamp.replace("Z", "+00:00")
+    ) == datetime.fromisoformat(expected_timestamp.replace("Z", "+00:00"))
+    assert actual == encoded_expected
+
+
 @pytest.mark.integration
 def test_corrupt_stored_verification_returns_sanitized_internal_error(migrated_schema, monkeypatch):
     engine, _ = migrated_schema
@@ -234,11 +247,13 @@ def test_verification_review_retrieval_and_cross_tender_rejection(migrated_schem
         )
         assert created.status_code == 201
         created_id = created.json()["id"]
+        assert created.json()["record_sequence"] is not None
+        assert created.json()["recorded_at"] is not None
         with Session(engine) as session:
             stored_execution = VerificationExecutionRepository(session).get(
                 tender_id, UUID(created_id)
             )
-        assert created.json() == jsonable_encoder(stored_execution)
+        _assert_execution_response_matches(created.json(), stored_execution)
         retrieved = client.get(
             f"/api/tenders/{tender_id}/verification-executions/{created_id}",
             headers={"host": "localhost:8000"},
@@ -254,7 +269,7 @@ def test_verification_review_retrieval_and_cross_tender_rejection(migrated_schem
             stored_execution = VerificationExecutionRepository(session).get(
                 tender_id, UUID(created_id)
             )
-        assert retrieved.json() == jsonable_encoder(stored_execution)
+        _assert_execution_response_matches(retrieved.json(), stored_execution)
         assert retrieved.json()["verification"]["resolution"]["diagnostic"] == (
             "parse_artifact_required"
         )
@@ -296,6 +311,11 @@ def test_verification_review_retrieval_and_cross_tender_rejection(migrated_schem
         assert history.status_code == 200
         assert len(history.json()) == 1
         assert history.json() == jsonable_encoder(stored_decisions)
+        prior_effective = client.get(
+            f"/api/tenders/{tender_id}/verification-executions/{created_id}/effective-decision",
+            headers={"host": "localhost:8000"},
+        )
+        assert prior_effective.status_code == 200
         reverified = client.post(
             f"/api/tenders/{tender_id}/verification-executions",
             headers={"host": "localhost:8000"},
@@ -304,6 +324,8 @@ def test_verification_review_retrieval_and_cross_tender_rejection(migrated_schem
         assert reverified.status_code == 201
         reverified_id = reverified.json()["id"]
         assert reverified_id != created_id
+        assert reverified.json()["record_sequence"] > created.json()["record_sequence"]
+        assert reverified.json()["recorded_at"] is not None
         new_history = client.get(
             f"/api/tenders/{tender_id}/verification-executions/{reverified_id}/decisions",
             headers={"host": "localhost:8000"},
@@ -316,6 +338,11 @@ def test_verification_review_retrieval_and_cross_tender_rejection(migrated_schem
         )
         assert unchanged_history.status_code == 200
         assert unchanged_history.json() == history.json()
+        effective_after_reverification = client.get(
+            f"/api/tenders/{tender_id}/verification-executions/{created_id}/effective-decision",
+            headers={"host": "localhost:8000"},
+        )
+        assert effective_after_reverification.json() == prior_effective.json()
         cross_tender = client.post(
             f"/api/tenders/{other_tender.id}/verification-executions",
             headers={"host": "localhost:8000"},
@@ -470,7 +497,7 @@ def test_verification_execution_list_filters_orders_pages_and_matches_get(
         repository = VerificationExecutionRepository(session)
         for item in executions:
             repository.add(item)
-        repository.add(foreign_execution)
+        stored_foreign_execution = repository.add(foreign_execution)
     with _client(monkeypatch, engine) as client:
         base = f"/api/tenders/{tender_id}/verification-executions"
         all_items = client.get(base, headers={"host": "localhost:8000"})
@@ -504,13 +531,12 @@ def test_verification_execution_list_filters_orders_pages_and_matches_get(
     assert first.json() + second.json() == all_items.json()
     assert [item["id"] for item in filtered.json()] == [str(execution.id)]
     assert foreign_run.json() == []
-    assert foreign_tender.json() == [jsonable_encoder(foreign_execution)]
+    _assert_execution_response_matches(foreign_tender.json()[0], stored_foreign_execution)
     assert by_id.json() == all_items.json()[0]
     with Session(engine) as session:
         repository = VerificationExecutionRepository(session)
-        assert all_items.json() == [
-            jsonable_encoder(repository.get(tender_id, item.id)) for item in executions
-        ]
+        for actual, item in zip(all_items.json(), executions, strict=True):
+            _assert_execution_response_matches(actual, repository.get(tender_id, item.id))
 
 
 @pytest.mark.integration

@@ -154,6 +154,8 @@ class VerificationExecutionResponse(BaseModel):
     tender_id: UUID
     verification: EvidenceVerification
     policy: AcceptancePolicyResult
+    record_sequence: int | None = None
+    recorded_at: datetime | None = None
 
 
 class EvidenceListResponse(BaseModel):
@@ -438,7 +440,7 @@ def create_reconciliation_router(settings, *, session_factory=None, storage=None
             with factory()() as session, session.begin():
                 if TenderRepository(session).get(tender_id) is None:
                     raise APIError(404, "tender_not_found", "Tender does not exist")
-                VerificationExecutionRepository(session).add(execution)
+                execution = VerificationExecutionRepository(session).add(execution)
         except APIError:
             raise
         except PersistedDataIntegrityError:

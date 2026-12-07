@@ -213,6 +213,12 @@ A correctness and reliability revision prompted by a real-world Shuttle Services
 - [ ] Support quotations assembled from noncontiguous or multi-column content without joining unrelated regions
 - [ ] Decide whether normalized scalar candidates with sentence-level quotes may be routed to human judgment (V10 remainder)
 
+### Evidence Grounding and Verification Workflow Reliability
+
+A reliability follow-up to the policy revision, prompted by a read-only audit of the same Shuttle Services sequence: verification executions had no recorded order, the workspace derived re-verification eligibility from loaded history pages, extraction instructions did not require contiguous verbatim quotes, and 3 of the 12 unmatched original clues occur contiguously only inside a parsed table cell.
+
+- [x] Record a PostgreSQL-assigned execution order (`record_sequence`, assigned under the tender row lock) and a display-only `recorded_at` for new verification executions; legacy executions keep NULL and no inferred chronology
+
 ### Phase 10 — Release
 
 - [ ] Document architecture and engineering decisions
