@@ -83,6 +83,10 @@ export function PersistedEvidence({
                     const index = spans.indexOf(span);
                     const doc = documents[index];
                     const location = span.location;
+                    const contentUrl = documentContentUrl(
+                      span.source_document_id,
+                      location.page ?? undefined,
+                    );
                     const excerpt = excerpts.data?.items.find(
                       (item) => item.evidence.id === span.id,
                     )?.excerpt;
@@ -170,23 +174,26 @@ export function PersistedEvidence({
                           </EvidenceProperty>
                         </dl>
                         <div className="border-t px-4 py-2.5">
-                          <a
-                            className={cn(
-                              'inline-flex min-h-8 items-center gap-1.5 rounded-sm text-sm font-medium text-primary hover:underline',
-                              'focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none',
-                            )}
-                            target="_blank"
-                            rel="noreferrer"
-                            aria-label={`Open source PDF${location.page === null ? '' : `, page ${location.page}`}`}
-                            href={documentContentUrl(
-                              span.source_document_id,
-                              location.page ?? undefined,
-                            )}
-                          >
-                            <ExternalLink aria-hidden="true" className="size-3.5" />
-                            Open source PDF
-                            {location.page === null ? '' : ` (page ${location.page})`}
-                          </a>
+                          {contentUrl ? (
+                            <a
+                              className={cn(
+                                'inline-flex min-h-8 items-center gap-1.5 rounded-sm text-sm font-medium text-primary hover:underline',
+                                'focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none',
+                              )}
+                              target="_blank"
+                              rel="noreferrer"
+                              aria-label={`Open source PDF${location.page === null ? '' : `, page ${location.page}`}`}
+                              href={contentUrl}
+                            >
+                              <ExternalLink aria-hidden="true" className="size-3.5" />
+                              Open source PDF
+                              {location.page === null ? '' : ` (page ${location.page})`}
+                            </a>
+                          ) : (
+                            <span className="text-sm text-muted-foreground">
+                              Source PDF unavailable
+                            </span>
+                          )}
                         </div>
                       </article>
                     );

@@ -8,7 +8,9 @@
   },
   "scripts": {
     "dev": "vite --strictPort",
+    "dev:demo": "VITE_APP_MODE=demo vite --strictPort",
     "build": "tsc -b && vite build",
+    "build:demo": "tsc -b && VITE_APP_MODE=demo vite build",
     "preview": "vite preview",
     "lint": "eslint . --max-warnings 0",
     "format": "prettier --write .",

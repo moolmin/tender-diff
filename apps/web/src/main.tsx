@@ -6,9 +6,13 @@ import 'pretendard/dist/web/variable/pretendardvariable-dynamic-subset.css';
 import '@fontsource-variable/geist-mono';
 import { routeTree } from './routeTree.gen';
 import { createQueryClient } from './lib/api/query-client';
+import { appMode } from './lib/app-mode';
 import './styles/index.css';
 
-const router = createRouter({ routeTree });
+void appMode; // Validate configuration before rendering.
+if (import.meta.env.VITE_APP_MODE === 'demo') await import('./demo/replay');
+
+const router = createRouter({ routeTree, basepath: import.meta.env.BASE_URL.replace(/\/$/, '') });
 const queryClient = createQueryClient();
 
 declare module '@tanstack/react-router' {

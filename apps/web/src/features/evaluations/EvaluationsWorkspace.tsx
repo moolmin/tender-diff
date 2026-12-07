@@ -123,8 +123,10 @@ export function EvaluationsModePage({ mode }: { mode: Mode }) {
         actions={
           <Tooltip>
             <TooltipTrigger asChild>
-              <span tabIndex={!selected ? 0 : undefined}>
-                {exportUrl ? (
+              <span
+                tabIndex={!selected || import.meta.env.VITE_APP_MODE === 'demo' ? 0 : undefined}
+              >
+                {exportUrl && import.meta.env.VITE_APP_MODE !== 'demo' ? (
                   <a
                     href={exportUrl}
                     aria-disabled={exporting}
@@ -166,7 +168,13 @@ export function EvaluationsModePage({ mode }: { mode: Mode }) {
                 )}
               </span>
             </TooltipTrigger>
-            {!selected && <TooltipContent>Select a run to export.</TooltipContent>}
+            {(!selected || import.meta.env.VITE_APP_MODE === 'demo') && (
+              <TooltipContent>
+                {import.meta.env.VITE_APP_MODE === 'demo'
+                  ? 'Available when running TenderDiff with its backend.'
+                  : 'Select a run to export.'}
+              </TooltipContent>
+            )}
           </Tooltip>
         }
       />

@@ -36,12 +36,12 @@ export function AppSidebar() {
           )}
         >
           <img
-            src="/brand/mark.svg"
+            src={`${import.meta.env.BASE_URL}brand/mark.svg`}
             alt="TenderDiff"
             className="hidden size-6 shrink-0 group-data-[collapsible=icon]:block"
           />
           <img
-            src="/brand/wordmark.svg"
+            src={`${import.meta.env.BASE_URL}brand/wordmark.svg`}
             alt="TenderDiff"
             className="h-5 w-32 shrink-0 group-data-[collapsible=icon]:hidden"
           />

@@ -220,6 +220,7 @@ export function DocumentDetail({
   const canViewArtifact =
     selectedExtraction?.outcome === 'success' && selectedExtraction.artifact_available;
   const chosenArtifact = artifact.data;
+  const contentUrl = documentContentUrl(document.id);
   return (
     <section
       className="space-y-8 border-t pt-8"
@@ -241,19 +242,23 @@ export function DocumentDetail({
               </p>
             </div>
           </div>
-          <a
-            href={documentContentUrl(document.id)}
-            target="_blank"
-            rel="noopener noreferrer"
-            aria-label="Open source PDF (opens in a new tab)"
-            className={cn(
-              'inline-flex h-9 items-center gap-2 rounded-md border bg-card px-3 text-sm font-medium shadow-control max-sm:min-h-11',
-              'hover:bg-surface-hover focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none',
-            )}
-          >
-            <ExternalLink aria-hidden="true" className="size-4" />
-            Open source PDF <span className="sr-only">opens in a new tab</span>
-          </a>
+          {contentUrl ? (
+            <a
+              href={contentUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              aria-label="Open source PDF (opens in a new tab)"
+              className={cn(
+                'inline-flex h-9 items-center gap-2 rounded-md border bg-card px-3 text-sm font-medium shadow-control max-sm:min-h-11',
+                'hover:bg-surface-hover focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none',
+              )}
+            >
+              <ExternalLink aria-hidden="true" className="size-4" />
+              Open source PDF <span className="sr-only">opens in a new tab</span>
+            </a>
+          ) : (
+            <span className="text-sm text-muted-foreground">Source PDF unavailable</span>
+          )}
         </div>
         <div className="flex flex-wrap items-center gap-3">
           <Button
