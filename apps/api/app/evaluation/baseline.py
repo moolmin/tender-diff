@@ -12,6 +12,7 @@ from functools import cache
 from pathlib import Path
 from typing import Any, Literal, Protocol
 
+from openai.lib._parsing._responses import type_to_text_format_param
 from openai.lib._pydantic import to_strict_json_schema
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
@@ -29,6 +30,7 @@ from app.extraction.provider import (
     openai_context_limit_error,
     openai_error_code,
     openai_response_metadata,
+    openai_response_output,
 )
 
 BASELINE_PROMPT_VERSION = "llm-only-baseline-v1"
@@ -333,11 +335,12 @@ class OpenAIBaselineProvider:
             )
         started = time.monotonic()
         try:
-            response = self.client.responses.parse(
+            # Use create so response status is checked before structured parsing.
+            response = self.client.responses.create(
                 model=self.settings.model,
                 instructions=request.instructions,
                 input=[{"role": "user", "content": content}],
-                text_format=BaselineOutput,
+                text={"format": type_to_text_format_param(BaselineOutput)},
                 max_output_tokens=self.settings.baseline_max_output_tokens,
                 store=False,
                 tools=[],
@@ -356,27 +359,26 @@ class OpenAIBaselineProvider:
             if isinstance(exc, BadRequestError) and openai_context_limit_error(exc):
                 code = "context_limit"
             raise BaselineProviderError(code, stage=stage) from None
-        except ValidationError:
-            raise BaselineProviderError(
-                "invalid_structured_output", stage="schema_validation"
-            ) from None
         duration = time.monotonic() - started
         metadata = _metadata(response, self.settings, duration, size)
         if response.status == "incomplete":
             raise BaselineProviderError("output_limit", stage="response_parsing", metadata=metadata)
         if response.status != "completed":
             raise BaselineProviderError("provider_failure", metadata=metadata)
-        output = response.output_parsed
-        if output is None:
-            refusal = any(
-                item.type == "message" and any(part.type == "refusal" for part in item.content)
-                for item in response.output
-            )
+        output_texts, refusal = openai_response_output(response)
+        if refusal or not output_texts:
             raise BaselineProviderError(
                 "model_refusal" if refusal else "invalid_structured_output",
                 stage="response_parsing",
                 metadata=metadata,
             )
+        try:
+            parsed_outputs = [BaselineOutput.model_validate_json(text) for text in output_texts]
+        except ValidationError:
+            raise BaselineProviderError(
+                "invalid_structured_output", stage="schema_validation", metadata=metadata
+            ) from None
+        output = parsed_outputs[0]
         try:
             output = validate_baseline_output(output, len(request.documents))
         except (ValidationError, ValueError) as exc:

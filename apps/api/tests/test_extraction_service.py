@@ -2,6 +2,8 @@ import hashlib
 import io
 from contextlib import nullcontext
 from datetime import UTC, datetime
+from types import SimpleNamespace
+from unittest.mock import Mock
 from uuid import uuid4
 
 import pytest
@@ -25,6 +27,8 @@ from app.extraction.provider import (
     ExtractionRequest,
     ExtractionResult,
     FakeExtractionProvider,
+    LLMSettings,
+    OpenAIExtractionProvider,
     PdfExtractionInput,
     TextExtractionInput,
 )
@@ -310,6 +314,52 @@ def test_provider_configuration_and_execution_failures_keep_safe_metadata(
     assert unexpected_error.value.metadata.input_fingerprint == source.content_sha256
     assert unexpected_error.value.metadata.provider_metadata is None
     assert "private detail" not in str(unexpected_error.value)
+
+
+def test_incomplete_provider_response_is_recorded_with_response_metadata(
+    monkeypatch, tmp_path, pdf_factory
+):
+    storage = LocalBlobStorage(tmp_path)
+    source, _ = make_document(storage, pdf_factory)
+    client = Mock()
+    client.responses.create.return_value = SimpleNamespace(
+        status="incomplete",
+        output=[
+            SimpleNamespace(
+                type="message",
+                content=[SimpleNamespace(type="output_text", text='{"document_kind":')],
+            )
+        ],
+        usage=SimpleNamespace(
+            input_tokens=5,
+            output_tokens=11,
+            total_tokens=16,
+            input_tokens_details=SimpleNamespace(cached_tokens=0),
+            output_tokens_details=SimpleNamespace(reasoning_tokens=0),
+        ),
+        model="test-model",
+        id="response-test",
+        _request_id="request-test",
+    )
+    provider = OpenAIExtractionProvider(
+        LLMSettings(_env_file=None, model="test-model", api_key="test-key"), client=client
+    )
+
+    with pytest.raises(ExtractionServiceError) as error:
+        make_service(monkeypatch, storage, provider).extract(source.id)
+
+    assert (error.value.code, error.value.stage) == (
+        "incomplete_response",
+        "provider_execution",
+    )
+    assert error.value.metadata.provider_metadata.output_tokens == 11
+    assert error.value.run.failure == {
+        "code": "incomplete_response",
+        "stage": "provider_execution",
+        "validation_errors": [],
+    }
+    assert error.value.run.configuration["provider_metadata"]["output_tokens"] == 11
+    client.responses.create.assert_called_once()
 
 
 def test_invalid_structured_output_keeps_provider_metadata_and_safe_diagnostics(
