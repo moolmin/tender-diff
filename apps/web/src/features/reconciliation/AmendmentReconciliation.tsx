@@ -26,7 +26,6 @@ import { analysisKeys } from '@/features/analysis/api';
 import type { VerificationExecution } from '@/features/verification/types';
 import type { ProcurementCategory } from '@/features/documents/types';
 import { ApiError } from '@/lib/api/client';
-import { isRecord } from '@/lib/utils';
 import {
   applyAmendment,
   getBlockers,
@@ -37,42 +36,16 @@ import {
   reconciliationKeys,
   resolveAmendment,
 } from './api';
-import type { AmendmentDecision, ApplyResult, Resolution, StateReference } from './types';
-
-const refOf = (s: { id: string; version: number; as_of_order: number }): StateReference => ({
-  id: s.id,
-  version: s.version,
-  as_of_order: s.as_of_order,
-});
-const sameIds = (left: string[] | null, right: string[] | null) =>
-  left?.length === right?.length && left?.every((id, index) => id === right?.[index]);
-const pendingBodyKey = (tenderId: string, executionId: string) =>
-  `tenderdiff:pending-amendment-apply:${tenderId}:${executionId}`;
-const decisionErrorExplanation = (code: string) =>
-  code === 'metadata_decision_required'
-    ? ' This requirement carries approved metadata, so a category decision is required.'
-    : code === 'category_decision_required'
-      ? ' Choose a category decision before previewing this update.'
-      : code === 'normalization_decision_required'
-        ? ' Record an explicit normalization decision before previewing this update.'
-        : code === 'metadata_not_applicable_to_removal'
-          ? ' Category decisions do not apply to removal proposals.'
-          : '';
-const readPendingBody = (key: string) => {
-  try {
-    return window.sessionStorage.getItem(key) ?? undefined;
-  } catch {
-    return undefined;
-  }
-};
-const writePendingBody = (key: string, body: string | undefined) => {
-  try {
-    if (body === undefined) window.sessionStorage.removeItem(key);
-    else window.sessionStorage.setItem(key, body);
-  } catch {
-    // In-memory state still protects the current panel when storage is unavailable.
-  }
-};
+import type { AmendmentDecision, ApplyResult, Resolution } from './types';
+import { AmendmentConflicts } from './AmendmentConflicts';
+import {
+  decisionErrorExplanation,
+  pendingBodyKey,
+  readPendingBody,
+  refOf,
+  sameIds,
+  writePendingBody,
+} from './utils';
 
 export function AmendmentReconciliation({
   tenderId,
@@ -1081,161 +1054,6 @@ export function AmendmentReconciliation({
           </Button>
         </DialogContent>
       </Dialog>
-    </section>
-  );
-}
-
-function AmendmentConflicts({
-  conflicts,
-  loading,
-  error,
-  singleOperation,
-  onSave,
-}: {
-  conflicts: ConflictRecord[];
-  loading: boolean;
-  error: boolean;
-  singleOperation: boolean;
-  onSave: (
-    conflict: ConflictRecord,
-    action: string,
-    input: string,
-    reason: string,
-  ) => Promise<void>;
-}) {
-  const [drafts, setDrafts] = useState<
-    Record<string, { action: string; input: string; reason: string }>
-  >({});
-  const locks = useRef(new Set<string>());
-  const [pending, setPending] = useState<string[]>([]);
-  const [messages, setMessages] = useState<
-    Record<string, { role: 'alert' | 'status'; text: string }>
-  >({});
-  if (loading) return <p role="status">Loading amendment conflicts…</p>;
-  if (error) return <p role="alert">Amendment conflicts could not be loaded.</p>;
-  const rows = conflicts.filter((item) => item.kind === 'amendment');
-  return (
-    <section className="space-y-3">
-      <h4 className="font-medium">Amendment conflicts</h4>
-      {rows.map((conflict) => {
-        const snapshot = conflict.snapshot;
-        const reference = isRecord(snapshot.reference) ? snapshot.reference : {};
-        const inputs = Array.isArray(snapshot.inputs) ? snapshot.inputs.filter(isRecord) : [];
-        const current = drafts[conflict.id] ?? { action: '', input: '', reason: '' };
-        const conflictCode = String(reference.conflict_code ?? 'unknown');
-        const targetId = String(reference.target_requirement_id ?? 'unknown');
-        const recordDecision = async () => {
-          if (locks.current.has(conflict.id)) return;
-          locks.current.add(conflict.id);
-          setPending((old) => [...old, conflict.id]);
-          setMessages((old) => {
-            const next = { ...old };
-            delete next[conflict.id];
-            return next;
-          });
-          try {
-            await onSave(conflict, current.action, current.input, current.reason);
-            setMessages((old) => ({
-              ...old,
-              [conflict.id]: { role: 'status', text: 'Conflict decision recorded.' },
-            }));
-          } catch (error) {
-            setMessages((old) => ({
-              ...old,
-              [conflict.id]: {
-                role: 'alert',
-                text:
-                  error instanceof Error
-                    ? error.message
-                    : 'Conflict decision could not be recorded.',
-              },
-            }));
-          } finally {
-            locks.current.delete(conflict.id);
-            setPending((old) => old.filter((id) => id !== conflict.id));
-          }
-        };
-        return (
-          <article key={conflict.id} className="space-y-2 border-t pt-3">
-            <p>Code: {conflictCode}</p>
-            {singleOperation && (
-              <p>
-                Accepting the only input records a decision but does not repair the failed
-                precondition; refresh state and preview again.
-              </p>
-            )}
-            <p className="break-all">Target requirement ID: {targetId}</p>
-            <fieldset>
-              <legend>Choose an explicit conflict decision</legend>
-              {['accept', 'reject', 'defer'].map((action) => (
-                <label key={action} className="mr-3">
-                  <input
-                    type="radio"
-                    name={`amendment-conflict-${conflict.id}`}
-                    checked={current.action === action}
-                    onChange={() =>
-                      setDrafts((old) => ({ ...old, [conflict.id]: { ...current, action } }))
-                    }
-                  />{' '}
-                  {action}
-                </label>
-              ))}
-            </fieldset>
-            {inputs.map((input) => {
-              const id = String(input.input_id ?? '');
-              return (
-                <div key={id} className="break-all">
-                  <p>Operation ID: {id}</p>
-                  {current.action === 'accept' && (
-                    <label>
-                      <input
-                        type="radio"
-                        name={`amendment-input-${conflict.id}`}
-                        checked={current.input === id}
-                        onChange={() =>
-                          setDrafts((old) => ({
-                            ...old,
-                            [conflict.id]: { ...current, input: id },
-                          }))
-                        }
-                      />{' '}
-                      Accept operation ID: {id}
-                    </label>
-                  )}
-                </div>
-              );
-            })}
-            <Label htmlFor={`conflict-rationale-${conflict.id}`}>Rationale</Label>
-            <textarea
-              id={`conflict-rationale-${conflict.id}`}
-              className="min-h-16 w-full rounded-md border bg-card p-2"
-              value={current.reason}
-              onChange={(event) =>
-                setDrafts((old) => ({
-                  ...old,
-                  [conflict.id]: { ...current, reason: event.target.value },
-                }))
-              }
-            />
-            <Button
-              type="button"
-              disabled={
-                pending.includes(conflict.id) ||
-                !current.action ||
-                !current.reason.trim() ||
-                (current.action === 'accept' && !current.input)
-              }
-              onClick={() => void recordDecision()}
-            >
-              {pending.includes(conflict.id) ? 'Recording…' : 'Record conflict decision'}
-            </Button>
-            {messages[conflict.id] && (
-              <p role={messages[conflict.id].role}>{messages[conflict.id].text}</p>
-            )}
-          </article>
-        );
-      })}
-      {!rows.length && <p>No amendment conflicts found.</p>}
     </section>
   );
 }
