@@ -742,6 +742,59 @@ describe('amendment reconciliation', () => {
     expect(screen.getByText('New value: Mandatory')).toBeInTheDocument();
   });
 
+  it('lets a reviewer classify an unresolved proposal and sends the human intent', async () => {
+    const calls = standard({
+      ...resolvedPreview,
+      accepted: {
+        operation: {
+          kind: 'add',
+          requirement: {
+            name: 'Holiday patrols',
+            value: { kind: 'text', value: 'Two patrols are required' },
+          },
+        },
+      },
+      preconditions: { ...resolvedPreview.preconditions, target: null },
+    });
+    const original = calls.getMockImplementation()!;
+    calls.mockImplementation((url, init) =>
+      String(url).endsWith('/amendment-proposal')
+        ? json({
+            ...proposal,
+            proposal: {
+              ...proposal.proposal,
+              intent: 'unresolved',
+              previous_value: null,
+              proposed_value: null,
+              issue: 'The addendum does not say whether this adds or updates.',
+              evidence: [{ page_number: 1, quote: 'Two patrols are required' }],
+            },
+          })
+        : original(url, init),
+    );
+    const user = userEvent.setup();
+    harness(<DecisionForm tenderId={tender} execution={execution()} />);
+    expect(await screen.findByText('Two patrols are required')).toBeInTheDocument();
+    expect(
+      screen.queryByText(
+        'This proposal intent cannot be applied through amendment reconciliation.',
+      ),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('Approved requirement name')).not.toBeInTheDocument();
+    await user.click(screen.getByLabelText('Adds a new requirement'));
+    await user.type(screen.getByLabelText('Approved requirement name'), 'Holiday patrols');
+    await user.type(screen.getByLabelText('Rationale'), 'Addendum 1 answer adds this duty');
+    await user.click(screen.getByRole('button', { name: 'Preview amendment' }));
+    expect(await screen.findByText('Requirement name: Holiday patrols')).toBeInTheDocument();
+    const resolveCall = calls.mock.calls.find(([url]) =>
+      String(url).endsWith('/amendments/resolve'),
+    )!;
+    expect(JSON.parse(String(resolveCall[1]!.body)).decision).toMatchObject({
+      resolved_intent: 'add',
+      approved_addition_name: 'Holiday patrols',
+    });
+  });
+
   it('R5 submits one exact apply body with server preconditions and locks duplicate submits', async () => {
     let resolveCount = 0;
     let analysisReads = 0;

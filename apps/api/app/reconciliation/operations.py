@@ -82,6 +82,14 @@ class AmendmentReviewDecision(DomainModel):
     supersedes_review_decision_ids: tuple[UUID, ...] = Field(
         default=(), exclude_if=lambda value: not value
     )
+    # A human classification for a proposal the model left unresolved or called a clarification
+    # (for example a Q&A addendum answer that does not say whether it adds or updates). The
+    # new value is then the
+    # verified evidence quote, never model text. Omitted when unset so earlier decisions
+    # keep their serialized form.
+    resolved_intent: Literal[OperationKind.ADD, OperationKind.UPDATE] | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
 
     @model_validator(mode="after")
     def valid_decision(self) -> "AmendmentReviewDecision":
@@ -107,8 +115,9 @@ class AmendmentReviewDecision(DomainModel):
             or self.approved_addition_name is not None
             or self.metadata_approval is not None
             or self.supersedes_review_decision_ids
+            or self.resolved_intent is not None
         ):
-            raise ValueError("Only acceptance may select targets, names, or metadata")
+            raise ValueError("Only acceptance may select targets, names, intents, or metadata")
         if self.supersedes_review_decision_ids != tuple(
             sorted(set(self.supersedes_review_decision_ids))
         ):
@@ -387,11 +396,17 @@ def resolve_amendment_operation(
         or prior_state.as_of_order not in {source.amendment_order - 1, source.amendment_order}
     ):
         return outcome(OperationResolutionStatus.UNRESOLVED_ORDER, "amendment_order_unresolved")
-    if proposal.intent not in {OperationKind.ADD, OperationKind.UPDATE, OperationKind.REMOVE}:
+    intent = proposal.intent
+    new_value = proposal.proposed_value
+    if decision.resolved_intent is not None:
+        if proposal.intent not in {"unresolved", "clarify"}:
+            raise OperationResolutionError("resolved_intent_not_applicable")
+        intent, new_value = decision.resolved_intent, quote
+    if intent not in {OperationKind.ADD, OperationKind.UPDATE, OperationKind.REMOVE}:
         return outcome(OperationResolutionStatus.UNSUPPORTED, "operation_intent_unsupported")
     if name_matches and value_matches and not (name_matches & value_matches):
         return outcome(OperationResolutionStatus.UNRESOLVED_TARGET, "target_hints_conflict")
-    if proposal.intent == OperationKind.ADD:
+    if intent == OperationKind.ADD:
         if decision.selected_target_id is not None or not decision.approved_addition_name:
             return outcome(OperationResolutionStatus.UNRESOLVED_TARGET, "addition_name_required")
         requirement_id = _id("requirement", str(decision.id), decision.proposal_sha256)
@@ -405,7 +420,7 @@ def resolve_amendment_operation(
                 id=requirement_id,
                 tender_id=decision.tender_id,
                 name=decision.approved_addition_name,
-                value=TextValue(value=proposal.proposed_value),
+                value=TextValue(value=new_value),
                 evidence_ids=(evidence.id,),
             ),
         )
@@ -434,10 +449,10 @@ def resolve_amendment_operation(
         operation = (
             UpdateRequirement(
                 kind=OperationKind.UPDATE,
-                new_value=TextValue(value=proposal.proposed_value),
+                new_value=TextValue(value=new_value),
                 **common,
             )
-            if proposal.intent == OperationKind.UPDATE
+            if intent == OperationKind.UPDATE
             else RemoveRequirement(kind=OperationKind.REMOVE, **common)
         )
     metadata = None

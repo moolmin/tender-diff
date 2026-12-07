@@ -432,3 +432,53 @@ def test_operation_resolution_reads_persisted_verification_owner(monkeypatch, mi
                 prior_state=state.model_copy(update={"version": 2}),
                 sources=sources,
             )
+
+
+@pytest.mark.parametrize("intent", ["unresolved", "clarify"])
+def test_human_resolved_intent_applies_the_verified_quote_to_unresolved_proposals(
+    monkeypatch, intent
+):
+    decision, state, sources, requirement = case(monkeypatch, intent, previous=None)
+    assert "resolved_intent" not in decision.model_dump(mode="json")
+
+    unresolved = resolve_amendment_operation(
+        None, decision=decision, prior_state=state, sources=sources
+    )
+    assert unresolved.status == OperationResolutionStatus.UNSUPPORTED
+    assert unresolved.reason == "operation_intent_unsupported"
+
+    update = decision.model_copy(update={"resolved_intent": OperationKind.UPDATE})
+    resolved = resolve_amendment_operation(
+        None, decision=update, prior_state=state, sources=sources
+    )
+    assert resolved.status == OperationResolutionStatus.RESOLVED
+    assert resolved.accepted.operation.target_requirement_id == requirement.id
+    assert resolved.accepted.operation.new_value == TextValue(value="Deadline now June")
+    assert update.model_dump(mode="json")["resolved_intent"] == "update"
+
+    add = decision.model_copy(
+        update={
+            "resolved_intent": OperationKind.ADD,
+            "selected_target_id": None,
+            "approved_addition_name": "Holiday patrols",
+        }
+    )
+    added = resolve_amendment_operation(None, decision=add, prior_state=state, sources=sources)
+    assert added.status == OperationResolutionStatus.RESOLVED
+    assert added.accepted.operation.requirement.value == TextValue(value="Deadline now June")
+
+
+def test_resolved_intent_is_only_for_accepted_unresolved_proposals(monkeypatch):
+    decision, state, sources, _ = case(monkeypatch)
+    classified = decision.model_copy(update={"resolved_intent": OperationKind.UPDATE})
+    with pytest.raises(OperationResolutionError) as error:
+        resolve_amendment_operation(None, decision=classified, prior_state=state, sources=sources)
+    assert error.value.code == "resolved_intent_not_applicable"
+
+    deferred = decision.model_dump(mode="json") | {
+        "decision": "defer",
+        "selected_target_id": None,
+        "resolved_intent": "update",
+    }
+    with pytest.raises(ValueError):
+        AmendmentReviewDecision.model_validate_json(json.dumps(deferred))

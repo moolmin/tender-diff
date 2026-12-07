@@ -109,6 +109,7 @@ export function AmendmentReconciliation({
   const [blockerSetChanged, setBlockerSetChanged] = useState(false);
   const [selectedTarget, setSelectedTarget] = useState('');
   const [additionName, setAdditionName] = useState('');
+  const [resolvedIntent, setResolvedIntent] = useState<'' | 'add' | 'update'>('');
   const [categoryChoice, setCategoryChoice] = useState('');
   const [rationale, setRationale] = useState('');
   const [discovery, setDiscovery] = useState<string[] | undefined>();
@@ -306,7 +307,15 @@ export function AmendmentReconciliation({
       applicationAllowsAction &&
       blockers?.status === 'blocked' &&
       confirmedSupersession);
-  const canTarget = !!proposal && (proposal.proposal.intent === 'add' || !!selectedTarget);
+  // The model may leave a proposal unresolved or call it a clarification (for example a Q&A
+  // addendum answer); the reviewer then
+  // classifies it, and the server applies the verified evidence quote as the new value.
+  const unresolved =
+    proposal?.proposal.intent === 'unresolved' || proposal?.proposal.intent === 'clarify';
+  const intent = unresolved ? resolvedIntent || undefined : proposal?.proposal.intent;
+  const verifiedQuote =
+    proposal?.proposal.evidence[inputs.candidate.evidence_index ?? 0]?.quote ?? null;
+  const canTarget = !!proposal && (intent === 'add' || !!selectedTarget);
   const invalidateAfterApply = async (refreshConflicts: boolean) => {
     const keys = [
       reviewKeys.state(tenderId),
@@ -344,6 +353,7 @@ export function AmendmentReconciliation({
         verification_inputs: inputs,
         proposal_sha256: proposal.proposal_sha256,
         prior_state: refOf(state),
+        ...(unresolved && intent === 'update' ? { resolved_intent: 'update' as const } : {}),
         rationale: 'Target discovery',
         reviewed_at: new Date().toISOString(),
         reviewer: 'local_unattributed',
@@ -389,9 +399,10 @@ export function AmendmentReconciliation({
         verification_inputs: inputs,
         proposal_sha256: proposal.proposal_sha256,
         prior_state: refOf(state),
-        ...(proposal.proposal.intent === 'add'
+        ...(intent === 'add'
           ? { approved_addition_name: additionName.trim() }
           : { selected_target_id: selectedTarget }),
+        ...(unresolved && resolvedIntent ? { resolved_intent: resolvedIntent } : {}),
         rationale: rationale.trim(),
         reviewed_at: new Date().toISOString(),
         reviewer: 'local_unattributed',
@@ -572,7 +583,6 @@ export function AmendmentReconciliation({
       client.invalidateQueries({ queryKey: reviewKeys.issues(tenderId) }),
     ]);
   };
-  const intent = proposal?.proposal.intent;
   const allowedTargets = discovery ?? [];
 
   return (
@@ -782,8 +792,41 @@ export function AmendmentReconciliation({
         ) : (
           <p role="alert">Prior state could not be loaded.</p>
         ))}
-      {proposal && intent && !['add', 'update', 'remove'].includes(intent) && (
+      {proposal && !unresolved && intent && !['add', 'update', 'remove'].includes(intent) && (
         <p>This proposal intent cannot be applied through amendment reconciliation.</p>
+      )}
+      {!applicationComplete && proposal && unresolved && (
+        <fieldset className="space-y-2">
+          <legend className="font-medium">How does this amendment change the tender?</legend>
+          <p className="text-sm text-muted-foreground">
+            The extraction did not classify this as an addition or an update
+            {proposal.proposal.issue ? `: ${proposal.proposal.issue}` : '.'} Your choice is a human
+            decision. The applied value is the verified quote, not model text:{' '}
+            {verifiedQuote ? <q>{verifiedQuote}</q> : 'unavailable'}
+          </p>
+          {(
+            [
+              ['update', 'Updates an existing requirement'],
+              ['add', 'Adds a new requirement'],
+            ] as const
+          ).map(([value, label]) => (
+            <label key={value} className="flex items-center gap-2">
+              <input
+                type="radio"
+                name={`resolved-intent-${execution.id}`}
+                checked={resolvedIntent === value}
+                disabled={outcomePending || !applicationAllowsAction || !verifiedQuote}
+                onChange={() => {
+                  setResolvedIntent(value);
+                  setSelectedTarget('');
+                  setDiscovery(undefined);
+                  discardPreview();
+                }}
+              />
+              {label}
+            </label>
+          ))}
+        </fieldset>
       )}
       {!applicationComplete && state && proposal && ['update', 'remove'].includes(intent ?? '') && (
         <div className="space-y-2">
