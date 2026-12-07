@@ -76,7 +76,17 @@ from app.extraction.artifacts import canonical_artifact_bytes
 from app.extraction.models import AmendmentProposal, ProcurementCategory
 from app.main import create_app
 from app.parsing.config import ParsingConfig
-from app.parsing.models import GeometryMapping, ParsedPage, ParsingStatus
+from app.parsing.models import (
+    BoundingBox,
+    GeometryMapping,
+    ParsedDocument,
+    ParsedPage,
+    ParsedTable,
+    ParsedTableCell,
+    ParsingStatus,
+    TableCellStatus,
+    TableExtractionStatus,
+)
 from app.parsing.pdfplumber_adapter import parser_metadata
 from app.parsing.service import DocumentParsingService
 from app.reconciliation import (
@@ -102,6 +112,7 @@ from app.verification.models import (
     ParseArtifactReference,
     SourceMatch,
     SourceMatchStatus,
+    TableCellLocation,
     VerifiedLocation,
 )
 from app.verification.policy import HumanDecisionKind
@@ -2932,6 +2943,12 @@ def test_evidence_excerpts_place_quotes_in_parsed_text_and_hide_foreign_tender(
         quote="12:00 ACST",
         location=EvidenceLocation(page=9),
     )
+    other_page_cell = EvidenceSpan(
+        tender_id=tender_id,
+        source_document_id=document_id,
+        quote="CELL_ONLY_QUOTE",
+        location=EvidenceLocation(page=1),
+    )
     foreign = EvidenceSpan(
         tender_id=foreign_id,
         source_document_id=foreign_document_id,
@@ -2940,7 +2957,7 @@ def test_evidence_excerpts_place_quotes_in_parsed_text_and_hide_foreign_tender(
     )
     with Session(engine) as session, session.begin():
         repository = EvidenceRepository(session)
-        for item in (located, off_page, foreign):
+        for item in (located, off_page, other_page_cell, foreign):
             repository.add(item)
 
     def load_artifact(self, run):
@@ -2948,19 +2965,45 @@ def test_evidence_excerpts_place_quotes_in_parsed_text_and_hide_foreign_tender(
             source_sha256=run.source_sha256,
             metadata=run.metadata,
             status=ParsingStatus.SUCCESS,
-            pages=(ParsedPage(page_number=1, text=text, status=ParsingStatus.SUCCESS),),
+            pages=(
+                ParsedPage(page_number=1, text=text, status=ParsingStatus.SUCCESS),
+                ParsedPage(
+                    page_number=2,
+                    text="Other page",
+                    status=ParsingStatus.SUCCESS,
+                    tables=(
+                        ParsedTable(
+                            page_number=2,
+                            table_index=0,
+                            bounding_box=BoundingBox(x0=0, top=0, x1=10, bottom=10),
+                            row_count=1,
+                            column_count=1,
+                            cells=(
+                                ParsedTableCell(
+                                    row_index=0,
+                                    column_index=0,
+                                    text="CELL_ONLY_QUOTE",
+                                    bounding_box=BoundingBox(x0=0, top=0, x1=10, bottom=10),
+                                    status=TableCellStatus.TEXT,
+                                ),
+                            ),
+                        ),
+                    ),
+                    table_extraction_status=TableExtractionStatus.SUCCESS,
+                ),
+            ),
         )
 
     monkeypatch.setattr(DocumentParsingService, "load_artifact", load_artifact)
     with _client(monkeypatch, engine) as client:
         response = client.get(
             f"/api/tenders/{tender_id}/evidence/excerpts?ids={located.id}"
-            f"&ids={off_page.id}&ids={foreign.id}",
+            f"&ids={off_page.id}&ids={other_page_cell.id}&ids={foreign.id}",
             headers={"host": "localhost:8000"},
         )
     assert response.status_code == 200
     body = response.json()
-    first, second = body["items"]
+    first, second, third = body["items"]
     assert first["filename"] == "verification.pdf"
     assert first["document_kind"] == "original"
     assert first["excerpt"]["status"] == "unique_text_match"
@@ -2974,8 +3017,276 @@ def test_evidence_excerpts_place_quotes_in_parsed_text_and_hide_foreign_tender(
         "truncated_before": False,
         "truncated_after": False,
     }
+    assert third["excerpt"]["status"] == "quote_not_found"
+    assert "table_cell" not in third["excerpt"]
     assert body["missing_ids"] == [str(foreign.id)]
     assert "FOREIGN_SECRET" not in response.text
+
+
+@pytest.mark.integration
+def test_baseline_table_cell_excerpt_is_relocated_without_read_writes(migrated_schema, monkeypatch):
+    engine, _ = migrated_schema
+    request, source, extraction, executions, decisions = baseline_case(
+        monkeypatch, textual=True, table_cell_evidence=True
+    )
+    monkeypatch.undo()
+    persist_case(engine, request, source, extraction, executions, decisions)
+    evidence_quote = "Supplier will provide a staffed help desk"
+    cell_text = "Supplier will provide a staffed\nhelp desk"
+
+    def load_artifact(self, run):
+        return ParsedDocument(
+            source_sha256=run.source_sha256,
+            metadata=run.metadata,
+            status=ParsingStatus.SUCCESS,
+            pages=(
+                ParsedPage(
+                    page_number=1,
+                    text="Other page content",
+                    status=ParsingStatus.SUCCESS,
+                    tables=(
+                        ParsedTable(
+                            page_number=1,
+                            table_index=0,
+                            bounding_box=BoundingBox(x0=0, top=0, x1=10, bottom=10),
+                            row_count=2,
+                            column_count=3,
+                            cells=tuple(
+                                ParsedTableCell(
+                                    row_index=row,
+                                    column_index=column,
+                                    text=cell_text if (row, column) == (1, 2) else "",
+                                    bounding_box=BoundingBox(x0=0, top=0, x1=10, bottom=10),
+                                    status=(
+                                        TableCellStatus.TEXT
+                                        if (row, column) == (1, 2)
+                                        else TableCellStatus.EMPTY
+                                    ),
+                                )
+                                for row in range(2)
+                                for column in range(3)
+                            ),
+                        ),
+                    ),
+                    table_extraction_status=TableExtractionStatus.SUCCESS,
+                ),
+            ),
+        )
+
+    monkeypatch.setattr(DocumentParsingService, "load_artifact", load_artifact)
+    with _client(monkeypatch, engine) as client:
+        baseline = client.post(
+            f"/api/tenders/{request.tender_id}/baseline",
+            headers={"host": "localhost:8000"},
+            json={"request": request.model_dump(mode="json")},
+        )
+        assert baseline.status_code == 201
+        evidence_id = next(
+            item["id"]
+            for item in baseline.json()["result"]["evidence"]
+            if item["quote"] == evidence_quote
+        )
+        with Session(engine) as session:
+            before = _baseline_write_inventory(session, request.tender_id)
+        response = client.get(
+            f"/api/tenders/{request.tender_id}/evidence/excerpts?ids={evidence_id}",
+            headers={"host": "localhost:8000"},
+        )
+        with Session(engine) as session:
+            after = _baseline_write_inventory(session, request.tender_id)
+    assert response.status_code == 200
+    result = response.json()["items"][0]
+    assert result["excerpt"]["status"] == "table_cell_match"
+    assert result["excerpt"]["table_cell"] == {
+        "table_index": 0,
+        "row_index": 1,
+        "column_index": 2,
+        "basis": "relocated",
+    }
+    excerpt = result["excerpt"]
+    assert excerpt["text"][excerpt["quote_start"] : excerpt["quote_end"]] == cell_text
+    assert before == after
+
+
+@pytest.mark.integration
+def test_amendment_table_excerpt_uses_accepted_verification_parse_run(migrated_schema, monkeypatch):
+    engine, _ = migrated_schema
+    decision, baseline, sources, requirement, extraction, execution = amendment_case(
+        monkeypatch, records=True
+    )
+    quote = "Deadline now June"
+    location = VerifiedLocation(
+        source_document_id=decision.source_document_id,
+        parse_run_id=execution.verification.inputs.parse_artifact.run_id,
+        parse_artifact_sha256=execution.verification.inputs.parse_artifact.artifact_sha256,
+        location=EvidenceLocation(page=1),
+        geometry_mapping=GeometryMapping.UNAVAILABLE,
+        representation="table_cell",
+        table_cell=TableCellLocation(
+            table_index=0,
+            row_index=0,
+            column_index=0,
+            start_offset=0,
+            end_offset=len(quote),
+            cell_bounding_box=BoundingBox(x0=0, top=0, x1=10, bottom=10),
+        ),
+    )
+    verification = execution.verification.model_copy(
+        update={
+            "source_match": execution.verification.source_match.model_copy(
+                update={"locations": (location,)}
+            )
+        }
+    )
+    execution = replace(execution, verification=verification)
+    monkeypatch.undo()
+    decision, baseline, sources = _persist_amendment_api_case(
+        engine, (decision, baseline, sources, requirement, extraction, execution)
+    )
+
+    mismatched_cell = False
+
+    def load_artifact(self, run):
+        cell_text = (
+            "different verified cell text"
+            if mismatched_cell and run.id == location.parse_run_id
+            else quote
+            if run.id == location.parse_run_id
+            else "newer parse does not contain quote"
+        )
+        return ParsedDocument(
+            source_sha256=run.source_sha256,
+            metadata=run.metadata,
+            status=ParsingStatus.SUCCESS,
+            pages=(
+                ParsedPage(
+                    page_number=1,
+                    text="newer flattened text" if run.id != location.parse_run_id else "old page",
+                    status=ParsingStatus.SUCCESS,
+                    tables=(
+                        ParsedTable(
+                            page_number=1,
+                            table_index=0,
+                            bounding_box=BoundingBox(x0=0, top=0, x1=10, bottom=10),
+                            row_count=1,
+                            column_count=1,
+                            cells=(
+                                ParsedTableCell(
+                                    row_index=0,
+                                    column_index=0,
+                                    text=cell_text,
+                                    bounding_box=BoundingBox(x0=0, top=0, x1=10, bottom=10),
+                                    status=TableCellStatus.TEXT,
+                                ),
+                            ),
+                        ),
+                    ),
+                    table_extraction_status=TableExtractionStatus.SUCCESS,
+                ),
+            ),
+        )
+
+    monkeypatch.setattr(DocumentParsingService, "load_artifact", load_artifact)
+    headers = {"host": "localhost:8000"}
+    base = f"/api/tenders/{decision.tender_id}"
+    with _client(monkeypatch, engine) as client:
+        resolved = client.post(
+            f"{base}/amendments/resolve",
+            headers=headers,
+            json={
+                "prior_state": StateReference(
+                    id=baseline.id, version=baseline.version, as_of_order=baseline.as_of_order
+                ).model_dump(mode="json"),
+                "source_document_ids": [str(item.id) for item in sources],
+                "decision": decision.model_dump(mode="json"),
+            },
+        )
+        assert resolved.status_code == 200
+        applied = client.post(
+            f"{base}/amendments/apply",
+            headers=headers,
+            json={
+                "expected": StateReference(
+                    id=baseline.id, version=baseline.version, as_of_order=baseline.as_of_order
+                ).model_dump(mode="json"),
+                "decisions": [decision.model_dump(mode="json")],
+                "preconditions": [resolved.json()["preconditions"]],
+            },
+        )
+        assert applied.status_code == 200
+        with Session(engine) as session, session.begin():
+            newer = ParseRun(
+                id=uuid4(),
+                source_document_id=decision.source_document_id,
+                source_sha256=decision.source_sha256,
+                metadata=parser_metadata(ParsingConfig()),
+                outcome=ParsingStatus.SUCCESS,
+                artifact_sha256="d" * 64,
+                artifact_size_bytes=1,
+                started_at=extraction.started_at.replace(year=2027),
+                finished_at=extraction.finished_at.replace(year=2027),
+            )
+            DocumentParseRunRepository(session).add(newer)
+            evidence_id = session.scalar(
+                select(AmendmentOperationEvidence.evidence_id).where(
+                    AmendmentOperationEvidence.tender_id == decision.tender_id
+                )
+            )
+        excerpt_url = f"{base}/evidence/excerpts?ids={evidence_id}"
+        response = client.get(excerpt_url, headers=headers)
+        original_get = DocumentParseRunRepository.get
+        with monkeypatch.context() as patch:
+            patch.setattr(
+                DocumentParseRunRepository,
+                "get",
+                lambda repository, run_id: (
+                    None if run_id == location.parse_run_id else original_get(repository, run_id)
+                ),
+            )
+            missing_run = client.get(excerpt_url, headers=headers)
+        with monkeypatch.context() as patch:
+
+            def mismatched_sha_get(repository, run_id):
+                value = original_get(repository, run_id)
+                return (
+                    value.model_copy(update={"artifact_sha256": "e" * 64})
+                    if run_id == location.parse_run_id and value is not None
+                    else value
+                )
+
+            patch.setattr(DocumentParseRunRepository, "get", mismatched_sha_get)
+            mismatched_sha = client.get(excerpt_url, headers=headers)
+        mismatched_cell = True
+        cell_mismatch = client.get(excerpt_url, headers=headers)
+        second_location = location.model_copy(
+            update={"table_cell": location.table_cell.model_copy(update={"column_index": 1})}
+        )
+        inconsistent_verification = verification.model_copy(
+            update={
+                "source_match": verification.source_match.model_copy(
+                    update={
+                        "status": SourceMatchStatus.AMBIGUOUS,
+                        "locations": (location, second_location),
+                    }
+                )
+            }
+        )
+        with Session(engine) as session, session.begin():
+            session.execute(
+                update(VerificationExecutionRecord)
+                .where(VerificationExecutionRecord.id == execution.id)
+                .values(verification=inconsistent_verification.model_dump(mode="json"))
+            )
+        inconsistent_lineage = client.get(excerpt_url, headers=headers)
+    assert response.status_code == 200
+    item = response.json()["items"][0]
+    assert item["parse_run_id"] == str(location.parse_run_id)
+    assert item["excerpt"]["table_cell"]["basis"] == "verification_lineage"
+    for conservative in (missing_run, mismatched_sha, cell_mismatch, inconsistent_lineage):
+        assert conservative.status_code == 200
+        assert conservative.json()["items"][0]["excerpt"]["status"] == "lineage_unavailable"
+    assert missing_run.json()["items"][0]["parse_run_id"] is None
+    assert mismatched_sha.json()["items"][0]["parse_run_id"] is None
 
 
 @pytest.mark.integration

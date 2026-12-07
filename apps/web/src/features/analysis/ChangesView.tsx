@@ -374,10 +374,13 @@ function ValueDiff({
 
 const excerptMessages: Record<string, string> = {
   ambiguous_text_match: 'The quote appears more than once on its page; no location is chosen.',
-  quote_not_found: 'The stored quote was not found in the parsed page text.',
+  quote_not_found:
+    'The stored quote was not found in the parsed page text or table cells of this current parse.',
   page_failed: 'This page could not be parsed.',
   page_unavailable: 'The recorded page is not in the parsed document.',
   parse_unavailable: 'No parsed text is available for this document.',
+  lineage_unavailable:
+    'The accepted verification location is unavailable in its original parse run.',
 };
 
 function Excerpts({
@@ -414,19 +417,42 @@ function Excerpts({
                 ? 'Page unknown'
                 : `Page ${item.evidence.location.page}`}
             </span>
+            {item.excerpt.table_cell && (
+              <span className="shrink-0">
+                Table {item.excerpt.table_cell.table_index + 1}, row{' '}
+                {item.excerpt.table_cell.row_index + 1}, column{' '}
+                {item.excerpt.table_cell.column_index + 1} (parsed table cell)
+              </span>
+            )}
           </figcaption>
+          {item.excerpt.table_cell && (
+            <p className="px-3 pt-1 text-xs text-muted-foreground">
+              {item.excerpt.table_cell.basis === 'verification_lineage'
+                ? 'Location from the accepted verification.'
+                : 'Located again in the current parse; not the verified location.'}
+            </p>
+          )}
           {item.excerpt.text !== null &&
           item.excerpt.quote_start !== null &&
           item.excerpt.quote_end !== null ? (
-            <blockquote className="px-3 pt-1 pb-2.5 leading-6 wrap-break-word whitespace-pre-wrap text-foreground-secondary">
-              {item.excerpt.truncated_before && '… '}
-              {item.excerpt.text.slice(0, item.excerpt.quote_start)}
-              <mark className="rounded-xs bg-accent px-0.5 font-medium text-foreground">
-                {item.excerpt.text.slice(item.excerpt.quote_start, item.excerpt.quote_end)}
-              </mark>
-              {item.excerpt.text.slice(item.excerpt.quote_end)}
-              {item.excerpt.truncated_after && ' …'}
-            </blockquote>
+            <>
+              <blockquote className="px-3 pt-1 pb-2.5 leading-6 wrap-break-word whitespace-pre-wrap text-foreground-secondary">
+                {item.excerpt.truncated_before && '… '}
+                {item.excerpt.text.slice(0, item.excerpt.quote_start)}
+                <mark className="rounded-xs bg-accent px-0.5 font-medium text-foreground">
+                  {item.excerpt.text.slice(item.excerpt.quote_start, item.excerpt.quote_end)}
+                </mark>
+                {item.excerpt.text.slice(item.excerpt.quote_end)}
+                {item.excerpt.truncated_after && ' …'}
+              </blockquote>
+              {item.excerpt.text.slice(item.excerpt.quote_start, item.excerpt.quote_end) !==
+                item.evidence.quote && (
+                <p className="px-3 pb-2.5 text-xs text-muted-foreground">
+                  <span className="font-medium">Stored quote:</span>{' '}
+                  <span className="wrap-break-word whitespace-pre-wrap">{item.evidence.quote}</span>
+                </p>
+              )}
+            </>
           ) : (
             <div className="space-y-1 px-3 pt-1 pb-2.5">
               <blockquote className="wrap-break-word whitespace-pre-wrap">

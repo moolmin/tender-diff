@@ -305,6 +305,68 @@ describe('current state and revision history', () => {
       `/api/documents/${docId}/content`,
     );
   });
+  it('CS7 shows a loaded parsed cell excerpt beside the persisted location', async () => {
+    app(`/tenders/${tender}/current-state?item=${rid}`, (path) =>
+      path.includes('/evidence/excerpts?')
+        ? Response.json({
+            items: [
+              {
+                evidence: evidence(),
+                filename: 'source.pdf',
+                document_kind: 'original',
+                amendment_order: null,
+                parse_run_id: 'run',
+                excerpt: {
+                  status: 'table_cell_match',
+                  text: 'parsed quote in a cell',
+                  quote_start: 7,
+                  quote_end: 12,
+                  truncated_before: false,
+                  truncated_after: false,
+                  table_cell: {
+                    table_index: 0,
+                    row_index: 0,
+                    column_index: 1,
+                    basis: 'relocated',
+                  },
+                },
+              },
+            ],
+            missing_ids: [],
+          })
+        : defaults(path),
+    );
+    expect(await screen.findByText(/Table 1, row 1, column 2/)).toBeInTheDocument();
+    expect(
+      screen.getByText(/located again in the current parse; not the verified location/),
+    ).toBeInTheDocument();
+    expect(screen.getByText('Stored evidence quote')).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        (_, element) =>
+          element?.tagName === 'BLOCKQUOTE' && element.textContent === '  exact quote\n ',
+      ),
+    ).toBeInTheDocument();
+    expect(screen.getByText('Parsed source excerpt')).toBeInTheDocument();
+    expect(screen.getByText('quote', { selector: 'mark' })).toBeInTheDocument();
+  });
+  it('CS7 silently keeps the stored quote when the excerpt request fails', async () => {
+    app(`/tenders/${tender}/current-state?item=${rid}`, (path) =>
+      path.includes('/evidence/excerpts?')
+        ? Response.json(
+            { error: { code: 'persistence_unavailable', message: 'offline' } },
+            { status: 503 },
+          )
+        : defaults(path),
+    );
+    expect(
+      await screen.findByText(
+        (_, element) =>
+          element?.tagName === 'BLOCKQUOTE' && element.textContent === '  exact quote\n ',
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
   it('CS8 keeps evidence tied to the displayed revision and never fetches another revision item', async () => {
     const second = state(current.id, 2, [req(rid, '0.10', [evidenceId])], []);
     app(`/tenders/${tender}/current-state?revision=${current.id}&item=${factId}`, (path) =>

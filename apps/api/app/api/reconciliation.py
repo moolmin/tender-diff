@@ -14,7 +14,12 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from app.api.router import APIError, _service_settings, _storage
 from app.api.schemas import ErrorResponse
-from app.db.models import ReconciliationConflictRecord, TenderRecord
+from app.db.models import (
+    AmendmentAcceptanceRecord,
+    AmendmentOperationEvidence,
+    ReconciliationConflictRecord,
+    TenderRecord,
+)
 from app.db.repositories import (
     AmendmentRepository,
     DocumentParseRunRepository,
@@ -70,7 +75,7 @@ from app.verification import (
     match_evidence,
     resolve_evidence,
 )
-from app.verification.excerpts import SourceExcerpt, source_excerpt
+from app.verification.excerpts import SourceExcerpt, source_excerpt, table_cell_excerpt
 from app.verification.models import CandidateReference, EvidenceVerification, SourceMatchStatus
 from app.verification.policy import AcceptancePolicyResult, HumanReviewDecision
 
@@ -411,6 +416,47 @@ def create_reconciliation_router(settings, *, session_factory=None, storage=None
                     item: DocumentParseRunRepository(session).latest_with_artifact(item)
                     for item in document_ids
                 }
+                lineage = {}
+                lineage_runs = {}
+                if found:
+                    rows = session.execute(
+                        select(
+                            AmendmentOperationEvidence.evidence_id,
+                            AmendmentAcceptanceRecord.verification_execution_id,
+                        )
+                        .join(
+                            AmendmentAcceptanceRecord,
+                            (
+                                AmendmentAcceptanceRecord.operation_id
+                                == AmendmentOperationEvidence.operation_id
+                            )
+                            & (
+                                AmendmentAcceptanceRecord.tender_id
+                                == AmendmentOperationEvidence.tender_id
+                            ),
+                        )
+                        .where(
+                            AmendmentOperationEvidence.tender_id == tender_id,
+                            AmendmentOperationEvidence.evidence_id.in_([item.id for item in found]),
+                        )
+                    ).all()
+                    verification_repository = VerificationExecutionRepository(session)
+                    executions = {}
+                    for _, execution_id in rows:
+                        if execution_id not in executions:
+                            try:
+                                executions[execution_id] = verification_repository.get(
+                                    tender_id, execution_id
+                                )
+                            except PersistedDataIntegrityError:
+                                executions[execution_id] = None
+                    for evidence_id, execution_id in rows:
+                        lineage.setdefault(evidence_id, []).append(executions[execution_id])
+                    parse_repository = DocumentParseRunRepository(session)
+                    for execution in executions.values():
+                        if execution is not None and execution.verification.inputs.parse_artifact:
+                            parse_run_id = execution.verification.inputs.parse_artifact.run_id
+                            lineage_runs[parse_run_id] = parse_repository.get(parse_run_id)
         except APIError:
             raise
         except SQLAlchemyError as exc:
@@ -432,31 +478,99 @@ def create_reconciliation_router(settings, *, session_factory=None, storage=None
                 continue
             document = documents[span.source_document_id]
             parsed_document = parsed[span.source_document_id]
-            page = (
-                next(
-                    (p for p in parsed_document.pages if p.page_number == span.location.page),
-                    None,
-                )
-                if parsed_document
-                else None
-            )
-            excerpt = (
-                SourceExcerpt(status="parse_unavailable")
-                if parsed_document is None
-                else SourceExcerpt(status="page_unavailable")
-                if page is None
-                else source_excerpt(
-                    page, span.quote, span.location.start_offset, span.location.end_offset
-                )
-            )
             run = runs[span.source_document_id]
+            used_run = run
+            executions = lineage.get(span.id, [])
+            verified_location = None
+            lineage_invalid = bool(executions) and len(executions) != 1
+            if len(executions) == 1:
+                execution = executions[0]
+                if execution is None:
+                    lineage_invalid = True
+                else:
+                    verification = execution.verification
+                    locations = verification.source_match.locations
+                    if (
+                        execution.tender_id == tender_id
+                        and execution.verification.inputs.source_document_id
+                        == span.source_document_id
+                        and len(locations) == 1
+                        and locations[0].location.page == span.location.page
+                        and locations[0].location.page is not None
+                        and locations[0].source_document_id == span.source_document_id
+                    ):
+                        verified_location = locations[0]
+                    else:
+                        lineage_invalid = True
+            if lineage_invalid:
+                excerpt = SourceExcerpt(status="lineage_unavailable")
+                used_run = None
+            elif verified_location is not None and verified_location.representation == "table_cell":
+                location = verified_location
+                specific = lineage_runs.get(location.parse_run_id)
+                if (
+                    specific is None
+                    or specific.source_document_id != span.source_document_id
+                    or specific.artifact_sha256 != location.parse_artifact_sha256
+                ):
+                    excerpt = SourceExcerpt(status="lineage_unavailable")
+                    used_run = None
+                else:
+                    try:
+                        specific_document = parser.load_artifact(specific)
+                        specific_page = next(
+                            p
+                            for p in specific_document.pages
+                            if p.page_number == span.location.page
+                        )
+                        cell = location.table_cell
+                        excerpt = table_cell_excerpt(
+                            specific_page,
+                            span.quote,
+                            cell.table_index,
+                            cell.row_index,
+                            cell.column_index,
+                            cell.start_offset,
+                            cell.end_offset,
+                            "verification_lineage",
+                        )
+                        used_run = specific
+                    except (ParseArtifactIntegrityError, StopIteration):
+                        excerpt = SourceExcerpt(status="lineage_unavailable")
+                        used_run = None
+            else:
+                page = (
+                    next(
+                        (p for p in parsed_document.pages if p.page_number == span.location.page),
+                        None,
+                    )
+                    if parsed_document
+                    else None
+                )
+                excerpt = (
+                    SourceExcerpt(status="parse_unavailable")
+                    if parsed_document is None
+                    else SourceExcerpt(status="page_unavailable")
+                    if page is None
+                    else source_excerpt(
+                        page,
+                        span.quote,
+                        span.location.start_offset,
+                        span.location.end_offset,
+                        relocate_cells=not executions,
+                    )
+                )
             items.append(
                 EvidenceExcerptItem(
                     evidence=span,
                     filename=document.filename,
                     document_kind=document.kind,
                     amendment_order=document.amendment_order,
-                    parse_run_id=run.id if run and parsed_document else None,
+                    parse_run_id=(
+                        used_run.id
+                        if used_run and (parsed_document or used_run is not run)
+                        else None
+                    ),
                     excerpt=excerpt,
                 )
             )

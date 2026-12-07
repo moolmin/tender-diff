@@ -90,23 +90,44 @@ export type EvidenceExcerpt = {
       | 'quote_not_found'
       | 'page_failed'
       | 'page_unavailable'
-      | 'parse_unavailable';
+      | 'parse_unavailable'
+      | 'table_cell_match'
+      | 'lineage_unavailable';
     text: string | null;
     quote_start: number | null;
     quote_end: number | null;
     truncated_before: boolean;
     truncated_after: boolean;
+    table_cell?: {
+      table_index: number;
+      row_index: number;
+      column_index: number;
+      basis: 'verification_lineage' | 'relocated';
+    };
   };
 };
 const excerptItem = (x: unknown) => {
   if (!record(x) || !record(x.evidence) || !record(x.excerpt)) return false;
   const { text, quote_start: start, quote_end: end } = x.excerpt;
+  const cell = x.excerpt.table_cell;
+  const validCell =
+    cell === undefined ||
+    (record(cell) &&
+      Number.isInteger(cell.table_index) &&
+      Number.isInteger(cell.row_index) &&
+      Number.isInteger(cell.column_index) &&
+      Number(cell.table_index) >= 0 &&
+      Number(cell.row_index) >= 0 &&
+      Number(cell.column_index) >= 0 &&
+      ['verification_lineage', 'relocated'].includes(String(cell.basis)));
   return (
     typeof x.evidence.id === 'string' &&
     typeof x.evidence.quote === 'string' &&
     typeof x.filename === 'string' &&
     ['original', 'amendment'].includes(String(x.document_kind)) &&
     typeof x.excerpt.status === 'string' &&
+    validCell &&
+    (x.excerpt.status !== 'table_cell_match' || cell !== undefined) &&
     (text === null ||
       (typeof text === 'string' &&
         typeof start === 'number' &&
