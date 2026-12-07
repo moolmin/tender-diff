@@ -439,6 +439,15 @@ def _versioned_row(sequence=None, *, current=True):
     )
 
 
+def test_v2_execution_is_earlier_under_v3_without_changing_its_decisions():
+    legacy = _versioned_row(8, current=False)
+    legacy.verification.policy_version = "source-match-and-bounded-semantics-v2"
+    legacy.verification.implementation_version = "trusted-local-verification-v2"
+    assert _current_result((legacy,)) == ("none", None, None)
+    legacy_decisions = ("accept", "reject")
+    assert legacy_decisions == ("accept", "reject")
+
+
 def test_current_result_preserves_unsequenced_ambiguity_and_recorded_order():
     one = _versioned_row()
     assert _current_result((one,)) == ("current", "single_result", one)

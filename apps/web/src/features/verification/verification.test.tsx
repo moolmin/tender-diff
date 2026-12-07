@@ -111,6 +111,7 @@ function setup(
     historyPage?: (offset: number) => unknown[];
     artifactResponse?: Response;
     artifact?: unknown;
+    parseArtifact?: unknown;
     verificationResults?: unknown;
     verificationResultsForPage?: (url: URL) => unknown;
     decisionsResponse?: Response;
@@ -138,6 +139,8 @@ function setup(
       if (options.artifactResponse) return options.artifactResponse;
     if (/\/extraction-runs\/[^/]+\/artifact$/.test(path))
       return Response.json(options.artifact ?? artifact);
+    if (/\/parse-runs\/[^/]+\/artifact$/.test(path))
+      return Response.json(options.parseArtifact ?? { pages: [] });
     if (path.endsWith('/verification-executions') && init?.method === 'POST')
       return (
         options.post?.(JSON.parse(String(init.body))) ?? Response.json(execution(), { status: 201 })
@@ -631,7 +634,7 @@ describe('Review verification (V1–V18)', () => {
       await screen.findAllByText('Source text found — correctness needs your judgment'),
     ).toHaveLength(1);
     expect(screen.getByText('Unsupported diagnostic')).toBeInTheDocument();
-    expect(screen.getByText('Matched after whitespace normalization')).toBeInTheDocument();
+    expect(screen.getByText('Whitespace-normalized match in page text')).toBeInTheDocument();
   });
 
   it('V2 labels a candidate with no executions as not verified', async () => {
@@ -1092,11 +1095,69 @@ describe('Review verification (V1–V18)', () => {
     const row = (await screen.findByText(executionId)).closest('tr')!;
     await user.click(within(row).getByRole('button', { name: 'Inspect evidence' }));
     expect(
-      await screen.findByText(/Matched location 1: page 1, offsets \[1, 6\)/),
+      await screen.findByText(
+        /Matched location 1: page 1, code-point offsets \[1, 6\), geometry unavailable/,
+      ),
     ).toBeInTheDocument();
     expect(
       screen.queryByText('Location unknown — no verified page or offsets'),
     ).not.toBeInTheDocument();
+  });
+
+  it('D4 renders parsed cell coordinates, matched text, and qualified OCR limitations', async () => {
+    const cellLocation = {
+      ...loc,
+      location: { ...loc.location, start_offset: null, end_offset: null },
+      representation: 'table_cell',
+      table_cell: {
+        table_index: 0,
+        row_index: 1,
+        column_index: 2,
+        start_offset: 2,
+        end_offset: 7,
+        cell_bounding_box: { x0: 0, top: 0, x1: 10, bottom: 10 },
+      },
+    };
+    const tableExecution = execution({
+      verification: {
+        ...execution().verification,
+        source_match: {
+          status: 'unique',
+          diagnostic: null,
+          method: 'exact',
+          source_text_limitations: ['ocr_possibly_required'],
+          locations: [cellLocation],
+        },
+      },
+    });
+    setup(
+      `/tenders/${tenderId}/review?document=${docId}&run=${runId}&execution=${executionId}&inspect=true`,
+      {
+        executions: [tableExecution],
+        parseArtifact: {
+          pages: [
+            {
+              page_number: 1,
+              tables: [
+                {
+                  table_index: 0,
+                  cells: [{ row_index: 1, column_index: 2, text: 'xxquotezz' }],
+                },
+              ],
+            },
+          ],
+        },
+      },
+    );
+    const dialog = await screen.findByRole('dialog');
+    expect(
+      (await within(dialog).findAllByText(/Table 1, row 2, column 3 \(parsed table cell\): quote/))
+        .length,
+    ).toBe(2);
+    expect(within(dialog).queryByText(/code-point offsets/)).not.toBeInTheDocument();
+    expect(
+      await screen.findByText(/may need OCR \(parser assessment: possibly required\)/),
+    ).toBeInTheDocument();
   });
 
   it('G3 distinguishes decision load errors from an empty decision list and retries', async () => {

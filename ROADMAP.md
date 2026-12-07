@@ -210,7 +210,7 @@ A correctness and reliability revision prompted by a real-world Shuttle Services
 - [x] Order accepted facts canonically so tender states with several accepted facts replay after amendments
 - [x] Measure before-and-after verification outcomes on the real-world RFP without persisting results (original-document clues eligible for human decision: 0 to 31 of 49; 12 noncontiguous quotes remain unmatched)
 - [ ] Validate explicit acceptance, baseline establishment, and amendment reconciliation on the real-world sequence with genuinely reviewed decisions (blocked: amendment 001 is not available, so amendment 002 cannot be applied)
-- [ ] Support quotations assembled from noncontiguous or multi-column content without joining unrelated regions
+- [ ] Support quotations assembled from noncontiguous or multi-column content without joining unrelated regions (contiguous quotes inside a single table cell are now grounded; joined fields, ellipses, and multi-cell quotes still fail by design)
 - [ ] Decide whether normalized scalar candidates with sentence-level quotes may be routed to human judgment (V10 remainder)
 
 ### Evidence Grounding and Verification Workflow Reliability
@@ -221,6 +221,8 @@ A reliability follow-up to the policy revision, prompted by a read-only audit of
 - [x] Resolve the current applicable verification result and re-verification eligibility server-side for one exact extraction and parse artifact scope (`GET /api/tenders/{id}/verification-results`), independent of history pagination; unordered legacy histories are reported, never tie-broken, and decisions stay on their own execution
 - [x] Make current verification results the primary Review view (state, policy versions, exact versus whitespace-normalized matches, filters, server-counted bulk re-verification) and keep the full history as an ordered audit trail; the Documents pipeline verifies only server-eligible clues
 - [x] Require contiguous verbatim evidence quotations in a new extraction prompt version (`procurement-extraction-v3`): no paraphrase, ellipses, or joined cells, columns, or label/value fields; separate evidence items per location; null quote and an uncertain status when a value cannot be grounded. The v2 prompt stays addressable and pinned; prompt tests do not show improved live model behavior
+- [x] Ground quotes found contiguously inside one parsed table cell (`source-match-and-bounded-semantics-v3`, `trusted-local-verification-v3`) with a separate table-cell location that never reuses page-text offsets; a page and cell occurrence count once only when source glyph geometry proves they are the same physical text, distinct occurrences stay ambiguous, and unresolved identity fails as unassessed. Table-cell matches never receive deterministic semantic support
+- [x] Qualify unmatched and unassessed results with source-text limitations from existing parse data (OCR assessment, partial page text, partial or failed table extraction) without claiming fabrication or definite OCR need; OCR itself is not run
 
 ### Phase 10 — Release
 

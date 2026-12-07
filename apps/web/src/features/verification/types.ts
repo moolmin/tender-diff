@@ -10,6 +10,7 @@ export type VerificationExecution = {
       diagnostic: string | null;
       locations: VerifiedLocation[];
       method?: 'exact' | 'whitespace_normalized' | null;
+      source_text_limitations?: string[];
     };
     semantic: { status: string; rule_id: string | null; diagnostic: string | null };
   };
@@ -81,6 +82,15 @@ export type VerifiedLocation = {
   };
   geometry_mapping: string;
   bounding_boxes: unknown[];
+  representation?: 'page_text' | 'table_cell';
+  table_cell?: {
+    table_index: number;
+    row_index: number;
+    column_index: number;
+    start_offset: number;
+    end_offset: number;
+    cell_bounding_box: { x0: number; top: number; x1: number; bottom: number };
+  } | null;
 };
 
 export type ExecutionDecision = {

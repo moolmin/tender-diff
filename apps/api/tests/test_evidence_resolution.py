@@ -20,9 +20,19 @@ from app.extraction.models import (
 )
 from app.extraction.service import ExtractionRun, ProcurementExtractionService
 from app.parsing.artifacts import serialize_parsed_document as serialize_artifact
-from app.parsing.models import OCRAssessment, OCRAssessmentStatus, ParsingStatus
+from app.parsing.models import (
+    BoundingBox,
+    OCRAssessment,
+    OCRAssessmentStatus,
+    ParsedTable,
+    ParsedTableCell,
+    ParsingStatus,
+    TableCellStatus,
+    TableExtractionStatus,
+)
 from app.parsing.pdfplumber_adapter import parse_pdf
 from app.parsing.service import DocumentParsingService
+from app.verification.matching import match_evidence
 from app.verification.models import CandidateReference, ParseArtifactReference, VerificationInputs
 from app.verification.resolution import resolve_evidence
 
@@ -409,9 +419,56 @@ def test_unavailable_ocr_page_and_selected_parse_artifact(case):
         }
     )
     result = resolve_evidence(selected_inputs, **readers)
-    assert result.resolution.status == "unsupported_source"
-    assert result.resolution.diagnostic == "page_content_unavailable"
-    assert result.page is None
+    assert result.resolution.status == "resolved"
+    assert result.page.status == ParsingStatus.NO_TEXT
+
+
+def test_cell_match_never_searches_a_table_on_another_page(case):
+    inputs, readers, records, document = case
+    quote = "Evidence on page two"
+    box = BoundingBox(x0=0, top=0, x1=10, bottom=10)
+    cell = ParsedTableCell(
+        row_index=0,
+        column_index=0,
+        text=quote,
+        bounding_box=box,
+        status=TableCellStatus.TEXT,
+    )
+    table = ParsedTable(
+        page_number=1,
+        table_index=0,
+        bounding_box=box,
+        row_count=1,
+        column_count=1,
+        cells=(cell,),
+    )
+    first = document.pages[0].model_copy(
+        update={"tables": (table,), "table_extraction_status": TableExtractionStatus.SUCCESS}
+    )
+    selected = document.pages[1].model_copy(update={"text": "Other page content", "spans": ()})
+    other_document = document.model_copy(update={"pages": (first, selected)})
+    artifact = serialize_artifact(other_document)
+    readers["storage"].store(io.BytesIO(artifact.content), max_bytes=len(artifact.content))
+    parse = records["parse"].model_copy(
+        update={
+            "id": uuid4(),
+            "artifact_sha256": artifact.sha256,
+            "artifact_size_bytes": len(artifact.content),
+        }
+    )
+    records["parse"] = parse
+    selected_inputs = inputs.model_copy(
+        update={
+            "parse_artifact": ParseArtifactReference(
+                run_id=parse.id, artifact_sha256=artifact.sha256
+            )
+        }
+    )
+    resolved = resolve_evidence(selected_inputs, **readers)
+    matched = match_evidence(resolved)
+    assert resolved.page.page_number == 2
+    assert matched.status == "not_matched"
+    assert matched.diagnostic == "quote_not_found"
 
 
 def test_missing_or_corrupt_source_blob(case):

@@ -76,7 +76,7 @@ from app.extraction.artifacts import canonical_artifact_bytes
 from app.extraction.models import AmendmentProposal, ProcurementCategory
 from app.main import create_app
 from app.parsing.config import ParsingConfig
-from app.parsing.models import GeometryMapping, ParsingStatus
+from app.parsing.models import GeometryMapping, ParsedPage, ParsingStatus
 from app.parsing.pdfplumber_adapter import parser_metadata
 from app.parsing.service import DocumentParsingService
 from app.reconciliation import (
@@ -97,6 +97,8 @@ from app.verification import (
     VERIFICATION_IMPLEMENTATION_VERSION,
 )
 from app.verification.models import (
+    EvidenceResolution,
+    EvidenceResolutionStatus,
     ParseArtifactReference,
     SourceMatch,
     SourceMatchStatus,
@@ -200,9 +202,11 @@ def _persist_result(
     session=None,
     legacy=False,
 ):
-    verification_version = SOURCE_MATCH_POLICY_VERSION if current else "source-match-v1-test"
+    verification_version = (
+        SOURCE_MATCH_POLICY_VERSION if current else "source-match-and-bounded-semantics-v2"
+    )
     implementation_version = (
-        VERIFICATION_IMPLEMENTATION_VERSION if current else "verification-implementation-v1-test"
+        VERIFICATION_IMPLEMENTATION_VERSION if current else "trusted-local-verification-v2"
     )
     verification = execution.verification.model_copy(
         update={
@@ -212,7 +216,7 @@ def _persist_result(
             **({"source_match": source_match} if source_match else {}),
         }
     )
-    policy_version = ACCEPTANCE_POLICY_VERSION if current else "human-review-readiness-v1"
+    policy_version = ACCEPTANCE_POLICY_VERSION if current else "human-review-readiness-v2"
     policy = execution.policy.model_copy(
         update={
             "inputs": inputs,
@@ -644,6 +648,81 @@ def test_verification_results_keeps_decisions_on_their_original_execution(
     assert later.status_code == 201
     assert results["items"][0]["current_execution"]["id"] == later.json()["id"]
     assert results["items"][0]["history"]["decisions_on_other_executions"] == 1
+    assert decisions_after == decisions_before
+    assert effective_after == effective_before
+
+
+@pytest.mark.integration
+def test_v2_results_reverification_preserves_decision_history_and_becomes_current(
+    migrated_schema, monkeypatch
+):
+    engine, _ = migrated_schema
+    tender_id, _, extraction, parse_run, base = _verification_results_fixture(engine, clue_count=1)
+    inputs = _inputs_for(base, extraction=extraction, parse_run=parse_run)
+    earlier = _persist_result(engine, tender_id, base, inputs, current=False)
+    assert earlier.verification.policy_version == "source-match-and-bounded-semantics-v2"
+    assert earlier.verification.implementation_version == "trusted-local-verification-v2"
+    endpoint = f"/api/tenders/{tender_id}/verification-executions"
+    headers = {"host": "localhost:8000"}
+    decision_path = f"{endpoint}/{earlier.id}/decisions"
+    effective_path = f"{endpoint}/{earlier.id}/effective-decision"
+    monkeypatch.setattr(DocumentParsingService, "load_artifact_bytes", lambda self, run: b"")
+
+    resolved = SimpleNamespace(
+        inputs=inputs,
+        resolution=EvidenceResolution(status=EvidenceResolutionStatus.RESOLVED),
+        candidate=None,
+        normalization=None,
+        evidence={"quote": "10 units"},
+        page=ParsedPage(page_number=1, text="10 units", status=ParsingStatus.SUCCESS),
+        normalization_version=None,
+    )
+    monkeypatch.setattr(
+        reconciliation_api,
+        "resolve_evidence",
+        lambda selected_inputs, **kwargs: (
+            resolved if selected_inputs == inputs else pytest.fail("Unexpected verification inputs")
+        ),
+    )
+
+    with _client(monkeypatch, engine) as client:
+        decision = client.post(
+            decision_path,
+            headers=headers,
+            json={
+                "decision": "defer",
+                "rationale": "Keep the earlier policy result attached to its execution.",
+                "decided_at": datetime.now(UTC).isoformat(),
+            },
+        )
+        assert decision.status_code == 201
+        before = _get_verification_results(client, tender_id, extraction, parse_run).json()[
+            "items"
+        ][0]
+        decisions_before = client.get(decision_path, headers=headers).json()
+        effective_before = client.get(effective_path, headers=headers).json()
+
+        after_post = client.post(
+            endpoint,
+            headers=headers,
+            json={"inputs": inputs.model_dump(mode="json")},
+        )
+        assert after_post.status_code == 201
+        after = _get_verification_results(client, tender_id, extraction, parse_run).json()["items"][
+            0
+        ]
+        decisions_after = client.get(decision_path, headers=headers).json()
+        effective_after = client.get(effective_path, headers=headers).json()
+
+    assert before["current_state"] == "none"
+    assert before["reverification_eligible"] is True
+    assert before["reverification_reason"] == "earlier_policy_only"
+    assert before["history"]["earlier_version"] == 1
+    assert before["history"]["decisions_on_other_executions"] == 1
+    assert after["current_state"] == "current"
+    assert after["current_execution"]["id"] == after_post.json()["id"]
+    assert after["history"]["earlier_version"] == 1
+    assert after["history"]["decisions_on_other_executions"] == 1
     assert decisions_after == decisions_before
     assert effective_after == effective_before
 

@@ -61,10 +61,12 @@ def assess_semantics(resolved: ResolvedEvidence, source_match: SourceMatch) -> S
         )
     quote = resolved.evidence.get("quote")
     span = location.location
-    if (
-        not isinstance(quote, str)
-        or span.page != resolved.page.page_number
-        or span.end_offset is None
+    if not isinstance(quote, str) or span.page != resolved.page.page_number:
+        return SemanticAssessment(
+            status=SemanticStatus.UNASSESSED, diagnostic="matched_quote_unavailable"
+        )
+    if location.representation == "page_text" and (
+        span.end_offset is None
         or span.start_offset is None
         or not whitespace_equivalent(resolved.page.text[span.start_offset : span.end_offset], quote)
     ):
@@ -113,6 +115,11 @@ def assess_semantics(resolved: ResolvedEvidence, source_match: SourceMatch) -> S
     if candidate_value.status != NormalizationStatus.NORMALIZED or candidate_value.value is None:
         return SemanticAssessment(
             status=SemanticStatus.UNSUPPORTED, diagnostic="candidate_value_not_normalized"
+        )
+    if location.representation == "table_cell":
+        return SemanticAssessment(
+            status=SemanticStatus.INSUFFICIENT_CONTEXT,
+            diagnostic="table_cell_semantics_unassessed",
         )
     quote_value = normalize_value(quote, category=candidate.category)
     if quote_value.status != NormalizationStatus.NORMALIZED or quote_value.value is None:

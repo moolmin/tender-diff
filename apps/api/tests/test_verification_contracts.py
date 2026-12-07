@@ -1,5 +1,6 @@
 import json
-from uuid import uuid4
+from hashlib import sha256
+from uuid import UUID, uuid4
 
 import pytest
 from pydantic import ValidationError
@@ -14,6 +15,8 @@ from app.extraction.models import (
 )
 from app.extraction.normalization import normalize_extraction
 from app.parsing.models import BoundingBox, GeometryMapping
+from app.reconciliation.baseline import _identity
+from app.reconciliation.operations import _id
 from app.verification.models import (
     CandidateReference,
     EvidenceResolution,
@@ -24,8 +27,13 @@ from app.verification.models import (
     SemanticStatus,
     SourceMatch,
     SourceMatchStatus,
+    TableCellLocation,
     VerificationInputs,
     VerifiedLocation,
+)
+from app.verification.policy import (
+    AcceptancePolicyResult,
+    HumanReviewDecision,
 )
 
 
@@ -122,6 +130,222 @@ def test_legacy_snapshot_without_source_match_method_round_trips_equal():
     assert restored == verification
 
 
+def test_v1_v2_unassessed_verification_json_and_evidence_ids_keep_legacy_bytes():
+    def fixed(value):
+        return UUID(int=value)
+
+    provenance = VerificationInputs(
+        extraction_run_id=fixed(1),
+        extraction_artifact_sha256="a" * 64,
+        document_kind="original",
+        candidate=CandidateReference(
+            collection="requirements", candidate_index=0, evidence_index=0
+        ),
+        source_document_id=fixed(2),
+        source_sha256="b" * 64,
+        parse_artifact=ParseArtifactReference(run_id=fixed(3), artifact_sha256="c" * 64),
+    )
+    expected_digests = {
+        "source-match-and-bounded-semantics-v1": (
+            "4fe7874f52fc0e51c3732b583b192a16f89490c2299f193c2e667d44e465ce9d"
+        ),
+        "source-match-and-bounded-semantics-v2": (
+            "58431cadff5d9b9af55afaa0ed731a6ea8a3601b33638b16b8363f487a705cd5"
+        ),
+    }
+    for version, digest in expected_digests.items():
+        snapshot = EvidenceVerification(
+            policy_version=version,
+            implementation_version=version.replace(
+                "source-match-and-bounded-semantics", "trusted-local-verification"
+            ),
+            inputs=provenance,
+            resolution=EvidenceResolution(status=EvidenceResolutionStatus.RESOLVED),
+            source_match=SourceMatch(
+                status=SourceMatchStatus.UNASSESSED, diagnostic="table_text_unlocalized"
+            ),
+            semantic=SemanticAssessment(
+                status=SemanticStatus.UNASSESSED, diagnostic="source_match_not_unique"
+            ),
+        )
+        serialized = snapshot.model_dump_json()
+        assert sha256(serialized.encode()).hexdigest() == digest
+        assert EvidenceVerification.model_validate_json(serialized).model_dump_json() == serialized
+
+    location_value = EvidenceLocation(page=1, start_offset=4, end_offset=9).model_dump(mode="json")
+    assert location_value == {
+        "page": 1,
+        "section": None,
+        "paragraph": None,
+        "start_offset": 4,
+        "end_offset": 9,
+    }
+    assert _identity(
+        "evidence",
+        str(fixed(4)),
+        str(fixed(2)),
+        "b" * 64,
+        str(fixed(1)),
+        "a" * 64,
+        "requirements",
+        0,
+        0,
+        location_value,
+        "quoted",
+    ) == UUID("dad1d2dc-a084-5301-a16d-55d000798101")
+    assert _id(
+        "evidence",
+        str(fixed(4)),
+        str(fixed(2)),
+        "b" * 64,
+        str(fixed(1)),
+        "a" * 64,
+        {"collection": "proposals", "candidate_index": 0, "evidence_index": 0},
+        location_value,
+        "quoted",
+    ) == UUID("5c6d50da-2dce-55cd-b83a-c5b98a2b5be6")
+
+
+def _stored_matched_snapshot(version):
+    inputs_data = {
+        "extraction_run_id": "00000000-0000-0000-0000-000000000001",
+        "extraction_artifact_sha256": "a" * 64,
+        "document_kind": "original",
+        "candidate": {"collection": "requirements", "candidate_index": 0, "evidence_index": 0},
+        "source_document_id": "00000000-0000-0000-0000-000000000002",
+        "source_sha256": "b" * 64,
+        "parse_artifact": {
+            "run_id": "00000000-0000-0000-0000-000000000003",
+            "artifact_sha256": "c" * 64,
+        },
+    }
+    source_match = {
+        "status": "unique",
+        "locations": [
+            {
+                "source_document_id": inputs_data["source_document_id"],
+                "parse_run_id": inputs_data["parse_artifact"]["run_id"],
+                "parse_artifact_sha256": inputs_data["parse_artifact"]["artifact_sha256"],
+                "location": {
+                    "page": 1,
+                    "section": None,
+                    "paragraph": None,
+                    "start_offset": 4,
+                    "end_offset": 9,
+                },
+                "geometry_mapping": "source",
+                "bounding_boxes": [{"x0": 1.0, "top": 2.0, "x1": 5.0, "bottom": 6.0}],
+            }
+        ],
+        "diagnostic": None,
+    }
+    if version == 2:
+        source_match["method"] = "exact"
+    data = {
+        "schema_version": "1",
+        "policy_version": f"source-match-and-bounded-semantics-v{version}",
+        "implementation_version": f"trusted-local-verification-v{version}",
+        "inputs": inputs_data,
+        "resolution": {"status": "resolved", "diagnostic": None},
+        "source_match": source_match,
+        "semantic": {
+            "status": "supported",
+            "rule_id": "normalized-scalar-equality-v1",
+            "diagnostic": None,
+        },
+    }
+    return json.dumps(data, separators=(",", ":"))
+
+
+def test_matched_v1_v2_verifications_and_policies_round_trip_stored_bytes():
+    for version in (1, 2):
+        verification_json = _stored_matched_snapshot(version)
+        verification_data = json.loads(verification_json)
+        policy_data = {
+            "policy_version": f"human-review-readiness-v{version}",
+            "status": "eligible_for_human_decision",
+            "reason": "supported_unique_evidence",
+            "inputs": verification_data["inputs"],
+            "verification_schema_version": "1",
+            "verification_policy_version": verification_data["policy_version"],
+            "verification_implementation_version": verification_data["implementation_version"],
+        }
+        policy_json = json.dumps(policy_data, separators=(",", ":"))
+        assert AcceptancePolicyResult.model_validate_json(policy_json).model_dump_json() == (
+            policy_json
+        )
+        round_trip = EvidenceVerification.model_validate_json(verification_json).model_dump_json()
+        if version == 1:
+            # The pre-branch serializer already emitted method:null for v1 snapshots.
+            expected_data = json.loads(verification_json)
+            expected_data["source_match"]["method"] = None
+            expected_json = json.dumps(expected_data, separators=(",", ":"))
+            assert round_trip == expected_json
+        else:
+            assert round_trip == verification_json
+
+
+def test_v2_human_review_decision_with_matched_verification_round_trips_stored_bytes():
+    verification_json = _stored_matched_snapshot(2)
+    verification_data = json.loads(verification_json)
+    policy_data = {
+        "policy_version": "human-review-readiness-v2",
+        "status": "eligible_for_human_decision",
+        "reason": "supported_unique_evidence",
+        "inputs": verification_data["inputs"],
+        "verification_schema_version": "1",
+        "verification_policy_version": verification_data["policy_version"],
+        "verification_implementation_version": verification_data["implementation_version"],
+    }
+    decision_data = {
+        "decision": "accept",
+        "rationale": "The stored source match supports the requirement.",
+        "decided_at": "2025-01-02T03:04:05Z",
+        "reviewer": "local_unattributed",
+        "policy": policy_data,
+        "verification": verification_data,
+        "metadata_approval": None,
+    }
+    decision_json = json.dumps(decision_data, separators=(",", ":"))
+    assert HumanReviewDecision.model_validate_json(decision_json).model_dump_json() == decision_json
+
+
+def test_matched_page_text_location_keeps_baseline_and_operation_evidence_ids_pinned():
+    verification = EvidenceVerification.model_validate_json(_stored_matched_snapshot(2))
+    location_value = verification.source_match.locations[0].location.model_dump(mode="json")
+    assert location_value == {
+        "page": 1,
+        "section": None,
+        "paragraph": None,
+        "start_offset": 4,
+        "end_offset": 9,
+    }
+    assert _identity(
+        "evidence",
+        str(UUID(int=4)),
+        str(UUID(int=2)),
+        "b" * 64,
+        str(UUID(int=1)),
+        "a" * 64,
+        "requirements",
+        0,
+        0,
+        location_value,
+        "quoted",
+    ) == UUID("dad1d2dc-a084-5301-a16d-55d000798101")
+    assert _id(
+        "evidence",
+        str(UUID(int=4)),
+        str(UUID(int=2)),
+        "b" * 64,
+        str(UUID(int=1)),
+        "a" * 64,
+        {"collection": "proposals", "candidate_index": 0, "evidence_index": 0},
+        location_value,
+        "quoted",
+    ) == UUID("5c6d50da-2dce-55cd-b83a-c5b98a2b5be6")
+
+
 def test_ambiguous_and_unmatched_outcomes_keep_their_distinction():
     provenance = inputs()
     alternatives = (location(provenance), location(provenance, start=13, end=18))
@@ -202,6 +426,41 @@ def test_verified_location_requires_correct_source_parse_and_geometry():
             VerifiedLocation(**(valid.model_dump() | {"geometry_mapping": mapping}))
     with pytest.raises(ValidationError):
         BoundingBox(x0=5, top=0, x1=1, bottom=2)
+
+
+def test_table_cell_location_shape_and_legacy_page_text_dump_are_enforced():
+    provenance = inputs()
+    page_text = location(provenance)
+    serialized = page_text.model_dump(mode="json")
+    assert "representation" not in serialized
+    assert "table_cell" not in serialized
+    cell = TableCellLocation(
+        table_index=0,
+        row_index=0,
+        column_index=0,
+        start_offset=0,
+        end_offset=3,
+        cell_bounding_box=BoundingBox(x0=0, top=0, x1=2, bottom=2),
+    )
+    cell_location = VerifiedLocation(
+        source_document_id=provenance.source_document_id,
+        parse_run_id=provenance.parse_artifact.run_id,
+        parse_artifact_sha256=provenance.parse_artifact.artifact_sha256,
+        location=EvidenceLocation(page=2),
+        geometry_mapping=GeometryMapping.UNAVAILABLE,
+        representation="table_cell",
+        table_cell=cell,
+    )
+    for updates in (
+        {"location": EvidenceLocation(page=2, start_offset=0, end_offset=3)},
+        {"bounding_boxes": (cell.cell_bounding_box,)},
+    ):
+        with pytest.raises(ValidationError):
+            VerifiedLocation.model_validate(cell_location.model_dump() | updates)
+    with pytest.raises(ValidationError):
+        VerifiedLocation.model_validate(
+            page_text.model_dump() | {"location": EvidenceLocation(page=2)}
+        )
 
 
 def test_semantic_assessment_is_independent_and_limitations_are_explicit():

@@ -21,6 +21,7 @@ from app.domain.models import (
     AddRequirement,
     DocumentKind,
     DomainModel,
+    EvidenceLocation,
     EvidenceSpan,
     OperationKind,
     RemoveRequirement,
@@ -244,6 +245,12 @@ def resolve_amendment_operation(
     ):
         raise OperationResolutionError("evidence_unverified")
     location = verification.source_match.locations[0]
+    if location.representation == "table_cell":
+        evidence_location = EvidenceLocation(page=location.location.page)
+    elif location.representation == "page_text":
+        evidence_location = location.location
+    else:
+        raise OperationResolutionError("evidence_source_mismatch")
     if (
         location.source_document_id != source.id
         or inputs.parse_artifact is None
@@ -260,7 +267,7 @@ def resolve_amendment_operation(
         str(inputs.extraction_run_id),
         inputs.extraction_artifact_sha256,
         inputs.candidate.model_dump(mode="json"),
-        location.location.model_dump(mode="json"),
+        evidence_location.model_dump(mode="json"),
         quote,
     )
     evidence = EvidenceSpan(
@@ -268,7 +275,7 @@ def resolve_amendment_operation(
         tender_id=decision.tender_id,
         source_document_id=source.id,
         quote=quote,
-        location=location.location,
+        location=evidence_location,
     )
     name_matches = {
         item.id for item in prior_state.requirements if item.name == proposal.target_description

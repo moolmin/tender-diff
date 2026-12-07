@@ -9,7 +9,15 @@ from pydantic import ValidationError
 
 from app.extraction.models import CandidateStatus, InformationCandidate, ProcurementCategory
 from app.extraction.normalization import normalize_value
-from app.parsing.models import ParsedPage, ParsingStatus
+from app.parsing.models import (
+    BoundingBox,
+    ParsedPage,
+    ParsedTable,
+    ParsedTableCell,
+    ParsingStatus,
+    TableCellStatus,
+    TableExtractionStatus,
+)
 from app.verification import (
     AcceptancePolicyResult,
     AcceptancePolicyStatus,
@@ -39,6 +47,7 @@ def setup_case(
     page_text=None,
     category=ProcurementCategory.MANDATORY_REQUIREMENT,
     evidence_quote=None,
+    table_cell=False,
 ):
     evidence_quote = extracted_value if evidence_quote is None else evidence_quote
     candidate = InformationCandidate(
@@ -96,6 +105,29 @@ def setup_case(
             page_number=1,
             text=evidence_quote if page_text is None else page_text,
             status=ParsingStatus.SUCCESS,
+            tables=(
+                ParsedTable(
+                    page_number=1,
+                    table_index=0,
+                    bounding_box=BoundingBox(x0=0, top=0, x1=10, bottom=10),
+                    row_count=1,
+                    column_count=1,
+                    cells=(
+                        ParsedTableCell(
+                            row_index=0,
+                            column_index=0,
+                            text=evidence_quote,
+                            bounding_box=BoundingBox(x0=0, top=0, x1=10, bottom=10),
+                            status=TableCellStatus.TEXT,
+                        ),
+                    ),
+                ),
+            )
+            if table_cell
+            else (),
+            table_extraction_status=(
+                TableExtractionStatus.SUCCESS if table_cell else TableExtractionStatus.DISABLED
+            ),
         ),
         normalization_version="procurement-values-v1",
     )
@@ -159,6 +191,20 @@ def test_free_text_unique_evidence_is_eligible_only_for_explicit_human_judgment(
     resolved, verification = setup_case(extracted_value="Supplier will provide a staffed help desk")
     outcome = evaluate_acceptance_policy(resolved, verification)
     assert outcome.policy_version == "human-review-readiness-v2"
+    assert outcome.status == AcceptancePolicyStatus.ELIGIBLE_FOR_HUMAN_DECISION
+    assert outcome.reason == "source_matched_text_requires_human_judgment"
+
+
+def test_unique_table_cell_free_text_is_eligible_only_for_human_judgment():
+    resolved, verification = setup_case(
+        extracted_value="Supplier will provide a staffed help desk",
+        page_text="unrelated page text",
+        table_cell=True,
+    )
+    outcome = evaluate_acceptance_policy(resolved, verification)
+    assert verification.source_match.status == SourceMatchStatus.UNIQUE
+    assert verification.source_match.locations[0].representation == "table_cell"
+    assert verification.semantic.diagnostic == "candidate_value_not_normalized"
     assert outcome.status == AcceptancePolicyStatus.ELIGIBLE_FOR_HUMAN_DECISION
     assert outcome.reason == "source_matched_text_requires_human_judgment"
     assert verification.semantic.status == SemanticStatus.UNSUPPORTED
@@ -418,6 +464,32 @@ def test_persisted_v1_policy_and_decision_snapshot_still_validates():
             policy=policy,
             verification=verification,
         )
+
+
+def test_persisted_v2_decision_snapshot_remains_valid_under_v3_defaults():
+    resolved, verification = setup_case()
+    policy = evaluate_acceptance_policy(resolved, verification).model_copy(
+        update={
+            "policy_version": "human-review-readiness-v2",
+            "verification_policy_version": "source-match-and-bounded-semantics-v2",
+            "verification_implementation_version": "trusted-local-verification-v2",
+        }
+    )
+    legacy_verification = verification.model_copy(
+        update={
+            "policy_version": "source-match-and-bounded-semantics-v2",
+            "implementation_version": "trusted-local-verification-v2",
+        }
+    )
+    decision = HumanReviewDecision(
+        decision=HumanDecisionKind.ACCEPT,
+        rationale="Reviewed under the v2 policy.",
+        decided_at=datetime.now(UTC),
+        policy=policy,
+        verification=legacy_verification,
+    )
+    serialized = decision.model_dump_json()
+    assert HumanReviewDecision.model_validate_json(serialized).model_dump_json() == serialized
     mismatched = policy.model_copy(update={"verification_implementation_version": "stale"})
     with pytest.raises(ValidationError):
         HumanReviewDecision(

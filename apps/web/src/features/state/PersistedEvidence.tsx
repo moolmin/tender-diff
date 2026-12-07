@@ -112,9 +112,12 @@ export function PersistedEvidence({
                             )}
                           </EvidenceProperty>
                           <EvidenceProperty label="Location">
-                            Page {unknown(location.page)} · Section {unknown(location.section)} ·
-                            Paragraph {unknown(location.paragraph)} · Offsets{' '}
-                            {unknown(location.start_offset)}–{unknown(location.end_offset)}
+                            Page {unknown(location.page)}
+                            {location.section !== null && ` · Section ${location.section}`}
+                            {location.paragraph !== null && ` · Paragraph ${location.paragraph}`}
+                            {location.start_offset !== null &&
+                              location.end_offset !== null &&
+                              ` · Offsets ${location.start_offset}–${location.end_offset}`}
                           </EvidenceProperty>
                           <EvidenceProperty label="Evidence ID">
                             <span className="font-mono break-all">{span.id}</span>

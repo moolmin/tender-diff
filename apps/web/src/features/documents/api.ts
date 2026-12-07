@@ -5,6 +5,7 @@ import type {
   ExtractionArtifact,
   ExtractionRunResponse,
   ParseRunResponse,
+  ParsedDocumentArtifact,
 } from './types';
 
 export const documentKeys = {
@@ -63,6 +64,9 @@ export const runExtraction = (documentId: string) =>
 
 export const loadExtractionArtifact = (runId: string) =>
   apiFetch<ExtractionArtifact>(`/api/extraction-runs/${encodeURIComponent(runId)}/artifact`);
+
+export const loadParseArtifact = (runId: string) =>
+  apiFetch<ParsedDocumentArtifact>(`/api/parse-runs/${encodeURIComponent(runId)}/artifact`);
 
 export const confirmAmendmentOrder = (tenderId: string, documentId: string, order: number) =>
   apiFetch<DocumentResponse>(

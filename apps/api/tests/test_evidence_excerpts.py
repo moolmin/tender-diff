@@ -55,6 +55,13 @@ def test_unmatched_ambiguous_and_failed_pages_return_no_text():
     assert failed.text is None
 
 
+def test_table_cell_only_quote_is_not_relocated_into_page_text():
+    assert (
+        source_excerpt(page("other page text"), "quote from table cell", None, None).status
+        == "quote_not_found"
+    )
+
+
 def test_long_lines_are_clipped_around_the_quote():
     text = "x" * 1000 + "QUOTE" + "y" * 1000
     excerpt = source_excerpt(page(text), "QUOTE", None, None)
