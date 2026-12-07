@@ -1,5 +1,6 @@
 import { CircleHelp, CircleX, CheckCircle2, AlertTriangle, XCircle } from 'lucide-react';
 import type { ReactNode } from 'react';
+import type { VerificationInputs } from './types';
 
 type Presentation = { label: string; icon: ReactNode; tone: string };
 const status = (label: string, icon: ReactNode, tone: string): Presentation => ({
@@ -121,3 +122,13 @@ export const policyPresentation = (value: string): Presentation =>
   })[value] ?? unknown(value);
 
 export type { Presentation };
+
+// Tone colors only the icon; the label carries the meaning in text.
+export const asPresentation = (item: Presentation) => (
+  <span className="inline-flex items-start gap-1.5">
+    <span className={`mt-0.5 shrink-0 [&>svg]:size-4 ${item.tone}`}>{item.icon}</span>
+    <span>{item.label}</span>
+  </span>
+);
+export const inputsPath = (inputs: VerificationInputs) =>
+  `${inputs.candidate.collection}[${inputs.candidate.candidate_index}].evidence[${inputs.candidate.evidence_index ?? 'no evidence index'}]`;

@@ -1,3 +1,5 @@
+import type { Candidate, Proposal } from '@/features/documents/types';
+
 export type VerificationExecution = {
   id: string;
   tender_id: string;
@@ -44,4 +46,13 @@ export type VerifiedLocation = {
 export type ExecutionDecision = {
   id: string;
   decision: { decision: string; rationale: string; decided_at?: string; reviewer?: string };
+};
+
+export type Clue = {
+  collection: string;
+  candidate: Candidate | Proposal;
+  candidateIndex: number;
+  evidenceIndex: number;
+  quote: string | null;
+  page: number | null;
 };

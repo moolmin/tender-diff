@@ -15,15 +15,7 @@ import {
 import { Skeleton } from '@/components/ui/skeleton';
 import { Identifier, LineageMarker } from '@/components/workspace';
 import {
-  Sheet,
-  SheetContent,
-  SheetDescription,
-  SheetHeader,
-  SheetTitle,
-} from '@/components/ui/sheet';
-import {
   acquireWorkspaceOperation,
-  documentContentUrl,
   loadExtractionArtifact,
   WorkspaceBusyError,
   useDocuments,
@@ -31,9 +23,8 @@ import {
   useParseRuns,
   useWorkspaceBusy,
 } from '@/features/documents/api';
-import type { Candidate, ExtractionArtifact, Proposal } from '@/features/documents/types';
-import { DecisionForm, ReviewSections } from '@/features/review/ReviewSections';
-import { DecisionHistory } from '@/features/review/DecisionHistory';
+import type { Candidate, ExtractionArtifact } from '@/features/documents/types';
+import { ReviewSections } from '@/features/review/ReviewSections';
 import {
   clueInputs,
   getDecisions,
@@ -44,19 +35,17 @@ import {
   verificationKeys,
   verifyCandidate,
 } from './api';
-import type {
-  ExecutionDecision,
-  VerificationExecution,
-  VerificationInputs,
-  VerifiedLocation,
-} from './types';
+import type { Clue, VerificationExecution, VerificationInputs } from './types';
 import {
+  asPresentation,
+  inputsPath,
   policyPresentation,
   resolutionPresentation,
   semanticPresentation,
   sourceMatchPresentation,
-  type Presentation,
 } from './status';
+import { EvidenceSheet } from './EvidenceSheet';
+import { ExecutionPanel } from './ExecutionPanel';
 
 const CURRENT_VERIFICATION_POLICY = 'source-match-and-bounded-semantics-v2';
 
@@ -69,14 +58,6 @@ type Search = {
   inspect?: true;
 };
 const collections = ['metadata', 'requirements', 'proposals', 'instructions'] as const;
-type Clue = {
-  collection: string;
-  candidate: Candidate | Proposal;
-  candidateIndex: number;
-  evidenceIndex: number;
-  quote: string | null;
-  page: number | null;
-};
 const message = (error: unknown, action: string) =>
   error instanceof WorkspaceBusyError
     ? 'Another document operation is running. Try again when it finishes.'
@@ -98,15 +79,6 @@ const message = (error: unknown, action: string) =>
       : action === 'verify'
         ? 'The verification outcome is unknown. Execution history is being refreshed.'
         : 'The requested data could not be loaded.';
-// Tone colors only the icon; the label carries the meaning in text.
-const asPresentation = (item: Presentation) => (
-  <span className="inline-flex items-start gap-1.5">
-    <span className={`mt-0.5 shrink-0 [&>svg]:size-4 ${item.tone}`}>{item.icon}</span>
-    <span>{item.label}</span>
-  </span>
-);
-const inputsPath = (inputs: VerificationInputs) =>
-  `${inputs.candidate.collection}[${inputs.candidate.candidate_index}].evidence[${inputs.candidate.evidence_index ?? 'no evidence index'}]`;
 
 export function VerificationWorkspace({ tenderId, search }: { tenderId: string; search: Search }) {
   const navigate = useNavigate({ from: '/tenders/$tenderId/review' });
@@ -821,283 +793,5 @@ export function VerificationWorkspace({ tenderId, search }: { tenderId: string; 
         }}
       />
     </section>
-  );
-}
-
-function ExecutionPanel({
-  tenderId,
-  execution,
-  artifact,
-  decisions,
-  decisionsLoading,
-  decisionsError,
-  onInspect,
-}: {
-  tenderId: string;
-  execution: VerificationExecution;
-  artifact?: ExtractionArtifact;
-  decisions: ExecutionDecision[];
-  decisionsLoading: boolean;
-  decisionsError: string;
-  onInspect: (index: number, event: React.MouseEvent<HTMLButtonElement>) => void;
-}) {
-  const v = execution.verification;
-  const locations = v.source_match.locations;
-  return (
-    <section
-      className="space-y-4 rounded-md border bg-card p-4"
-      aria-label={`Execution ${execution.id}`}
-    >
-      <h2 className="font-semibold">Verification outcome</h2>
-      <p className="font-mono text-xs break-all">{execution.id}</p>
-      <p className="text-sm">Verification does not accept the candidate or change tender state.</p>
-      <div className="grid gap-4 sm:grid-cols-2">
-        {[
-          [
-            'Evidence resolution',
-            resolutionPresentation(v.resolution.status),
-            v.resolution.diagnostic,
-          ],
-          [
-            'Source match',
-            sourceMatchPresentation(v.source_match.status),
-            v.source_match.method === 'exact'
-              ? 'Exact text match'
-              : v.source_match.method === 'whitespace_normalized'
-                ? 'Matched after whitespace normalization'
-                : v.source_match.diagnostic,
-          ],
-          ['Semantic', semanticPresentation(v.semantic.status), v.semantic.diagnostic],
-          [
-            'Acceptance policy',
-            policyPresentation(execution.policy.status),
-            execution.policy.reason === 'source_matched_text_requires_human_judgment'
-              ? 'Source text found — correctness needs your judgment'
-              : execution.policy.reason,
-          ],
-        ].map(([label, presentation, diagnostic]) => (
-          <div key={String(label)}>
-            <h3 className="text-xs font-medium">{String(label)}</h3>
-            {asPresentation(presentation as Presentation)}
-            <p>{String(diagnostic ?? 'No diagnostic recorded')}</p>
-            {label === 'Semantic' && <p>Rule ID: {v.semantic.rule_id ?? 'Unknown'}</p>}
-            {label === 'Acceptance policy' && (
-              <p>Policy version: {execution.policy.verification_policy_version}</p>
-            )}
-          </div>
-        ))}
-      </div>
-      <h3 className="font-medium">Matched locations</h3>
-      {locations.length === 0 ? (
-        <p>Location unknown — no verified page or offsets</p>
-      ) : (
-        <ul>
-          {locations.map((loc, index) => (
-            <li key={`${loc.parse_run_id}-${index}`}>
-              Location {index + 1}: page {loc.location.page ?? 'unknown'}, code-point offsets [
-              {loc.location.start_offset ?? 'unknown'}, {loc.location.end_offset ?? 'unknown'}),
-              geometry {loc.geometry_mapping}
-              <Button size="sm" variant="outline" onClick={(event) => onInspect(index, event)}>
-                Inspect evidence
-              </Button>
-            </li>
-          ))}
-        </ul>
-      )}
-      <h3 className="font-medium">Recorded review decisions</h3>
-      <DecisionHistory decisions={decisions} loading={decisionsLoading} error={decisionsError} />
-      {!decisionsLoading && !decisionsError && (
-        <DecisionForm
-          key={execution.id}
-          tenderId={tenderId}
-          execution={execution}
-          artifact={artifact}
-        />
-      )}
-    </section>
-  );
-}
-
-function EvidenceSheet({
-  open,
-  location,
-  clue,
-  execution,
-  executionLoading,
-  executionError,
-  onRetryExecution,
-  decisions,
-  decisionsLoading,
-  decisionsError,
-  onRetryDecisions,
-  onOpenChange,
-}: {
-  open: boolean;
-  location?: VerifiedLocation;
-  clue?: Clue;
-  execution?: VerificationExecution;
-  executionLoading: boolean;
-  executionError: string;
-  onRetryExecution: () => void;
-  decisions: ExecutionDecision[];
-  decisionsLoading: boolean;
-  decisionsError: string;
-  onRetryDecisions: () => void;
-  onOpenChange: (open: boolean) => void;
-}) {
-  const matchedLocation = location ?? execution?.verification.source_match.locations[0];
-  const unique =
-    execution?.verification.source_match.status === 'unique' &&
-    !!matchedLocation &&
-    matchedLocation.location.page !== null &&
-    matchedLocation.location.start_offset !== null &&
-    matchedLocation.location.end_offset !== null;
-  const ambiguous = execution?.verification.source_match.status === 'ambiguous';
-  const locations = execution?.verification.source_match.locations ?? [];
-  const sourceId =
-    location?.source_document_id ?? execution?.verification.inputs.source_document_id;
-  return (
-    <Sheet open={open} onOpenChange={onOpenChange}>
-      <SheetContent
-        className="w-full overflow-y-auto sm:max-w-xl"
-        aria-describedby="evidence-description"
-      >
-        <SheetHeader>
-          <SheetTitle>Evidence inspector</SheetTitle>
-          <SheetDescription id="evidence-description">
-            Verification evidence and outcomes for this execution.
-          </SheetDescription>
-        </SheetHeader>
-        {executionLoading ? (
-          <div role="status" className="space-y-3 p-4">
-            <Skeleton className="h-5 w-40" />
-            <Skeleton className="h-16 w-full" />
-          </div>
-        ) : executionError ? (
-          <div role="alert" className="p-4">
-            {executionError === 'This execution was not found in this tender.'
-              ? executionError
-              : `Execution could not be loaded. ${executionError}`}{' '}
-            <Button onClick={onRetryExecution}>Retry execution</Button>
-          </div>
-        ) : execution ? (
-          <div className="space-y-4 px-4 pb-6 text-sm">
-            <p className="font-mono break-all">{execution.id}</p>
-            <p className="font-mono break-all">
-              Document: {execution.verification.inputs.source_document_id}
-            </p>
-            <p className="font-mono break-all">
-              Extraction run: {execution.verification.inputs.extraction_run_id} · artifact{' '}
-              {execution.verification.inputs.extraction_artifact_sha256}
-            </p>
-            <p className="break-all">Candidate path: {inputsPath(execution.verification.inputs)}</p>
-            <p className="font-mono break-all">
-              {execution.verification.inputs.parse_artifact
-                ? `Parse run: ${execution.verification.inputs.parse_artifact.run_id} · artifact ${execution.verification.inputs.parse_artifact.artifact_sha256}`
-                : 'No parse run'}
-            </p>
-            {clue ? (
-              <div>
-                <h3 className="font-medium">Model-suggested clue (not observed source text)</h3>
-                <p className="whitespace-pre-wrap">{clue.quote ?? 'No quote provided'}</p>
-                {clue.page !== null && <p>Model-suggested page {clue.page} (unverified)</p>}
-              </div>
-            ) : (
-              <p>Model clue is not shown for this execution.</p>
-            )}
-            {unique && (
-              <p>
-                {execution.verification.source_match.method === 'exact'
-                  ? 'The clue text was found exactly once on page '
-                  : execution.verification.source_match.method === 'whitespace_normalized'
-                    ? 'The clue text was found once on page '
-                    : 'The clue text was found exactly (exact-v1) once on page '}
-                {matchedLocation!.location.page}
-                {execution.verification.source_match.method === 'whitespace_normalized' &&
-                  ' after whitespace normalization (line breaks and repeated spaces only)'}{' '}
-                at code-point offsets {matchedLocation!.location.start_offset}–
-                {matchedLocation!.location.end_offset}.
-              </p>
-            )}
-            {ambiguous && (
-              <div>
-                <p>The clue text occurs at multiple locations:</p>
-                <ul>
-                  {locations.map((loc, index) => (
-                    <li key={index}>
-                      Page {loc.location.page ?? 'unknown'}, code-point offsets [
-                      {loc.location.start_offset ?? 'unknown'},{' '}
-                      {loc.location.end_offset ?? 'unknown'})
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            )}
-            {locations.length === 0 ? (
-              <p>Location unknown — no verified page or offsets</p>
-            ) : location ? (
-              <p>
-                Selected matched location: page {location.location.page ?? 'unknown'}, offsets [
-                {location.location.start_offset ?? 'unknown'},{' '}
-                {location.location.end_offset ?? 'unknown'}), geometry {location.geometry_mapping}
-              </p>
-            ) : null}
-            {locations.length > 0 && !location && (
-              <ul>
-                {locations.map((item, index) => (
-                  <li key={`${item.parse_run_id}-${index}`}>
-                    Matched location {index + 1}: page {item.location.page ?? 'unknown'}, offsets [
-                    {item.location.start_offset ?? 'unknown'},{' '}
-                    {item.location.end_offset ?? 'unknown'})
-                  </li>
-                ))}
-              </ul>
-            )}
-            {locations.length > 0
-              ? locations.map((item, index) => (
-                  <a
-                    key={`${item.source_document_id}-${index}`}
-                    className="inline-flex min-h-11 items-center gap-2 underline"
-                    href={documentContentUrl(
-                      item.source_document_id,
-                      item.location.page ?? undefined,
-                    )}
-                    target="_blank"
-                    rel="noreferrer"
-                    aria-label={`Open source PDF${item.location.page === null ? '' : ` at page ${item.location.page}`} (opens in a new tab)`}
-                  >
-                    <FileSearch aria-hidden="true" className="size-4" />
-                    Open source PDF
-                    {item.location.page === null ? '' : ` at page ${item.location.page}`}
-                  </a>
-                ))
-              : sourceId && (
-                  <a
-                    className="inline-flex min-h-11 items-center gap-2 underline"
-                    href={documentContentUrl(sourceId)}
-                    target="_blank"
-                    rel="noreferrer"
-                    aria-label="Open source PDF (opens in a new tab)"
-                  >
-                    <FileSearch aria-hidden="true" className="size-4" />
-                    Open source PDF
-                  </a>
-                )}
-            <h3 className="font-medium">Recorded review decisions</h3>
-            {decisionsError ? (
-              <div role="alert">
-                {decisionsError} <Button onClick={onRetryDecisions}>Retry decisions</Button>
-              </div>
-            ) : decisionsLoading ? (
-              <Skeleton className="h-6 w-48" />
-            ) : decisions.length ? (
-              <DecisionHistory decisions={decisions} loading={false} error="" />
-            ) : (
-              <p>No review decisions recorded</p>
-            )}
-          </div>
-        ) : null}
-      </SheetContent>
-    </Sheet>
   );
 }
