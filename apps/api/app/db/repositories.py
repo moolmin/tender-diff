@@ -349,6 +349,9 @@ class SourceDocumentRepository:
             return self._reuse_or_conflict(existing, document)
         slot_conflict = self._by_slot(document)
         if slot_conflict is not None:
+            # A concurrent identical registration can commit between the two reads above.
+            if slot_conflict.content_sha256 == document.content_sha256:
+                return self._reuse_or_conflict(slot_conflict, document)
             raise DocumentRegistrationConflict("Tender document slot is already occupied")
 
         # Flush caller-owned pending state before the savepoint; begin_nested flushes regardless.
@@ -370,7 +373,10 @@ class SourceDocumentRepository:
             existing = self._by_content_hash(document.tender_id, document.content_sha256)
             if existing is not None:
                 return self._reuse_or_conflict(existing, document)
-            if self._by_slot(document) is not None:
+            slot_conflict = self._by_slot(document)
+            if slot_conflict is not None:
+                if slot_conflict.content_sha256 == document.content_sha256:
+                    return self._reuse_or_conflict(slot_conflict, document)
                 raise DocumentRegistrationConflict(
                     "Tender document slot is already occupied"
                 ) from exc
