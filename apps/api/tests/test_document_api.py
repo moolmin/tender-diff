@@ -49,8 +49,9 @@ def test_document_routes_are_opt_in_and_health_stays_available() -> None:
         assert client.get("/api/documents/00000000-0000-0000-0000-000000000001").status_code == 404
 
 
-def test_extraction_routes_are_documented_and_require_explicit_opt_in() -> None:
-    application = create_app(DocumentAPISettings(enabled=True))
+def test_extraction_routes_are_documented_and_require_explicit_opt_in(monkeypatch) -> None:
+    monkeypatch.delenv("DOCUMENT_API_EXTRACTION_ENABLED", raising=False)
+    application = create_app(DocumentAPISettings(_env_file=None, enabled=True))
     assert "/api/documents/{document_id}/extraction-runs" in application.openapi()["paths"]
     with TestClient(application, client=("127.0.0.1", 50000)) as client:
         response = client.post(
