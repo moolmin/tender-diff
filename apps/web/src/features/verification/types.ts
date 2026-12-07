@@ -108,3 +108,14 @@ export type Clue = {
   quote: string | null;
   page: number | null;
 };
+
+export type VerificationSearch = {
+  document?: string;
+  run?: string;
+  parse?: string;
+  execution?: string;
+  location?: number;
+  inspect?: true;
+  currentState?: 'current' | 'unordered' | 'none';
+  sourceMatch?: 'unique' | 'ambiguous' | 'not_matched' | 'unassessed';
+};
