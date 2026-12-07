@@ -1,0 +1,102 @@
+{
+  "output": {
+    "document_kind": "amendment",
+    "instructions": [],
+    "proposals": [
+      {
+        "category": "mandatory_requirement",
+        "evidence": [
+          {
+            "page_number": 1,
+            "quote": "minimum 50mm-60mm (caliper).",
+            "section_hint": "Question 1",
+            "table_context": null
+          }
+        ],
+        "intent": "clarify",
+        "issue": "The answer clarifies the minimum size but does not identify an addition or change to an original requirement.",
+        "previous_value": null,
+        "proposed_value": "minimum 50mm-60mm (caliper).",
+        "section_hint": "Question 1",
+        "target_description": "Minimum tree size",
+        "target_quote": "What size tree's are you looking for? Is there a minimum size?"
+      },
+      {
+        "category": "other_requirement",
+        "evidence": [
+          {
+            "page_number": 1,
+            "quote": "They are all accessible with a small machine - within the street right-of-way (generally just off the shoulder of the road).",
+            "section_hint": "Question 2",
+            "table_context": null
+          }
+        ],
+        "intent": "clarify",
+        "issue": "The answer provides location and accessibility clarification but does not identify a change to the original document.",
+        "previous_value": null,
+        "proposed_value": "They are all accessible with a small machine - within the street right-of-way (generally just off the shoulder of the road).",
+        "section_hint": "Question 2",
+        "target_description": "Planting locations and machine accessibility",
+        "target_quote": "Can you provide any of the planting locations? Are they machine accessible?"
+      },
+      {
+        "category": "mandatory_requirement",
+        "evidence": [
+          {
+            "page_number": 1,
+            "quote": "If damage or disruption to the current landscape occurs, yes reinstatement is required.",
+            "section_hint": "Question 3",
+            "table_context": null
+          }
+        ],
+        "intent": "clarify",
+        "issue": "The answer clarifies when reinstatement is required but does not identify an addition or change to an original requirement.",
+        "previous_value": null,
+        "proposed_value": "If damage or disruption to the current landscape occurs, yes reinstatement is required.",
+        "section_hint": "Question 3",
+        "target_description": "Reinstatement of the current landscape",
+        "target_quote": "Will any reinstatement to the current landscape be needed?"
+      },
+      {
+        "category": "submission_document",
+        "evidence": [
+          {
+            "page_number": 1,
+            "quote": "Yes, we would like to see the methodology of this in your proposal.",
+            "section_hint": "Question 4",
+            "table_context": null
+          }
+        ],
+        "intent": "clarify",
+        "issue": "The answer clarifies the requested proposal content but does not identify an addition or change to an original requirement.",
+        "previous_value": null,
+        "proposed_value": "Yes, we would like to see the methodology of this in your proposal.",
+        "section_hint": "Question 4",
+        "target_description": "Planting methodology in the proposal, including soil depth, mulch ring and tree staking methods",
+        "target_quote": "Is planting detail up to us? (Soil depth, mulch ring and tree staking methods)"
+      }
+    ]
+  },
+  "prompt_version": "procurement-extraction-v4",
+  "provider_metadata": {
+    "actual_model": "gpt-6.1-terra",
+    "cached_input_tokens": 1377,
+    "duration_seconds": 18.43197695800336,
+    "input_size_bytes": 34531,
+    "input_tokens": 1567,
+    "max_input_size_bytes": 26214400,
+    "max_output_tokens": 16384,
+    "outcome": "completed",
+    "output_tokens": 1156,
+    "provider": "openai",
+    "reasoning_tokens": 381,
+    "request_id": null,
+    "request_timeout_seconds": 120.0,
+    "requested_model": "gpt-6.1-terra",
+    "response_id": null,
+    "retry_limit": 0,
+    "total_tokens": 2723
+  },
+  "recorded_at": "2026-12-07T13:56:20.028319+00:00",
+  "source_sha256": "531f53f635ebe449ff703b392f8d8f0c369baafb331243347f630ef26dbeba1b"
+}

@@ -232,6 +232,15 @@ A reliability follow-up to the policy revision, prompted by a read-only audit of
 - [x] Let a reviewer classify an amendment proposal the extraction left `unresolved` or called a `clarify` (for example a Q&A addendum that does not say whether it adds or updates) as an addition or an update through an optional `resolved_intent` on the accept decision; the applied value is the verified evidence quote, never model text, and earlier decisions keep their serialized form. Applied on a rebuilt Security Services tender (32 reviewed original candidates in the baseline, Addendum 1 registered as order 1 to match the document): three added requirements and three findings in Changes
 - [ ] Accept several eligible original candidates in one explicit human action from current verification results: one accept decision per candidate on its first eligible clue with a shared rationale, recorded sequentially without retries, skipping candidates that already have a decision and recording no category decision (implemented with component tests; browser validation on an isolated database copy is pending)
 
+### Public Interactive Demo
+
+A read-only demo of the existing workspace that runs from static frontend assets with no backend, database, model provider, or credentials. It replays API responses recorded from the real pipeline. The tenders are public municipal RFP sequences supplied and approved for publication by the repository owner; no redistribution license was verified. Extraction outputs were recorded once from a live model and replayed. Original-document acceptances are scripted, accepting only candidates the backend makes eligible, and the maintainer's AI agent classified the amendment Q&A proposals from a committed decision table. None of these decisions is human review. The Evaluations section replays the offline synthetic runs (`synthetic-sequences-v1`, scripted fake providers); empirical evaluation remains pending. Public hosting is out of scope.
+
+- [x] Generate a reproducible, provenance-labelled demo snapshot by driving real public RFP sequences through the in-process API against an isolated database (`make demo-snapshot`), with recorded live extraction, disclosed scripted and agent-classified decisions, offline synthetic evaluation runs, and safety and referential-integrity checks
+- [ ] Add an explicit read-only demo mode that replays the snapshot without backend requests, rejects mutations, and supports non-root static hosting
+- [ ] Identify the demo workspace in the product and explain restricted operations
+- [ ] Validate the demo build in a browser and document demo workflows
+
 ### Phase 10 — Release
 
 - [ ] Document architecture and engineering decisions

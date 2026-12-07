@@ -1,0 +1,30 @@
+{
+  "amendment-1": {
+    "0": {
+      "decision": "accept",
+      "resolved_intent": "add",
+      "rationale": "Scripted demo decision (not a human review): classified as an addition because it sets a pricing requirement for regular minimum cleaning visits."
+    },
+    "1": {
+      "decision": "accept",
+      "resolved_intent": "add",
+      "rationale": "Scripted demo decision (not a human review): classified as an addition because it sets a pricing requirement for as-and-when cleaning and consumables."
+    },
+    "2": {
+      "decision": "accept",
+      "resolved_intent": "add",
+      "rationale": "Scripted demo decision (not a human review): classified as an addition because it adds a submission instruction about additional hours."
+    }
+  },
+  "amendment-2": {
+    "4": {
+      "decision": "accept",
+      "resolved_intent": "add",
+      "rationale": "Scripted demo decision (not a human review): classified as an addition because it states a scope exclusion for snow removal and maintenance."
+    },
+    "6": {
+      "decision": "defer",
+      "rationale": "Scripted demo decision (not a human review): left deferred; it overlaps the amendment-1 pricing clarification and should be reviewed in context."
+    }
+  }
+}

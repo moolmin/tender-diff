@@ -1,0 +1,115 @@
+{
+  "output": {
+    "document_kind": "amendment",
+    "instructions": [
+      {
+        "category": "amendment_instruction",
+        "evidence": [
+          {
+            "page_number": 1,
+            "quote": "The following change(s) in the Tender Documents are effective immediately.",
+            "section_hint": null,
+            "table_context": null
+          }
+        ],
+        "extracted_value": "The following change(s) in the Tender Documents are effective immediately.",
+        "issue": null,
+        "name": "Effect of changes",
+        "status": "extracted"
+      },
+      {
+        "category": "amendment_instruction",
+        "evidence": [
+          {
+            "page_number": 1,
+            "quote": "This Addendum forms part of the Contract Documents.",
+            "section_hint": null,
+            "table_context": null
+          }
+        ],
+        "extracted_value": "This Addendum forms part of the Contract Documents.",
+        "issue": null,
+        "name": "Addendum forms part of contract documents",
+        "status": "extracted"
+      }
+    ],
+    "proposals": [
+      {
+        "category": "financial_requirement",
+        "evidence": [
+          {
+            "page_number": 1,
+            "quote": "The City of Iqaluit is requesting that proponents provide all necessary costs for the “regular minimum cleaning visits” included in the Scope of Work (Section 5.2) with the hourly rate.",
+            "section_hint": "Item 1.1, Response",
+            "table_context": null
+          }
+        ],
+        "intent": "clarify",
+        "issue": "The response clarifies pricing but does not identify an explicit add, update, or removal.",
+        "previous_value": null,
+        "proposed_value": "The City of Iqaluit is requesting that proponents provide all necessary costs for the “regular minimum cleaning visits” included in the Scope of Work (Section 5.2) with the hourly rate.",
+        "section_hint": "Scope of Work, Section 5.2; item 1.1",
+        "target_description": "Hourly rate for regular minimum cleaning visits",
+        "target_quote": "“regular minimum cleaning visits”"
+      },
+      {
+        "category": "financial_requirement",
+        "evidence": [
+          {
+            "page_number": 1,
+            "quote": "The City is requesting that proponents provide a per unit rate or additional hours to the hour rate as-and-when cleaning requirements, including any additional costs for consumables.",
+            "section_hint": "Item 1.1, Response",
+            "table_context": null
+          }
+        ],
+        "intent": "clarify",
+        "issue": "The response clarifies pricing but does not identify an explicit add, update, or removal.",
+        "previous_value": null,
+        "proposed_value": "The City is requesting that proponents provide a per unit rate or additional hours to the hour rate as-and-when cleaning requirements, including any additional costs for consumables.",
+        "section_hint": "Item 1.1",
+        "target_description": "Rates and consumable costs for as-and-when cleaning requirements",
+        "target_quote": "as-and-when cleaning requirements"
+      },
+      {
+        "category": "submission_instruction",
+        "evidence": [
+          {
+            "page_number": 1,
+            "quote": "The proponent shall clearly indicate in its proposal whether the hourly rate will extend to additional hours within the as-and-when rates.",
+            "section_hint": "Item 1.1, Response",
+            "table_context": null
+          }
+        ],
+        "intent": "clarify",
+        "issue": "The response addresses the bidder's pricing question but does not identify an explicit add or update to an existing submission instruction.",
+        "previous_value": null,
+        "proposed_value": "The proponent shall clearly indicate in its proposal whether the hourly rate will extend to additional hours within the as-and-when rates.",
+        "section_hint": "Item 1.1",
+        "target_description": "Proposal indication concerning additional hours within as-and-when rates",
+        "target_quote": null
+      }
+    ]
+  },
+  "prompt_version": "procurement-extraction-v4",
+  "provider_metadata": {
+    "actual_model": "gpt-6.1-terra",
+    "cached_input_tokens": 1377,
+    "duration_seconds": 18.71890804101713,
+    "input_size_bytes": 31163,
+    "input_tokens": 3315,
+    "max_input_size_bytes": 26214400,
+    "max_output_tokens": 16384,
+    "outcome": "completed",
+    "output_tokens": 1316,
+    "provider": "openai",
+    "reasoning_tokens": 410,
+    "request_id": null,
+    "request_timeout_seconds": 120.0,
+    "requested_model": "gpt-6.1-terra",
+    "response_id": null,
+    "retry_limit": 0,
+    "total_tokens": 4631
+  },
+  "recorded_at": "2026-12-07T13:54:26.491878+00:00",
+  "source_sha256": "68eba9f591328e8b3688f46178031b83c8d3ffbbad92fa9578327a01cc779afb"
+}

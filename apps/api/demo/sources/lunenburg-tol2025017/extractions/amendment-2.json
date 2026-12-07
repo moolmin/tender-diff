@@ -1,0 +1,84 @@
+{
+  "output": {
+    "document_kind": "amendment",
+    "instructions": [],
+    "proposals": [
+      {
+        "category": "other_requirement",
+        "evidence": [
+          {
+            "page_number": 1,
+            "quote": "Public Works selects the location to be away from water/sewer. Electrical locates will be the responsibility of the contractor.",
+            "section_hint": "Question 1",
+            "table_context": null
+          }
+        ],
+        "intent": "clarify",
+        "issue": "The Q&A clarifies responsibilities but does not identify a specific tender clause being changed.",
+        "previous_value": null,
+        "proposed_value": "Public Works selects the location to be away from water/sewer. Electrical locates will be the responsibility of the contractor.",
+        "section_hint": "Question 1",
+        "target_description": "Responsibility for utility locates",
+        "target_quote": "Is the contractor required to complete utility locates?"
+      },
+      {
+        "category": "other_requirement",
+        "evidence": [
+          {
+            "page_number": 1,
+            "quote": "only restrictions would be the noise bylaw. Work can start at 7am.",
+            "section_hint": "Question 2",
+            "table_context": null
+          }
+        ],
+        "intent": "clarify",
+        "issue": "The Q&A clarifies restrictions and work hours but does not identify a specific tender clause being changed.",
+        "previous_value": null,
+        "proposed_value": "only restrictions would be the noise bylaw. Work can start at 7am.",
+        "section_hint": "Question 2",
+        "target_description": "Access or safety considerations, including work hours",
+        "target_quote": "Are there any access or safety considerations (certain works hours, road closures, machine size limit)"
+      },
+      {
+        "category": "other_requirement",
+        "evidence": [
+          {
+            "page_number": 1,
+            "quote": "Public Works will water.",
+            "section_hint": "Question 3",
+            "table_context": null
+          }
+        ],
+        "intent": "clarify",
+        "issue": "The answer addresses watering but does not specify other post-installation maintenance or identify a specific tender clause being changed.",
+        "previous_value": null,
+        "proposed_value": "Public Works will water.",
+        "section_hint": "Question 3",
+        "target_description": "Post-installation watering and maintenance",
+        "target_quote": "Is post-installation watering/maintenance expected, or does the TOL take over immediately after planting?"
+      }
+    ]
+  },
+  "prompt_version": "procurement-extraction-v4",
+  "provider_metadata": {
+    "actual_model": "gpt-6.1-terra",
+    "cached_input_tokens": 1377,
+    "duration_seconds": 14.998384457954671,
+    "input_size_bytes": 52921,
+    "input_tokens": 1535,
+    "max_input_size_bytes": 26214400,
+    "max_output_tokens": 16384,
+    "outcome": "completed",
+    "output_tokens": 875,
+    "provider": "openai",
+    "reasoning_tokens": 297,
+    "request_id": null,
+    "request_timeout_seconds": 120.0,
+    "requested_model": "gpt-6.1-terra",
+    "response_id": null,
+    "retry_limit": 0,
+    "total_tokens": 2410
+  },
+  "recorded_at": "2026-12-07T13:56:35.029865+00:00",
+  "source_sha256": "44c59ed40b3e4e43f2cd59450ce6803ec4d5a6977b8690509cb4ba696a9eb259"
+}

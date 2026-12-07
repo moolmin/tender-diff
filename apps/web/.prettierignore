@@ -4,3 +4,4 @@ dist-ssr/
 coverage/
 package-lock.json
 src/routeTree.gen.ts
+src/demo/snapshot.json

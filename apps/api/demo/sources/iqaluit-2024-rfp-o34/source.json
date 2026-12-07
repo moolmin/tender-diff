@@ -1,0 +1,45 @@
+{
+  "title": "Janitorial Services (2-Year)",
+  "issuer": "City of Iqaluit",
+  "solicitation_number": "2024-RFP-O34",
+  "official_urls": [
+    "https://iqaluit.ca/business/tenders-proposals",
+    "https://iqaluit.ca/node/225"
+  ],
+  "attribution": "Publicly accessible procurement documents; no redistribution license verified; published at the repository owner's discretion; no affiliation with or endorsement by the issuer",
+  "notes": [
+    "The 2024 RFP states a May 30, 2022 contract start date in Section 1.1; this discrepancy is preserved.",
+    "Closing time is recorded as EST as written by the issuer; its offset is unverified."
+  ],
+  "documents": [
+    {
+      "key": "original",
+      "filename": "original.pdf",
+      "kind": "original",
+      "amendment_order": null,
+      "published_at": "2024-04-17",
+      "official_url": "https://iqaluit.ca/sites/default/files/attachments/2024-rfp-o34_-_janitorial_services_2yr.pdf",
+      "sha256": "bd1bf45a1e3b49c42f35de972d74fa49be8187052e6377f520892077eb94f43b"
+    },
+    {
+      "key": "amendment-1",
+      "filename": "amendment-1.pdf",
+      "kind": "amendment",
+      "amendment_order": 1,
+      "published_at": "2024-04-26",
+      "official_url": "https://iqaluit.ca/sites/default/files/attachments/addendum_1_-_2024-rfp-o34_-_janitorial_services_2yr.pdf",
+      "sha256": "68eba9f591328e8b3688f46178031b83c8d3ffbbad92fa9578327a01cc779afb"
+    },
+    {
+      "key": "amendment-2",
+      "filename": "amendment-2.pdf",
+      "kind": "amendment",
+      "amendment_order": 2,
+      "published_at": "2024-05-03",
+      "official_url": "https://iqaluit.ca/sites/default/files/attachments/addendum_2_-_2024-rfp-o34_-_janitorial_services_2yr.pdf",
+      "sha256": "a7c41e3f05db22e787ff553b236930f0739704fb958650f3ef8e7b4db265c867"
+    }
+  ],
+  "primary": true,
+  "local_source_dir": "2"
+}
