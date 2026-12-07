@@ -1,7 +1,7 @@
 import { formatDate } from '@/lib/format';
 import { createMemoryHistory, createRouter, RouterProvider } from '@tanstack/react-router';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { routeTree } from '@/routeTree.gen';
@@ -67,9 +67,41 @@ function renderApp(path = '/tenders') {
   return { client, router };
 }
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
+});
 
 describe('tender list (F1)', () => {
+  it('shows the demo identity, data-derived entry link, and read-only creation control', async () => {
+    vi.stubEnv('VITE_APP_MODE', 'demo');
+    const { primaryDemoTender } = await import('@/demo/replay');
+    renderApp('/tenders');
+    expect(await screen.findByText('Demo workspace')).toBeInTheDocument();
+    const source = screen.getByRole('link', { name: 'Source code on GitHub' });
+    expect(source).toHaveAttribute('href', 'https://github.com/moolmin/tender-diff');
+    expect(source).toHaveAttribute('target', '_blank');
+    expect(await screen.findByRole('heading', { name: 'Explore TenderDiff' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: `Open ${primaryDemoTender!.title}` })).toHaveAttribute(
+      'href',
+      `/tenders/${primaryDemoTender!.tender_id}`,
+    );
+    expect(screen.getByRole('button', { name: 'New tender' })).toBeDisabled();
+    cleanup();
+    vi.stubEnv('VITE_APP_MODE', 'live');
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json([])));
+    renderApp('/tenders');
+    expect(await screen.findByRole('button', { name: 'New tender' })).toBeEnabled();
+    expect(screen.queryByText('Demo workspace')).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Source code on GitHub' })).not.toBeInTheDocument();
+  });
+
+  it('shows a missing demo tender message instead of a generic error', async () => {
+    vi.stubEnv('VITE_APP_MODE', 'demo');
+    renderApp('/tenders/not-in-snapshot');
+    expect(await screen.findByText('This data is not included in the demo.')).toBeInTheDocument();
+  });
+
   it('updates the browser title for list, tender tabs, and evaluation pages', async () => {
     vi.stubGlobal(
       'fetch',

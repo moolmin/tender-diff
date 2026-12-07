@@ -238,7 +238,7 @@ A read-only demo of the existing workspace that runs from static frontend assets
 
 - [x] Generate a reproducible, provenance-labelled demo snapshot by driving real public RFP sequences through the in-process API against an isolated database (`make demo-snapshot`), with recorded live extraction, disclosed scripted and agent-classified decisions, offline synthetic evaluation runs, and safety and referential-integrity checks
 - [x] Add an explicit read-only demo mode that replays the snapshot without backend requests, rejects mutations, and supports non-root static hosting
-- [ ] Identify the demo workspace in the product and explain restricted operations
+- [x] Identify the demo workspace in the product and explain restricted operations
 - [ ] Validate the demo build in a browser and document demo workflows
 
 ### Phase 10 — Release

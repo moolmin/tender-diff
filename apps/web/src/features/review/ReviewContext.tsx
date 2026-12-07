@@ -2,6 +2,7 @@ import { ConflictStatus } from './presentation';
 import type { useCoverage, useIssues } from './api';
 import type { ConflictRecord } from './types';
 import { snapshotPaths } from './utils';
+import { apiErrorMessage } from '@/lib/api/client';
 
 export function ReviewContext({
   baselineConflicts,
@@ -34,7 +35,7 @@ export function ReviewContext({
         <h2 className="font-semibold">Unresolved review issues</h2>
         {issues.isError ? (
           <p role="alert" className="text-sm">
-            Review issues could not be loaded.
+            {apiErrorMessage(issues.error, 'Review issues could not be loaded.')}
           </p>
         ) : (issues.data ?? []).length === 0 ? (
           <p className="text-sm text-muted-foreground">No unresolved review issues recorded</p>
@@ -59,7 +60,7 @@ export function ReviewContext({
         <h2 className="font-semibold">Document coverage</h2>
         {coverage.isError ? (
           <p role="alert" className="text-sm">
-            Coverage could not be loaded.
+            {apiErrorMessage(coverage.error, 'Coverage could not be loaded.')}
           </p>
         ) : (
           <ul className="space-y-1.5 text-sm">

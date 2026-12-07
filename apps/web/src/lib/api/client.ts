@@ -10,6 +10,12 @@ export class ApiError extends Error {
   }
 }
 
+export function apiErrorMessage(error: unknown, fallback: string): string {
+  return error instanceof ApiError && error.code === 'demo_snapshot_missing'
+    ? error.message
+    : fallback;
+}
+
 export async function apiFetchWithStatus<T>(
   path: string,
   init: RequestInit = {},

@@ -1,4 +1,5 @@
 import { Checkbox } from '@/components/ui/checkbox';
+import { isDemoMode } from '@/components/demo/DemoRestricted';
 import type { AmendmentApplication, AmendmentBlockers } from './types';
 
 export function BlockingDecisions({
@@ -46,7 +47,7 @@ export function BlockingDecisions({
           )}
         </article>
       ))}
-      {application?.status !== 'applied' && (
+      {!isDemoMode() && application?.status !== 'applied' && (
         <label className="flex items-start gap-2">
           <Checkbox
             aria-label={`Supersede these ${ids.length} decisions for this application only; history is kept`}

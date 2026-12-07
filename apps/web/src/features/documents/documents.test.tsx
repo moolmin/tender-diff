@@ -220,9 +220,20 @@ async function pickPublishedDay(user: ReturnType<typeof userEvent.setup>, day: n
   await user.click(button!);
 }
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
+});
 
 describe('Documents workspace', () => {
+  it('shows registration as read-only in demo mode on the Documents screen', async () => {
+    vi.stubEnv('VITE_APP_MODE', 'demo');
+    const { primaryDemoTender } = await import('@/demo/replay');
+    renderApp(`/tenders/${primaryDemoTender!.tender_id}/documents`);
+    expect(await screen.findByRole('heading', { name: 'Source documents' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Register document' })).toBeDisabled();
+  });
+
   it('loads document pages and marks a full page incomplete', async () => {
     const first = Array.from({ length: 100 }, (_, index) =>
       document(`doc-${index}`, { filename: `source-${index}.pdf` }),

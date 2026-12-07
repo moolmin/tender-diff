@@ -7,6 +7,7 @@ import { cn } from '@/lib/utils';
 import { Skeleton } from '@/components/ui/skeleton';
 import { documentContentUrl } from '@/features/documents/api';
 import { getEvidence, getEvidenceExcerpts, getSourceDocument } from './api';
+import { apiErrorMessage } from '@/lib/api/client';
 
 const unknown = (x: string | number | null) => (x === null ? 'unknown' : String(x));
 
@@ -59,7 +60,7 @@ export function PersistedEvidence({
   if (evidence.isError)
     return (
       <div role="alert" className="space-y-2">
-        <p>Evidence unavailable: {evidence.error.message}</p>
+        <p>Evidence unavailable: {apiErrorMessage(evidence.error, evidence.error.message)}</p>
         <Button variant="outline" size="sm" onClick={() => void evidence.refetch()}>
           Retry
         </Button>
@@ -132,7 +133,7 @@ export function PersistedEvidence({
                               </span>
                             ) : doc?.isError ? (
                               <span className="text-muted-foreground">
-                                Document details are unavailable.
+                                {apiErrorMessage(doc.error, 'Document details are unavailable.')}
                               </span>
                             ) : (
                               doc?.data && (

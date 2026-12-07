@@ -1,9 +1,21 @@
 import { describe, expect, it, vi } from 'vitest';
-import { apiFetch, apiFetchWithStatus, ApiError } from './client';
+import { apiErrorMessage, apiFetch, apiFetchWithStatus, ApiError } from './client';
 import { createQueryClient } from './query-client';
 import { getTender } from '@/features/tenders/api';
 
 describe('apiFetch', () => {
+  it('surfaces missing demo snapshot data while preserving live fallback copy', () => {
+    expect(
+      apiErrorMessage(
+        new ApiError(404, 'demo_snapshot_missing', 'This data is not included in the demo.'),
+        'Current results could not be loaded.',
+      ),
+    ).toBe('This data is not included in the demo.');
+    expect(apiErrorMessage(new Error('offline'), 'Current results could not be loaded.')).toBe(
+      'Current results could not be loaded.',
+    );
+  });
+
   it('encodes tender IDs as one path segment', async () => {
     const fetchMock = vi.fn().mockResolvedValue(Response.json({}));
     vi.stubGlobal('fetch', fetchMock);

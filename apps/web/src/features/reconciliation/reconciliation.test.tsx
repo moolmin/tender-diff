@@ -435,7 +435,21 @@ describe('amendment reconciliation', () => {
     ).toBeGreaterThan(1);
   });
 
-  afterEach(() => window.sessionStorage.clear());
+  afterEach(() => {
+    window.sessionStorage.clear();
+    vi.unstubAllEnvs();
+  });
+  it('shows amendment apply as disabled in demo on the reconciliation screen', async () => {
+    vi.stubEnv('VITE_APP_MODE', 'demo');
+    const { TooltipProvider } = await import('@/components/ui/tooltip');
+    harness(
+      <TooltipProvider>
+        <DecisionForm tenderId={tender} execution={execution()} />
+      </TooltipProvider>,
+    );
+    expect(await screen.findByRole('button', { name: 'Apply amendment' })).toBeDisabled();
+  });
+
   it('R1 renders reconciliation only for amendment proposal executions and keeps the original form', async () => {
     apiFetchMock(() =>
       json({

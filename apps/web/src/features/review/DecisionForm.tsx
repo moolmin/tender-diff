@@ -15,6 +15,7 @@ import { verificationKeys } from '@/features/verification/api';
 import { recordDecision, reviewKeys } from './api';
 import { AmendmentReconciliation } from '@/features/reconciliation/AmendmentReconciliation';
 import { isAcceptEligible } from './utils';
+import { DemoRestrictedButton, isDemoMode } from '@/components/demo/DemoRestricted';
 
 export function DecisionForm({
   tenderId,
@@ -104,6 +105,13 @@ export function DecisionForm({
     );
   if (execution.verification.inputs.document_kind !== 'original')
     return <p>Amendment decisions are recorded during amendment reconciliation.</p>;
+  if (isDemoMode())
+    return (
+      <section className="space-y-3 border-t pt-4">
+        <h3 className="font-medium">Record review decision</h3>
+        <DemoRestrictedButton size="sm">Record decision</DemoRestrictedButton>
+      </section>
+    );
   return (
     <form
       className="space-y-3 border-t pt-4"

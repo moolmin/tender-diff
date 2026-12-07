@@ -1,7 +1,8 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
 import { useEffect, useRef, useState } from 'react';
-import { Button } from '@/components/ui/button';
+import { DemoRestrictedButton, isDemoMode } from '@/components/demo/DemoRestricted';
+import { apiErrorMessage } from '@/lib/api/client';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { decideConflict, reviewKeys, useConflicts, useTenderState } from '@/features/review/api';
@@ -545,7 +546,12 @@ export function AmendmentReconciliation({
         <p role="status">Checking whether this proposal has already been applied…</p>
       )}
       {applicationQuery.isError && (
-        <p role="alert">Application status is unavailable. Preview is unavailable.</p>
+        <p role="alert">
+          {apiErrorMessage(
+            applicationQuery.error,
+            'Application status is unavailable. Preview is unavailable.',
+          )}
+        </p>
       )}
       {application?.status === 'ambiguous' && (
         <p role="alert">Application identity is ambiguous. Preview is unavailable.</p>
@@ -610,12 +616,14 @@ export function AmendmentReconciliation({
         (stateQuery.error instanceof ApiError && stateQuery.error.code === 'baseline_missing' ? (
           <p>A baseline is required before an amendment can be applied.</p>
         ) : (
-          <p role="alert">Prior state could not be loaded.</p>
+          <p role="alert">
+            {apiErrorMessage(stateQuery.error, 'Prior state could not be loaded.')}
+          </p>
         ))}
       {proposal && !unresolved && intent && !['add', 'update', 'remove'].includes(intent) && (
         <p>This proposal intent cannot be applied through amendment reconciliation.</p>
       )}
-      {!applicationComplete && proposal && unresolved && (
+      {!isDemoMode() && !applicationComplete && proposal && unresolved && (
         <fieldset className="space-y-2">
           <legend className="font-medium">How does this amendment change the tender?</legend>
           <p className="text-sm text-muted-foreground">
@@ -671,7 +679,7 @@ export function AmendmentReconciliation({
           }}
         />
       )}
-      {!applicationComplete && intent === 'add' && (
+      {!isDemoMode() && !applicationComplete && intent === 'add' && (
         <div className="space-y-1">
           <Label htmlFor={`addition-name-${execution.id}`}>Approved requirement name</Label>
           <Input
@@ -685,7 +693,7 @@ export function AmendmentReconciliation({
           />
         </div>
       )}
-      {!applicationComplete && ['add', 'update'].includes(intent ?? '') && (
+      {!isDemoMode() && !applicationComplete && ['add', 'update'].includes(intent ?? '') && (
         <CategorySelect
           executionId={execution.id}
           categoryChoice={categoryChoice}
@@ -696,27 +704,35 @@ export function AmendmentReconciliation({
           }}
         />
       )}
-      {!applicationComplete && proposal && ['add', 'update', 'remove'].includes(intent ?? '') && (
-        <div className="space-y-1">
-          <Label htmlFor={`amendment-rationale-${execution.id}`}>Rationale</Label>
-          <textarea
-            id={`amendment-rationale-${execution.id}`}
-            className="min-h-20 w-full rounded-md border bg-card p-2"
-            value={rationale}
-            disabled={outcomePending || applicationComplete || !applicationAllowsAction}
-            onChange={(event) => {
-              setRationale(event.target.value);
-              discardPreview();
-            }}
-          />
-        </div>
-      )}
+      {!isDemoMode() &&
+        !applicationComplete &&
+        proposal &&
+        ['add', 'update', 'remove'].includes(intent ?? '') && (
+          <div className="space-y-1">
+            <Label htmlFor={`amendment-rationale-${execution.id}`}>Rationale</Label>
+            <textarea
+              id={`amendment-rationale-${execution.id}`}
+              className="min-h-20 w-full rounded-md border bg-card p-2"
+              value={rationale}
+              disabled={outcomePending || applicationComplete || !applicationAllowsAction}
+              onChange={(event) => {
+                setRationale(event.target.value);
+                discardPreview();
+              }}
+            />
+          </div>
+        )}
       {docsQuery.isPending && <p role="status">Loading all source documents…</p>}
       {docsQuery.isError && (
-        <p role="alert">All source documents could not be loaded; preview is unavailable.</p>
+        <p role="alert">
+          {apiErrorMessage(
+            docsQuery.error,
+            'All source documents could not be loaded; preview is unavailable.',
+          )}
+        </p>
       )}
       {!applicationComplete && (
-        <Button
+        <DemoRestrictedButton
           type="button"
           disabled={
             outcomePending ||
@@ -737,7 +753,10 @@ export function AmendmentReconciliation({
           }}
         >
           {previewMutation.isPending ? 'Previewing…' : 'Preview amendment'}
-        </Button>
+        </DemoRestrictedButton>
+      )}
+      {isDemoMode() && !applicationComplete && !preview && (
+        <DemoRestrictedButton type="button">Apply amendment</DemoRestrictedButton>
       )}
       {previewMutation.isError && (
         <p role="alert">
@@ -773,7 +792,7 @@ export function AmendmentReconciliation({
         <AmendmentConflicts
           conflicts={(conflictsQuery.data ?? []).filter((item) => conflictIds.includes(item.id))}
           loading={conflictsQuery.isPending}
-          error={conflictsQuery.isError}
+          error={conflictsQuery.error}
           singleOperation={conflictOperationCount === 1}
           onSave={saveConflict}
         />

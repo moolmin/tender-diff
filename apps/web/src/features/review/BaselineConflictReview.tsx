@@ -1,5 +1,6 @@
 import type { MouseEvent } from 'react';
 import { Button } from '@/components/ui/button';
+import { DemoRestrictedButton, isDemoMode } from '@/components/demo/DemoRestricted';
 import type { ExtractionArtifact, ExtractionRunResponse } from '@/features/documents/types';
 import type { VerificationExecution } from '@/features/verification/types';
 import { ConflictStatus } from './presentation';
@@ -99,106 +100,123 @@ export function BaselineConflictReview({
                 </div>
               );
             })}
-            <fieldset
-              className="space-y-2"
-              disabled={locked || conflictPending.includes(conflict.identity)}
-            >
-              <legend>Conflict decision</legend>
-              {['accept', 'reject', 'defer'].map((action) => (
-                <label key={action} className="mr-3">
-                  <input
-                    type="radio"
-                    name={`conflict-${conflict.identity}`}
-                    checked={draft.action === action}
-                    onChange={() =>
-                      setConflictDrafts((old) => ({
-                        ...old,
-                        [conflict.identity]: { ...draft, action },
-                      }))
-                    }
-                  />{' '}
-                  {action}
-                </label>
-              ))}
-              {draft.action === 'accept' &&
-                conflict.inputs.map((input) => {
-                  const sourceExecution = executions.find(
-                    (item) => item.id === input.verification_id,
-                  );
-                  const clueMatches =
-                    !!artifact && !!sourceExecution && artifactMatches(sourceExecution, run);
-                  const name = clueMatches ? candidateName(artifact!, input.candidate) : undefined;
-                  const value = clueMatches
-                    ? candidateValue(artifact!, input.candidate)
-                    : undefined;
-                  const candidatePath = `${input.candidate.collection}[${input.candidate.candidate_index}].evidence[${input.candidate.evidence_index ?? 'no evidence index'}]`;
-                  return (
-                    <label key={input.input_id} className="block rounded-md border bg-card p-2">
+            {isDemoMode() ? (
+              <div className="rounded-md border border-dashed p-3 text-sm text-muted-foreground">
+                Conflict decision fields are unavailable in the demo.
+                <DemoRestrictedButton className="mt-2" size="sm" variant="outline">
+                  Record conflict decision
+                </DemoRestrictedButton>
+              </div>
+            ) : (
+              <>
+                <fieldset
+                  className="space-y-2"
+                  disabled={locked || conflictPending.includes(conflict.identity)}
+                >
+                  <legend>Conflict decision</legend>
+                  {['accept', 'reject', 'defer'].map((action) => (
+                    <label key={action} className="mr-3">
                       <input
                         type="radio"
-                        name={`winner-${conflict.identity}`}
-                        checked={draft.input === input.input_id}
-                        aria-label={`Accept ${candidatePath}; verification ${input.verification_id}${name ? `; ${name}` : ''}${value !== undefined ? `; Extracted candidate value (unverified): ${value}` : ''}`}
+                        name={`conflict-${conflict.identity}`}
+                        checked={draft.action === action}
                         onChange={() =>
                           setConflictDrafts((old) => ({
                             ...old,
-                            [conflict.identity]: { ...draft, input: input.input_id },
+                            [conflict.identity]: { ...draft, action },
                           }))
                         }
                       />{' '}
-                      Accept {candidatePath} · Verification ID: {input.verification_id}
-                      {name && <> · {name}</>}
-                      {value !== undefined && (
-                        <> · Extracted candidate value (unverified): {value}</>
-                      )}{' '}
-                      <span className="text-muted-foreground">Input ID: {input.input_id}</span>
+                      {action}
                     </label>
-                  );
-                })}
-            </fieldset>
-            <label>
-              Rationale
-              <textarea
-                className="block min-h-16 w-full rounded-md border bg-card p-2"
-                value={draft.rationale}
-                disabled={locked || conflictPending.includes(conflict.identity)}
-                onChange={(event) =>
-                  setConflictDrafts((old) => ({
-                    ...old,
-                    [conflict.identity]: { ...draft, rationale: event.target.value },
-                  }))
-                }
-              />
-            </label>
-            <Button
-              disabled={
-                conflictPending.includes(conflict.identity) ||
-                !draft.action ||
-                !draft.rationale.trim() ||
-                (draft.action === 'accept' && !draft.input)
-              }
-              onClick={() => void saveConflict(conflict.identity)}
-            >
-              {conflictPayloads[conflict.identity]
-                ? 'Retry conflict decision'
-                : 'Record conflict decision'}
-            </Button>
-            {locked && !conflictPending.includes(conflict.identity) && (
-              <Button variant="outline" onClick={() => discardConflict(conflict.identity)}>
-                Discard and edit
-              </Button>
-            )}
-            {conflictMessages[conflict.identity] && (
-              <p role={conflictMessageKinds[conflict.identity] === 'success' ? 'status' : 'alert'}>
-                {conflictMessages[conflict.identity]}
-              </p>
+                  ))}
+                  {draft.action === 'accept' &&
+                    conflict.inputs.map((input) => {
+                      const sourceExecution = executions.find(
+                        (item) => item.id === input.verification_id,
+                      );
+                      const clueMatches =
+                        !!artifact && !!sourceExecution && artifactMatches(sourceExecution, run);
+                      const name = clueMatches
+                        ? candidateName(artifact!, input.candidate)
+                        : undefined;
+                      const value = clueMatches
+                        ? candidateValue(artifact!, input.candidate)
+                        : undefined;
+                      const candidatePath = `${input.candidate.collection}[${input.candidate.candidate_index}].evidence[${input.candidate.evidence_index ?? 'no evidence index'}]`;
+                      return (
+                        <label key={input.input_id} className="block rounded-md border bg-card p-2">
+                          <input
+                            type="radio"
+                            name={`winner-${conflict.identity}`}
+                            checked={draft.input === input.input_id}
+                            aria-label={`Accept ${candidatePath}; verification ${input.verification_id}${name ? `; ${name}` : ''}${value !== undefined ? `; Extracted candidate value (unverified): ${value}` : ''}`}
+                            onChange={() =>
+                              setConflictDrafts((old) => ({
+                                ...old,
+                                [conflict.identity]: { ...draft, input: input.input_id },
+                              }))
+                            }
+                          />{' '}
+                          Accept {candidatePath} · Verification ID: {input.verification_id}
+                          {name && <> · {name}</>}
+                          {value !== undefined && (
+                            <> · Extracted candidate value (unverified): {value}</>
+                          )}{' '}
+                          <span className="text-muted-foreground">Input ID: {input.input_id}</span>
+                        </label>
+                      );
+                    })}
+                </fieldset>
+                <label>
+                  Rationale
+                  <textarea
+                    className="block min-h-16 w-full rounded-md border bg-card p-2"
+                    value={draft.rationale}
+                    disabled={locked || conflictPending.includes(conflict.identity)}
+                    onChange={(event) =>
+                      setConflictDrafts((old) => ({
+                        ...old,
+                        [conflict.identity]: { ...draft, rationale: event.target.value },
+                      }))
+                    }
+                  />
+                </label>
+                <Button
+                  disabled={
+                    conflictPending.includes(conflict.identity) ||
+                    !draft.action ||
+                    !draft.rationale.trim() ||
+                    (draft.action === 'accept' && !draft.input)
+                  }
+                  onClick={() => void saveConflict(conflict.identity)}
+                >
+                  {conflictPayloads[conflict.identity]
+                    ? 'Retry conflict decision'
+                    : 'Record conflict decision'}
+                </Button>
+                {locked && !conflictPending.includes(conflict.identity) && (
+                  <Button variant="outline" onClick={() => discardConflict(conflict.identity)}>
+                    Discard and edit
+                  </Button>
+                )}
+                {conflictMessages[conflict.identity] && (
+                  <p
+                    role={
+                      conflictMessageKinds[conflict.identity] === 'success' ? 'status' : 'alert'
+                    }
+                  >
+                    {conflictMessages[conflict.identity]}
+                  </p>
+                )}
+              </>
             )}
           </article>
         );
       })}
-      <Button disabled={retryDisabled} onClick={onRetry}>
+      <DemoRestrictedButton disabled={retryDisabled} onClick={onRetry}>
         Retry baseline with reviewed conflicts
-      </Button>
+      </DemoRestrictedButton>
       <p className="text-sm">
         Retry establishes the baseline only if every listed conflict has an accepted input. If one
         was rejected or deferred, the server refuses the retry; change the baseline selection to

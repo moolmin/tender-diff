@@ -2,6 +2,8 @@ import snapshot from './snapshot.json';
 import { ApiError } from '@/lib/api/client';
 import { setDemoDocumentUrls } from '@/lib/demo-document-url';
 
+export const primaryDemoTender = snapshot.provenance.tenders.find((tender) => tender.primary);
+
 // Source links need file URLs; browsers block navigation to inlined data URLs.
 const assets = import.meta.glob('./documents/*.pdf', {
   query: '?url&no-inline',

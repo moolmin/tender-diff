@@ -33,16 +33,24 @@ export function EvaluationCasePage({
     return (
       <section className="py-14 text-center">
         <h1 className="text-lg font-semibold">
-          {query.error instanceof ApiError && query.error.status === 404
+          {query.error instanceof ApiError &&
+          query.error.status === 404 &&
+          query.error.code !== 'demo_snapshot_missing'
             ? 'Case not found'
             : 'Case could not be loaded'}
         </h1>
         <p className="mt-2 text-sm text-muted-foreground">
-          {query.error instanceof ApiError && query.error.status === 404
+          {query.error instanceof ApiError &&
+          query.error.status === 404 &&
+          query.error.code !== 'demo_snapshot_missing'
             ? 'This case does not exist in the selected run.'
             : query.error.message}
         </p>
-        {!(query.error instanceof ApiError && query.error.status === 404) && (
+        {!(
+          query.error instanceof ApiError &&
+          query.error.status === 404 &&
+          query.error.code !== 'demo_snapshot_missing'
+        ) && (
           <Button variant="outline" className="mt-3" onClick={() => void query.refetch()}>
             Retry
           </Button>

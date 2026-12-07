@@ -2,7 +2,8 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from '@tanstack/react-router';
 import { useState } from 'react';
 import { FileText, Upload } from 'lucide-react';
-import { ApiError } from '@/lib/api/client';
+import { ApiError, apiErrorMessage } from '@/lib/api/client';
+import { DemoRestrictedButton, isDemoMode } from '@/components/demo/DemoRestricted';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogTrigger } from '@/components/ui/dialog';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -116,36 +117,43 @@ export function DocumentsWorkspace({
           title="Source documents"
           meta={items.length > 0 ? `${items.length} in recorded order` : undefined}
           actions={
-            <Dialog
-              open={registerOpen}
-              onOpenChange={(next) => {
-                if (next) {
-                  setNotice('');
-                  setRegisterOpen(true);
-                } else if (!upload.isPending) {
-                  upload.reset();
-                  setRegisterOpen(false);
-                }
-              }}
-            >
-              <DialogTrigger asChild>
-                <Button size="sm">
-                  <Upload aria-hidden="true" className="size-4" />
-                  Register document
-                </Button>
-              </DialogTrigger>
-              <DialogContent className="max-w-lg overflow-hidden p-0">
-                <RegisterDocumentForm
-                  busy={workspaceBusy}
-                  pending={upload.isPending}
-                  error={upload.error}
-                  onSubmit={(values) => {
+            isDemoMode() ? (
+              <DemoRestrictedButton size="sm">
+                <Upload aria-hidden="true" className="size-4" />
+                Register document
+              </DemoRestrictedButton>
+            ) : (
+              <Dialog
+                open={registerOpen}
+                onOpenChange={(next) => {
+                  if (next) {
                     setNotice('');
-                    upload.mutate(values);
-                  }}
-                />
-              </DialogContent>
-            </Dialog>
+                    setRegisterOpen(true);
+                  } else if (!upload.isPending) {
+                    upload.reset();
+                    setRegisterOpen(false);
+                  }
+                }}
+              >
+                <DialogTrigger asChild>
+                  <Button size="sm">
+                    <Upload aria-hidden="true" className="size-4" />
+                    Register document
+                  </Button>
+                </DialogTrigger>
+                <DialogContent className="max-w-lg overflow-hidden p-0">
+                  <RegisterDocumentForm
+                    busy={workspaceBusy}
+                    pending={upload.isPending}
+                    error={upload.error}
+                    onSubmit={(values) => {
+                      setNotice('');
+                      upload.mutate(values);
+                    }}
+                  />
+                </DialogContent>
+              </Dialog>
+            )
           }
         />
         {notice && (
@@ -334,7 +342,10 @@ function LatestOutcome({
 }) {
   const { query, latest } = useRuns(documentId);
   if (query.isPending) return <Skeleton className="h-4 w-16" />;
-  if (query.isError) return <span className="text-muted-foreground">Unavailable</span>;
+  if (query.isError)
+    return (
+      <span className="text-muted-foreground">{apiErrorMessage(query.error, 'Unavailable')}</span>
+    );
   // ponytail: the oldest-first parse list only knows its latest run once fully loaded.
   if (query.hasNextPage) return <span className="text-muted-foreground">See history</span>;
   if (!latest) return <span className="text-muted-foreground">Not run</span>;

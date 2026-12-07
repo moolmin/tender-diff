@@ -10,6 +10,7 @@ import {
   DialogTrigger,
 } from '@/components/ui/dialog';
 import { ApiError } from '@/lib/api/client';
+import { DemoRestrictedButton, isDemoMode } from '@/components/demo/DemoRestricted';
 import type { VerificationExecution, VerificationResultItem } from '@/features/verification/types';
 import { getEffectiveDecision, recordDecision } from './api';
 import { isAcceptEligible } from './utils';
@@ -76,6 +77,13 @@ export function BulkAcceptDialog({
   const [progress, setProgress] = useState<{ done: number; total: number }>();
   const lock = useRef(false);
   const chosen = groups.filter((group) => !excluded.has(group.key));
+
+  if (isDemoMode())
+    return (
+      <DemoRestrictedButton size="sm" variant="outline" disabled={disabled || !groups.length}>
+        Accept {groups.length} eligible {groups.length === 1 ? 'candidate' : 'candidates'}…
+      </DemoRestrictedButton>
+    );
 
   async function submit() {
     if (lock.current) return;

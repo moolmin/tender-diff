@@ -9,6 +9,7 @@ import {
   Download,
 } from 'lucide-react';
 import { Button, buttonVariants } from '@/components/ui/button';
+import { DemoRestrictedButton, isDemoMode } from '@/components/demo/DemoRestricted';
 import { PageHeader } from '@/components/layout/PageHeader';
 import {
   Select,
@@ -19,7 +20,7 @@ import {
 } from '@/components/ui/select';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
-import { CopyButton, EmptyState, Identifier } from '@/components/workspace';
+import { CopyButton, EmptyState, Identifier, Note } from '@/components/workspace';
 import { formatDate } from '@/lib/format';
 import { ApiError } from '@/lib/api/client';
 import { cn } from '@/lib/utils';
@@ -121,63 +122,68 @@ export function EvaluationsModePage({ mode }: { mode: Mode }) {
         title="Evaluations"
         description="Extraction Strategy compares extraction methods. End-to-End Comparison evaluates resulting tender state and decisions. Experiment runs are produced by the evaluation CLI and inspected here."
         actions={
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <span
-                tabIndex={!selected || import.meta.env.VITE_APP_MODE === 'demo' ? 0 : undefined}
-              >
-                {exportUrl && import.meta.env.VITE_APP_MODE !== 'demo' ? (
-                  <a
-                    href={exportUrl}
-                    aria-disabled={exporting}
-                    className={buttonVariants({ variant: 'outline', size: 'sm' })}
-                    onClick={(event) => {
-                      event.preventDefault();
-                      if (exporting) return;
-                      setExportError(false);
-                      setExporting(true);
-                      void fetch(exportUrl)
-                        .then(async (response) => {
-                          if (!response.ok) throw new Error('Export failed');
-                          const blob = await response.blob();
-                          const disposition = response.headers.get('Content-Disposition');
-                          const filename =
-                            disposition
-                              ?.match(/filename\*?=(?:UTF-8''|"?)([^";]+)/i)?.[1]
-                              ?.replaceAll('"', '')
-                              .trim() || `evaluation-${selected}.json`;
-                          const url = URL.createObjectURL(blob);
-                          const link = document.createElement('a');
-                          link.href = url;
-                          link.download = decodeURIComponent(filename);
-                          link.click();
-                          URL.revokeObjectURL(url);
-                        })
-                        .catch(() => setExportError(true))
-                        .finally(() => setExporting(false));
-                    }}
-                  >
-                    <Download aria-hidden="true" className="size-4" />
-                    Export run
-                  </a>
-                ) : (
-                  <Button variant="outline" size="sm" disabled>
-                    <Download aria-hidden="true" className="size-4" />
-                    Export run
-                  </Button>
-                )}
-              </span>
-            </TooltipTrigger>
-            {(!selected || import.meta.env.VITE_APP_MODE === 'demo') && (
-              <TooltipContent>
-                {import.meta.env.VITE_APP_MODE === 'demo'
-                  ? 'Available when running TenderDiff with its backend.'
-                  : 'Select a run to export.'}
-              </TooltipContent>
-            )}
-          </Tooltip>
+          isDemoMode() ? (
+            <DemoRestrictedButton variant="outline" size="sm">
+              <Download aria-hidden="true" className="size-4" />
+              Export run
+            </DemoRestrictedButton>
+          ) : (
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <span tabIndex={!selected ? 0 : undefined}>
+                  {exportUrl ? (
+                    <a
+                      href={exportUrl}
+                      aria-disabled={exporting}
+                      className={buttonVariants({ variant: 'outline', size: 'sm' })}
+                      onClick={(event) => {
+                        event.preventDefault();
+                        if (exporting) return;
+                        setExportError(false);
+                        setExporting(true);
+                        void fetch(exportUrl)
+                          .then(async (response) => {
+                            if (!response.ok) throw new Error('Export failed');
+                            const blob = await response.blob();
+                            const disposition = response.headers.get('Content-Disposition');
+                            const filename =
+                              disposition
+                                ?.match(/filename\*?=(?:UTF-8''|"?)([^";]+)/i)?.[1]
+                                ?.replaceAll('"', '')
+                                .trim() || `evaluation-${selected}.json`;
+                            const url = URL.createObjectURL(blob);
+                            const link = document.createElement('a');
+                            link.href = url;
+                            link.download = decodeURIComponent(filename);
+                            link.click();
+                            URL.revokeObjectURL(url);
+                          })
+                          .catch(() => setExportError(true))
+                          .finally(() => setExporting(false));
+                      }}
+                    >
+                      <Download aria-hidden="true" className="size-4" />
+                      Export run
+                    </a>
+                  ) : (
+                    <Button variant="outline" size="sm" disabled>
+                      <Download aria-hidden="true" className="size-4" />
+                      Export run
+                    </Button>
+                  )}
+                </span>
+              </TooltipTrigger>
+              {!selected && <TooltipContent>Select a run to export.</TooltipContent>}
+            </Tooltip>
+          )
         }
       />
+      {isDemoMode() && (
+        <Note className="-mt-4 mb-4">
+          Empirical evaluation pending. Existing scripted synthetic runs validate the evaluation
+          machinery and establish no comparative advantage.
+        </Note>
+      )}
       {exportError && (
         <p role="alert" className="-mt-4 mb-4 text-sm text-destructive">
           Run export failed. Try again.
@@ -222,7 +228,11 @@ export function EvaluationsModePage({ mode }: { mode: Mode }) {
         </div>
       ) : runs.isError ? (
         <section role="alert" className="py-12 text-center">
-          <p>Evaluation runs could not be loaded.</p>
+          <p>
+            {runs.error instanceof ApiError && runs.error.code === 'demo_snapshot_missing'
+              ? runs.error.message
+              : 'Evaluation runs could not be loaded.'}
+          </p>
           <Button variant="outline" className="mt-3" onClick={() => void runs.refetch()}>
             Retry
           </Button>
@@ -284,7 +294,10 @@ export function EvaluationsModePage({ mode }: { mode: Mode }) {
                   : 'Run could not be loaded'}
               </h2>
               <p className="mt-1 text-sm text-muted-foreground">
-                The selected experiment run could not be loaded.
+                {runQuery.error instanceof ApiError &&
+                runQuery.error.code === 'demo_snapshot_missing'
+                  ? runQuery.error.message
+                  : 'The selected experiment run could not be loaded.'}
               </p>
               {runQuery.error instanceof ApiError && runQuery.error.status === 404 ? (
                 <Link

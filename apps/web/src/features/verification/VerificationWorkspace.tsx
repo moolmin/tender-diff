@@ -378,6 +378,7 @@ export function VerificationWorkspace({ tenderId, search }: { tenderId: string; 
           historyRows={historyRows}
           clueFor={clueFor}
           resultsPagingFailed={results.isFetchNextPageError}
+          resultsPagingError={results.error}
           onRetryResults={() => void results.fetchNextPage()}
           onInspect={inspectExecution}
         />
