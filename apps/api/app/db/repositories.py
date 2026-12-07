@@ -1664,6 +1664,47 @@ class VerificationExecutionRepository:
         )
         return tuple(self._domain(row) for row in self.session.scalars(query))
 
+    def list_for_scope(
+        self,
+        tender_id: UUID,
+        source_document_id: UUID,
+        extraction_run_id: UUID,
+        extraction_artifact_sha256: str,
+        parse_run_id: UUID,
+        parse_artifact_sha256: str,
+    ) -> tuple[PersistedVerificationExecution, ...]:
+        # Full history is bounded to one tender/document/extraction/parse identity.
+        query = (
+            select(VerificationExecutionRecord)
+            .where(
+                VerificationExecutionRecord.tender_id == tender_id,
+                VerificationExecutionRecord.source_document_id == source_document_id,
+                VerificationExecutionRecord.extraction_run_id == extraction_run_id,
+                VerificationExecutionRecord.extraction_artifact_sha256
+                == extraction_artifact_sha256,
+                VerificationExecutionRecord.parse_run_id == parse_run_id,
+                VerificationExecutionRecord.parse_artifact_sha256 == parse_artifact_sha256,
+            )
+            .order_by(
+                VerificationExecutionRecord.record_sequence.nulls_first(),
+                VerificationExecutionRecord.id,
+            )
+        )
+        return tuple(self._domain(row) for row in self.session.scalars(query))
+
+    def decision_counts(self, execution_ids: tuple[UUID, ...]) -> dict[UUID, int]:
+        if not execution_ids:
+            return {}
+        rows = self.session.execute(
+            select(
+                ReviewDecisionRecord.verification_execution_id,
+                func.count(ReviewDecisionRecord.id),
+            )
+            .where(ReviewDecisionRecord.verification_execution_id.in_(execution_ids))
+            .group_by(ReviewDecisionRecord.verification_execution_id)
+        )
+        return {execution_id: count for execution_id, count in rows}
+
     def _domain(self, row: VerificationExecutionRecord) -> PersistedVerificationExecution:
         from app.verification.models import EvidenceVerification
         from app.verification.policy import AcceptancePolicyResult

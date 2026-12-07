@@ -218,6 +218,7 @@ A correctness and reliability revision prompted by a real-world Shuttle Services
 A reliability follow-up to the policy revision, prompted by a read-only audit of the same Shuttle Services sequence: verification executions had no recorded order, the workspace derived re-verification eligibility from loaded history pages, extraction instructions did not require contiguous verbatim quotes, and 3 of the 12 unmatched original clues occur contiguously only inside a parsed table cell.
 
 - [x] Record a PostgreSQL-assigned execution order (`record_sequence`, assigned under the tender row lock) and a display-only `recorded_at` for new verification executions; legacy executions keep NULL and no inferred chronology
+- [x] Resolve the current applicable verification result and re-verification eligibility server-side for one exact extraction and parse artifact scope (`GET /api/tenders/{id}/verification-results`), independent of history pagination; unordered legacy histories are reported, never tie-broken, and decisions stay on their own execution
 
 ### Phase 10 — Release
 

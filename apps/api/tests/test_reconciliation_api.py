@@ -1,11 +1,20 @@
+from types import SimpleNamespace
+
 from fastapi.testclient import TestClient
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.api import reconciliation as reconciliation_api
 from app.api.analysis import _analysis_error
 from app.api.config import DocumentAPISettings
+from app.api.reconciliation import _clue_candidates, _current_result
 from app.db.repositories import PersistedDataIntegrityError, RepositoryIntegrityError
+from app.domain.models import DocumentKind
 from app.main import create_app
+from app.verification import (
+    ACCEPTANCE_POLICY_VERSION,
+    SOURCE_MATCH_POLICY_VERSION,
+    VERIFICATION_IMPLEMENTATION_VERSION,
+)
 
 _TENDER = "00000000-0000-0000-0000-000000000001"
 
@@ -417,3 +426,49 @@ def test_read_routes_map_database_failures_to_sanitized_503(monkeypatch) -> None
         response.json()["error"]["code"] == "persistence_unavailable" for response in responses
     )
     assert all("private database detail" not in response.text for response in responses)
+
+
+def _versioned_row(sequence=None, *, current=True):
+    return SimpleNamespace(
+        record_sequence=sequence,
+        verification=SimpleNamespace(
+            policy_version=SOURCE_MATCH_POLICY_VERSION if current else "older",
+            implementation_version=VERIFICATION_IMPLEMENTATION_VERSION,
+        ),
+        policy=SimpleNamespace(policy_version=ACCEPTANCE_POLICY_VERSION),
+    )
+
+
+def test_current_result_preserves_unsequenced_ambiguity_and_recorded_order():
+    one = _versioned_row()
+    assert _current_result((one,)) == ("current", "single_result", one)
+    assert _current_result((one, _versioned_row())) == ("unordered", None, None)
+    selected = _versioned_row(12)
+    assert _current_result((one, _versioned_row(), selected)) == (
+        "current",
+        "recorded_order",
+        selected,
+    )
+    earlier = _versioned_row(99, current=False)
+    assert _current_result((one, earlier)) == ("current", "single_result", one)
+
+
+def test_clue_candidates_match_collection_and_evidence_order():
+    original = {
+        "metadata": [{"evidence": []}, {"evidence": [{}, {}]}],
+        "requirements": [{"evidence": [{}]}],
+        "proposals": [{"evidence": [{}]}],
+    }
+    assert [item.model_dump() for item in _clue_candidates(original, DocumentKind.ORIGINAL)] == [
+        {"collection": "metadata", "candidate_index": 1, "evidence_index": 0},
+        {"collection": "metadata", "candidate_index": 1, "evidence_index": 1},
+        {"collection": "requirements", "candidate_index": 0, "evidence_index": 0},
+    ]
+    amendment = {
+        "proposals": [{"evidence": [{}]}],
+        "instructions": [{"evidence": [{}]}],
+    }
+    assert [item.collection for item in _clue_candidates(amendment, DocumentKind.AMENDMENT)] == [
+        "proposals",
+        "instructions",
+    ]
