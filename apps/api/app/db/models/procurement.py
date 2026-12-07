@@ -5,6 +5,7 @@ from typing import Any
 from uuid import UUID
 
 from sqlalchemy import (
+    BigInteger,
     CheckConstraint,
     Date,
     DateTime,
@@ -884,6 +885,11 @@ class VerificationExecutionRecord(Base):
             "(parse_run_id IS NULL) = (parse_artifact_sha256 IS NULL)",
             name="parse_identity_paired",
         ),
+        UniqueConstraint("record_sequence", name="uq_verification_executions_record_sequence"),
+        CheckConstraint(
+            "(record_sequence IS NULL) = (recorded_at IS NULL)",
+            name="verification_executions_recording_pair",
+        ),
         CheckConstraint(
             "(document_kind = 'original' AND candidate_collection IN ('metadata', "
             "'requirements')) OR (document_kind = 'amendment' AND candidate_collection IN "
@@ -940,6 +946,14 @@ class VerificationExecutionRecord(Base):
     parse_artifact_sha256: Mapped[str | None] = mapped_column(String(64))
     verification: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
     policy: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
+    record_sequence: Mapped[int | None] = mapped_column(
+        BigInteger,
+        nullable=True,
+        server_default=text("nextval('verification_execution_record_sequence'::regclass)"),
+    )
+    recorded_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True, server_default=text("clock_timestamp()")
+    )
 
 
 class ReviewDecisionRecord(Base):

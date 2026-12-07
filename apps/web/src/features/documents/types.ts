@@ -22,6 +22,16 @@ export type ParseRunResponse = {
   failure_code: string | null;
 };
 
+export type ParsedDocumentArtifact = {
+  pages: {
+    page_number: number;
+    tables: {
+      table_index: number;
+      cells: { row_index: number; column_index: number; text: string | null }[];
+    }[];
+  }[];
+};
+
 export type ExtractionRunResponse = {
   id: string;
   source_document_id: string;

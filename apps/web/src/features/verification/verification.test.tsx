@@ -75,6 +75,8 @@ function execution(overrides: Record<string, unknown> = {}) {
   return {
     id: executionId,
     tender_id: tenderId,
+    record_sequence: null,
+    recorded_at: null,
     verification: {
       policy_version: 'source-match-and-bounded-semantics-v2',
       implementation_version: 'trusted-local-verification-v2',
@@ -109,6 +111,9 @@ function setup(
     historyPage?: (offset: number) => unknown[];
     artifactResponse?: Response;
     artifact?: unknown;
+    parseArtifact?: unknown;
+    verificationResults?: unknown;
+    verificationResultsForPage?: (url: URL) => unknown;
     decisionsResponse?: Response;
     baselineResponse?: (body: unknown) => Response | Promise<Response>;
     executionResponse?: Response;
@@ -134,6 +139,8 @@ function setup(
       if (options.artifactResponse) return options.artifactResponse;
     if (/\/extraction-runs\/[^/]+\/artifact$/.test(path))
       return Response.json(options.artifact ?? artifact);
+    if (/\/parse-runs\/[^/]+\/artifact$/.test(path))
+      return Response.json(options.parseArtifact ?? { pages: [] });
     if (path.endsWith('/verification-executions') && init?.method === 'POST')
       return (
         options.post?.(JSON.parse(String(init.body))) ?? Response.json(execution(), { status: 201 })
@@ -147,6 +154,51 @@ function setup(
           options.executionsByRun?.[runFilter] ??
           options.executions ??
           [],
+      );
+    }
+    if (path.includes('/verification-results?')) {
+      const url = new URL(path, 'http://localhost');
+      const candidates = [
+        { collection: 'requirements', candidate_index: 0, evidence_index: 0 },
+        { collection: 'metadata', candidate_index: 0, evidence_index: 0 },
+      ];
+      const items = candidates.map((candidate) => ({
+        candidate,
+        inputs: { ...execution().verification.inputs, candidate },
+        current_state: 'none',
+        current_basis: null,
+        current_execution: null,
+        reverification_eligible: true,
+        reverification_reason: 'not_verified',
+        history: {
+          total: 0,
+          current_version: 0,
+          earlier_version: 0,
+          unsequenced: 0,
+          decisions_on_other_executions: 0,
+        },
+      }));
+      const limit = Number(url.searchParams.get('limit') ?? 100);
+      const offset = Number(url.searchParams.get('offset') ?? 0);
+      const customResults =
+        options.verificationResultsForPage?.(url) ?? options.verificationResults;
+      return Response.json(
+        customResults ?? {
+          extraction_run_id: runId,
+          parse_run_id: parseId,
+          source_document_id: docId,
+          document_kind: 'original',
+          versions: {
+            verification_policy_version: 'source-match-and-bounded-semantics-v2',
+            implementation_version: 'trusted-local-verification-v2',
+            acceptance_policy_version: 'policy-v1',
+          },
+          totals: { clues: 2, current: 0, unordered: 0, none: 2, reverification_eligible: 2 },
+          limit,
+          offset,
+          total_matching: 2,
+          items: items.slice(offset, offset + limit),
+        },
       );
     }
     if (path.match(/\/verification-executions\/[^/?]+$/) && !path.includes('?'))
@@ -210,6 +262,311 @@ async function chooseFlow(user: ReturnType<typeof userEvent.setup>) {
 afterEach(() => vi.unstubAllGlobals());
 
 describe('Review verification (V1–V18)', () => {
+  it('R1 renders the server-selected current result and keeps history out of current state', async () => {
+    const user = userEvent.setup();
+    const current = execution({
+      record_sequence: 7,
+      recorded_at: '2026-04-01T00:00:00Z',
+      verification: {
+        ...execution().verification,
+        source_match: { ...execution().verification.source_match, method: 'exact' },
+      },
+    });
+    const { calls } = setup(
+      `/tenders/${tenderId}/review?document=${docId}&run=${runId}&parse=${parseId}`,
+      {
+        executions: [
+          execution({
+            id: 'older-failed',
+            policy: {
+              status: 'rejected_for_policy',
+              reason: 'old',
+              verification_policy_version: 'old',
+            },
+          }),
+        ],
+        verificationResults: {
+          extraction_run_id: runId,
+          parse_run_id: parseId,
+          source_document_id: docId,
+          document_kind: 'original',
+          versions: {
+            verification_policy_version: 'current-policy',
+            implementation_version: 'impl-v3',
+            acceptance_policy_version: 'accept-v2',
+          },
+          totals: { clues: 1, current: 1, unordered: 0, none: 0, reverification_eligible: 0 },
+          limit: 100,
+          offset: 0,
+          total_matching: 1,
+          items: [
+            {
+              candidate: current.verification.inputs.candidate,
+              inputs: current.verification.inputs,
+              current_state: 'current',
+              current_basis: 'recorded_order',
+              current_execution: current,
+              reverification_eligible: false,
+              reverification_reason: null,
+              history: {
+                total: 2,
+                current_version: 1,
+                earlier_version: 1,
+                unsequenced: 0,
+                decisions_on_other_executions: 2,
+              },
+            },
+          ],
+        },
+      },
+    );
+    expect(await screen.findByText(/Policy current-policy/)).toBeInTheDocument();
+    const currentTable = screen.getByRole('table', { name: 'Current verification results' });
+    expect(within(currentTable).getByText('Recorded #7').closest('tr')).toHaveTextContent(
+      'Exact match',
+    );
+    expect(within(currentTable).getByText('Recorded #7')).toBeInTheDocument();
+    expect(within(currentTable).getByText('Apr 1, 2026, 00:00 UTC')).toHaveAttribute(
+      'dateTime',
+      '2026-04-01T00:00:00Z',
+    );
+    expect(
+      within(currentTable).getByText('2 review decisions on other results'),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(/Legacy records without a recorded order are listed first by ID/),
+    ).toBeInTheDocument();
+    expect(screen.getByText('Legacy — order unknown')).toBeInTheDocument();
+    const historyTable = screen.getByRole('table', { name: 'Verification history' });
+    expect(within(historyTable).getByText('older-failed')).toBeInTheDocument();
+    expect(within(historyTable).getByText('Policy').closest('table')).toHaveTextContent(
+      'source-match-and-bounded-semantics-v2',
+    );
+    expect(
+      within(currentTable).getByText('2 records · 1 under an earlier policy'),
+    ).toBeInTheDocument();
+    expect(
+      within(within(currentTable).getByText('Recorded #7').closest('tr')!).queryByText(
+        'older-failed',
+      ),
+    ).not.toBeInTheDocument();
+    expect(calls.some((call) => call.path.includes('/verification-results?'))).toBe(true);
+    await user.click(await screen.findByRole('button', { name: 'Load candidates' }));
+    expect(within(currentTable).getByText('Bid amount')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Verify this clue' })).toBeEnabled();
+  });
+
+  it('F1-F4 avoids unknown method wording and distinguishes single-result history from unordered state', async () => {
+    const unmatched = execution({
+      verification: {
+        ...execution().verification,
+        source_match: { status: 'not_matched', diagnostic: null, locations: [], method: 'exact' },
+      },
+    });
+    setup(`/tenders/${tenderId}/review?document=${docId}&run=${runId}&parse=${parseId}`, {
+      verificationResults: {
+        extraction_run_id: runId,
+        parse_run_id: parseId,
+        source_document_id: docId,
+        document_kind: 'original',
+        versions: {
+          verification_policy_version: 'v2',
+          implementation_version: 'v2',
+          acceptance_policy_version: 'v2',
+        },
+        totals: { clues: 1, current: 1, unordered: 0, none: 0, reverification_eligible: 0 },
+        limit: 100,
+        offset: 0,
+        total_matching: 1,
+        items: [
+          {
+            candidate: unmatched.verification.inputs.candidate,
+            inputs: unmatched.verification.inputs,
+            current_state: 'current',
+            current_basis: 'single_result',
+            current_execution: unmatched,
+            reverification_eligible: false,
+            reverification_reason: null,
+            history: {
+              total: 4,
+              current_version: 1,
+              earlier_version: 3,
+              unsequenced: 4,
+              decisions_on_other_executions: 1,
+            },
+          },
+        ],
+      },
+    });
+    expect(await screen.findByText('No source match')).toBeInTheDocument();
+    expect(screen.queryByText('Method unknown')).not.toBeInTheDocument();
+    expect(screen.queryByText('Exact match')).not.toBeInTheDocument();
+    expect(screen.getByText('Before ordering · only current-policy result')).toBeInTheDocument();
+    expect(
+      screen.getByText('4 records · 3 under earlier policies · 4 recorded before ordering'),
+    ).toBeInTheDocument();
+    expect(screen.getByText('1 review decision on another result')).toBeInTheDocument();
+    expect(screen.queryByText(/Legacy \(unordered\)/)).not.toBeInTheDocument();
+  });
+
+  it('R4 sends URL filters to the server and displays total matching', async () => {
+    const { calls } = setup(
+      `/tenders/${tenderId}/review?document=${docId}&run=${runId}&parse=${parseId}&currentState=none&sourceMatch=unique`,
+    );
+    expect(await screen.findByText('2 matching results')).toBeInTheDocument();
+    const request = calls.find((call) => call.path.includes('/verification-results?'))!;
+    const query = new URL(request.path, 'http://localhost').searchParams;
+    expect(query.get('current_state')).toBe('none');
+    expect(query.get('source_match')).toBe('unique');
+  });
+
+  it('P1 offers server-counted bulk verification before loading the artifact', async () => {
+    const user = userEvent.setup();
+    const { calls } = setup(
+      `/tenders/${tenderId}/review?document=${docId}&run=${runId}&parse=${parseId}`,
+    );
+    const bulk = await screen.findByRole('button', {
+      name: 'Verify 2 clues without a current result',
+    });
+    expect(bulk).toBeEnabled();
+    expect(screen.getByText('Unverified')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Verify 2 clues' })).not.toBeInTheDocument();
+    expect(calls.some((call) => call.path.endsWith('/artifact'))).toBe(false);
+
+    await user.click(bulk);
+    expect(await screen.findByText(/2 verifications recorded/)).toBeInTheDocument();
+    expect(calls.filter((call) => call.init?.method === 'POST')).toHaveLength(2);
+    expect(calls.some((call) => call.path.endsWith('/artifact'))).toBe(false);
+  });
+
+  it('R4 loads the next current-results page using its offset', async () => {
+    const user = userEvent.setup();
+    const { calls } = setup(
+      `/tenders/${tenderId}/review?document=${docId}&run=${runId}&parse=${parseId}`,
+      {
+        verificationResultsForPage: (url) => {
+          const offset = Number(url.searchParams.get('offset') ?? 0);
+          const items = Array.from({ length: offset === 0 ? 100 : 1 }, (_, index) => {
+            const candidate = {
+              collection: 'requirements',
+              candidate_index: offset + index,
+              evidence_index: 0,
+            };
+            return {
+              candidate,
+              inputs: { ...execution().verification.inputs, candidate },
+              current_state: 'none',
+              current_basis: null,
+              current_execution: null,
+              reverification_eligible: true,
+              reverification_reason: 'not_verified',
+              history: {
+                total: 0,
+                current_version: 0,
+                earlier_version: 0,
+                unsequenced: 0,
+                decisions_on_other_executions: 0,
+              },
+            };
+          });
+          return {
+            extraction_run_id: runId,
+            parse_run_id: parseId,
+            source_document_id: docId,
+            document_kind: 'original',
+            versions: {
+              verification_policy_version: 'v1',
+              implementation_version: 'v1',
+              acceptance_policy_version: 'v1',
+            },
+            totals: {
+              clues: 101,
+              current: 0,
+              unordered: 0,
+              none: 101,
+              reverification_eligible: 101,
+            },
+            limit: 100,
+            offset,
+            total_matching: 101,
+            items,
+          };
+        },
+      },
+    );
+    expect(await screen.findByText('101 matching results')).toBeInTheDocument();
+    await user.click(await screen.findByRole('button', { name: 'Load more current results' }));
+    await waitFor(() =>
+      expect(
+        calls.some(
+          (call) =>
+            call.path.includes('/verification-results?') &&
+            new URL(call.path, 'http://localhost').searchParams.get('offset') === '100',
+        ),
+      ).toBe(true),
+    );
+  });
+
+  it.each([
+    ['none', 'Not verified under the current policy', 1],
+    [
+      'unordered',
+      'Several current-policy results exist; their order is unknown. Re-verify to record an ordered result.',
+      0,
+    ],
+  ] as const)(
+    'R2 explains %s results and retains per-clue verification',
+    async (state, explanation, earlier) => {
+      const user = userEvent.setup();
+      setup(`/tenders/${tenderId}/review?document=${docId}&run=${runId}&parse=${parseId}`, {
+        verificationResults: {
+          extraction_run_id: runId,
+          parse_run_id: parseId,
+          source_document_id: docId,
+          document_kind: 'original',
+          versions: {
+            verification_policy_version: 'v2',
+            implementation_version: 'v2',
+            acceptance_policy_version: 'v2',
+          },
+          totals: {
+            clues: 1,
+            current: 0,
+            unordered: state === 'unordered' ? 1 : 0,
+            none: state === 'none' ? 1 : 0,
+            reverification_eligible: 1,
+          },
+          limit: 100,
+          offset: 0,
+          total_matching: 1,
+          items: [
+            {
+              candidate: { collection: 'requirements', candidate_index: 0, evidence_index: 0 },
+              inputs: execution().verification.inputs,
+              current_state: state,
+              current_basis: null,
+              current_execution: null,
+              reverification_eligible: true,
+              reverification_reason:
+                state === 'none' ? 'earlier_policy_only' : 'current_policy_unordered',
+              history: {
+                total: earlier ? 1 : 2,
+                current_version: state === 'unordered' ? 2 : 0,
+                earlier_version: earlier,
+                unsequenced: 2,
+                decisions_on_other_executions: 0,
+              },
+            },
+          ],
+        },
+      });
+      expect(await screen.findByText(explanation)).toBeInTheDocument();
+      if (earlier) expect(screen.getByText('1 under an earlier policy')).toBeInTheDocument();
+      await user.click(await screen.findByRole('button', { name: 'Load candidates' }));
+      expect(screen.getByRole('button', { name: 'Verify this clue' })).toBeEnabled();
+    },
+  );
+
   it('V1/V5 keeps source, semantic, and policy dimensions separate and says eligible is not accepted', async () => {
     const user = userEvent.setup();
     setup(`/tenders/${tenderId}/review?document=${docId}&run=${runId}&execution=${executionId}`, {
@@ -277,7 +634,7 @@ describe('Review verification (V1–V18)', () => {
       await screen.findAllByText('Source text found — correctness needs your judgment'),
     ).toHaveLength(1);
     expect(screen.getByText('Unsupported diagnostic')).toBeInTheDocument();
-    expect(screen.getByText('Matched after whitespace normalization')).toBeInTheDocument();
+    expect(screen.getByText('Whitespace-normalized match in page text')).toBeInTheDocument();
   });
 
   it('V2 labels a candidate with no executions as not verified', async () => {
@@ -286,7 +643,9 @@ describe('Review verification (V1–V18)', () => {
       executions: [],
     });
     await user.click(await screen.findByRole('button', { name: 'Load candidates' }));
-    expect(await screen.findByText('Not verified')).toBeInTheDocument();
+    expect(
+      (await screen.findAllByText('Not verified under the current policy')).length,
+    ).toBeGreaterThan(0);
     expect(screen.queryByText('Verified')).not.toBeInTheDocument();
   });
 
@@ -367,7 +726,7 @@ describe('Review verification (V1–V18)', () => {
       { executions: [execution()] },
     );
     expect(
-      await screen.findByRole('heading', { name: 'Verification history' }),
+      await screen.findByRole('heading', { name: 'Verification history (all records)' }),
     ).toBeInTheDocument();
     expect(
       (await screen.findAllByRole('button', { name: 'Inspect evidence' })).length,
@@ -469,7 +828,7 @@ describe('Review verification (V1–V18)', () => {
     ]);
   });
 
-  it('verifies every unverified clue in sequence without opening the inspector', async () => {
+  it('verifies every server-eligible clue in sequence without opening the inspector', async () => {
     const user = userEvent.setup();
     const metadataCandidate = {
       category: 'tender_metadata',
@@ -481,18 +840,22 @@ describe('Review verification (V1–V18)', () => {
     };
     const { calls } = setup(
       `/tenders/${tenderId}/review?document=${docId}&run=${runId}&parse=${parseId}`,
-      { artifact: { ...artifact, output: { ...artifact.output, metadata: [metadataCandidate] } } },
+      {
+        artifact: { ...artifact, output: { ...artifact.output, metadata: [metadataCandidate] } },
+        historyPage: (offset) =>
+          Array.from({ length: 100 }, (_, index) => execution({ id: `history-${offset + index}` })),
+      },
     );
     await user.click(await screen.findByRole('button', { name: 'Load candidates' }));
     await user.click(
-      screen.getByRole('button', { name: 'Verify 2 clues (unverified or earlier policy)' }),
+      screen.getByRole('button', { name: 'Verify 2 clues without a current result' }),
     );
     expect(await screen.findByText(/2 verifications recorded/)).toBeInTheDocument();
     expect(
       calls
         .filter((call) => call.init?.method === 'POST')
         .map((call) => JSON.parse(String(call.init?.body)).inputs.candidate.collection),
-    ).toEqual(['metadata', 'requirements']);
+    ).toEqual(['requirements', 'metadata']);
     expect(screen.queryByRole('heading', { name: 'Evidence inspector' })).not.toBeInTheDocument();
   });
 
@@ -518,7 +881,7 @@ describe('Review verification (V1–V18)', () => {
     expect(within(row).getByText('Model clue not shown for this execution.')).toBeInTheDocument();
     expect(
       within(screen.getByRole('heading', { name: 'requirements' }).closest('section')!).getByText(
-        'Not verified',
+        /Not verified under the current policy/,
       ),
     ).toBeInTheDocument();
     await user.click(within(row).getByRole('button', { name: 'Inspect evidence' }));
@@ -566,7 +929,9 @@ describe('Review verification (V1–V18)', () => {
     const candidateSection = screen
       .getByRole('heading', { name: 'requirements' })
       .closest('section')!;
-    expect(within(candidateSection).getByText('Not verified')).toBeInTheDocument();
+    expect(
+      within(candidateSection).getByText(/Not verified under the current policy/),
+    ).toBeInTheDocument();
     const row = (await screen.findByText(misassociated.id)).closest('tr')!;
     expect(within(row).queryByText('Bid amount')).not.toBeInTheDocument();
     await user.click(within(row).getByRole('button', { name: 'Inspect evidence' }));
@@ -679,10 +1044,11 @@ describe('Review verification (V1–V18)', () => {
     );
     const user = userEvent.setup();
     await user.click(await screen.findByRole('button', { name: 'Load candidates' }));
-    await screen.findByText(/Ordered by execution ID/);
-    expect(within(screen.getByRole('table')).getAllByRole('row')).toHaveLength(101);
+    await screen.findByText(/Legacy records without a recorded order are listed first by ID/);
+    expect(
+      within(screen.getByRole('table', { name: 'Verification history' })).getAllByRole('row'),
+    ).toHaveLength(101);
     expect(screen.getAllByText(pageIds[99].id).some((node) => node.closest('td'))).toBe(true);
-    expect(screen.getByText('More executions may exist.')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Load more' })).toBeInTheDocument();
     await user.click(await screen.findByRole('button', { name: 'Load more' }));
     await waitFor(() =>
@@ -729,11 +1095,69 @@ describe('Review verification (V1–V18)', () => {
     const row = (await screen.findByText(executionId)).closest('tr')!;
     await user.click(within(row).getByRole('button', { name: 'Inspect evidence' }));
     expect(
-      await screen.findByText(/Matched location 1: page 1, offsets \[1, 6\)/),
+      await screen.findByText(
+        /Matched location 1: page 1, code-point offsets \[1, 6\), geometry unavailable/,
+      ),
     ).toBeInTheDocument();
     expect(
       screen.queryByText('Location unknown — no verified page or offsets'),
     ).not.toBeInTheDocument();
+  });
+
+  it('D4 renders parsed cell coordinates, matched text, and qualified OCR limitations', async () => {
+    const cellLocation = {
+      ...loc,
+      location: { ...loc.location, start_offset: null, end_offset: null },
+      representation: 'table_cell',
+      table_cell: {
+        table_index: 0,
+        row_index: 1,
+        column_index: 2,
+        start_offset: 2,
+        end_offset: 7,
+        cell_bounding_box: { x0: 0, top: 0, x1: 10, bottom: 10 },
+      },
+    };
+    const tableExecution = execution({
+      verification: {
+        ...execution().verification,
+        source_match: {
+          status: 'unique',
+          diagnostic: null,
+          method: 'exact',
+          source_text_limitations: ['ocr_possibly_required'],
+          locations: [cellLocation],
+        },
+      },
+    });
+    setup(
+      `/tenders/${tenderId}/review?document=${docId}&run=${runId}&execution=${executionId}&inspect=true`,
+      {
+        executions: [tableExecution],
+        parseArtifact: {
+          pages: [
+            {
+              page_number: 1,
+              tables: [
+                {
+                  table_index: 0,
+                  cells: [{ row_index: 1, column_index: 2, text: 'xxquotezz' }],
+                },
+              ],
+            },
+          ],
+        },
+      },
+    );
+    const dialog = await screen.findByRole('dialog');
+    expect(
+      (await within(dialog).findAllByText(/Table 1, row 2, column 3 \(parsed table cell\): quote/))
+        .length,
+    ).toBe(2);
+    expect(within(dialog).queryByText(/code-point offsets/)).not.toBeInTheDocument();
+    expect(
+      await screen.findByText(/may need OCR \(parser assessment: possibly required\)/),
+    ).toBeInTheDocument();
   });
 
   it('G3 distinguishes decision load errors from an empty decision list and retries', async () => {
@@ -960,7 +1384,7 @@ describe('Review verification (V1–V18)', () => {
     expect(await screen.findByRole('status')).toHaveTextContent(/server is busy/);
     expect(posts).toBe(1);
     await user.click(screen.getByRole('button', { name: 'Retry verification' }));
-    await waitFor(() => expect(posts).toBe(2));
+    await waitFor(() => expect(posts).toBe(3));
   });
 
   it('V12 reports unknown outcome and waits for history refetch before re-enabling', async () => {

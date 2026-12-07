@@ -89,6 +89,59 @@ function apiError(code: string, status: number, message = code) {
   });
 }
 
+function resultsPage(parseId: string, eligible: boolean) {
+  const inputs = {
+    extraction_run_id: runId,
+    extraction_artifact_sha256: 'd'.repeat(64),
+    document_kind: 'original',
+    candidate: { collection: 'requirements', candidate_index: 0, evidence_index: 0 },
+    source_document_id: docA,
+    source_sha256: 'a'.repeat(64),
+    parse_artifact: { run_id: parseId, artifact_sha256: 'c'.repeat(64) },
+  };
+  return Response.json({
+    extraction_run_id: runId,
+    parse_run_id: parseId,
+    source_document_id: docA,
+    document_kind: 'original',
+    versions: {
+      verification_policy_version: 'v1',
+      implementation_version: 'v1',
+      acceptance_policy_version: 'v1',
+    },
+    totals: {
+      clues: 1,
+      current: eligible ? 0 : 1,
+      unordered: 0,
+      none: eligible ? 1 : 0,
+      reverification_eligible: eligible ? 1 : 0,
+    },
+    limit: 500,
+    offset: 0,
+    total_matching: eligible ? 1 : 0,
+    items: eligible
+      ? [
+          {
+            candidate: inputs.candidate,
+            inputs,
+            current_state: 'none',
+            current_basis: null,
+            current_execution: null,
+            reverification_eligible: true,
+            reverification_reason: 'not_verified',
+            history: {
+              total: 0,
+              current_version: 0,
+              earlier_version: 0,
+              unsequenced: 0,
+              decisions_on_other_executions: 0,
+            },
+          },
+        ]
+      : [],
+  });
+}
+
 function defaultFetch(options: {
   documents?: DocumentResponse[];
   parseRuns?: Record<string, ParseRunResponse[]>;
@@ -608,17 +661,22 @@ describe('Documents workspace', () => {
 
   it('processes a new document: parse, extract, then verify every clue', async () => {
     const posts: string[] = [];
+    const verificationInputs: unknown[] = [];
     const fetchMock = defaultFetch({
       documents: [document()],
       onRequest: (path, init) => {
         if (init?.method === 'POST')
           posts.push(path.replace(/\/api\/(tenders|documents)\/[^/]+/, ''));
+        if (path.endsWith('/verification-executions') && init?.method === 'POST')
+          verificationInputs.push(JSON.parse(String(init.body)).inputs);
         if (path.endsWith('/parse-runs') && init?.method === 'POST')
           return Response.json(parseRun('p-new', 'success', '2026-01-01'), { status: 201 });
         if (path.endsWith('/extraction-runs') && init?.method === 'POST')
           return Response.json(extractionRun(), { status: 201 });
         if (path.endsWith('/artifact')) return Response.json(artifactFixture);
-        if (path.includes('/verification-executions?')) return Response.json([]);
+        if (path.includes('/verification-results?')) return resultsPage('p-new', true);
+        if (path.includes('/verification-executions?'))
+          throw new Error('History must not be listed');
         if (path.endsWith('/verification-executions'))
           return Response.json({ id: 'exec' }, { status: 201 });
       },
@@ -628,6 +686,17 @@ describe('Documents workspace', () => {
     await user.click(await screen.findByRole('button', { name: 'Process document' }));
     expect(await screen.findByText(/Document processed\. 1 clue verified/)).toBeInTheDocument();
     expect(posts).toEqual(['/parse-runs', '/extraction-runs', '/verification-executions']);
+    expect(verificationInputs).toEqual([
+      {
+        extraction_run_id: runId,
+        extraction_artifact_sha256: 'd'.repeat(64),
+        document_kind: 'original',
+        candidate: { collection: 'requirements', candidate_index: 0, evidence_index: 0 },
+        source_document_id: docA,
+        source_sha256: 'a'.repeat(64),
+        parse_artifact: { run_id: 'p-new', artifact_sha256: 'c'.repeat(64) },
+      },
+    ]);
     expect(screen.getByRole('link', { name: 'Review results' })).toHaveAttribute(
       'href',
       expect.stringContaining(`run=${runId}`),
@@ -644,23 +713,9 @@ describe('Documents workspace', () => {
       onRequest: (path, init) => {
         if (init?.method === 'POST') posts += 1;
         if (path.endsWith('/artifact')) return Response.json(artifactFixture);
+        if (path.includes('/verification-results?')) return resultsPage('p-old', false);
         if (path.includes('/verification-executions?'))
-          return Response.json([
-            {
-              id: 'exec',
-              verification: {
-                inputs: {
-                  extraction_run_id: runId,
-                  extraction_artifact_sha256: 'd'.repeat(64),
-                  document_kind: 'original',
-                  candidate: { collection: 'requirements', candidate_index: 0, evidence_index: 0 },
-                  source_document_id: docA,
-                  source_sha256: 'a'.repeat(64),
-                  parse_artifact: { run_id: 'p-old', artifact_sha256: 'c'.repeat(64) },
-                },
-              },
-            },
-          ]);
+          throw new Error('History must not be listed');
       },
     });
     renderApp(docsPath(docA), fetchMock);

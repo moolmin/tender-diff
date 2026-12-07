@@ -16,7 +16,7 @@ from alembic.config import Config
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, func, inspect, select, text
 from sqlalchemy.engine import make_url
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.api import tenders as tender_api
@@ -299,6 +299,28 @@ def _create_verification_case(engine, *, include_parse: bool = True):
     return tender_id, document_id, extraction, parse_run, execution
 
 
+def _verification_record_values(execution, *, record_id=None):
+    inputs = execution.verification.inputs
+    return {
+        "id": record_id or execution.id,
+        "tender_id": execution.tender_id,
+        "source_document_id": inputs.source_document_id,
+        "source_sha256": inputs.source_sha256,
+        "document_kind": inputs.document_kind,
+        "extraction_run_id": inputs.extraction_run_id,
+        "extraction_artifact_sha256": inputs.extraction_artifact_sha256,
+        "candidate_collection": inputs.candidate.collection,
+        "candidate_index": inputs.candidate.candidate_index,
+        "candidate_evidence_index": inputs.candidate.evidence_index,
+        "parse_run_id": inputs.parse_artifact.run_id if inputs.parse_artifact else None,
+        "parse_artifact_sha256": (
+            inputs.parse_artifact.artifact_sha256 if inputs.parse_artifact else None
+        ),
+        "verification": execution.verification.model_dump(mode="json"),
+        "policy": execution.policy.model_dump(mode="json"),
+    }
+
+
 def _insert_invalid(engine, statement: str, parameters: dict[str, object]) -> None:
     with pytest.raises(IntegrityError):
         with engine.begin() as connection:
@@ -337,6 +359,57 @@ def test_verification_migration_upgrade_downgrade(migrated_schema) -> None:
     assert inspect(engine).has_table("verification_review_decisions")
 
 
+def test_verification_execution_order_migration_downgrade_upgrade(migrated_schema) -> None:
+    engine, _ = migrated_schema
+    config = Config("alembic.ini")
+    columns = {column["name"] for column in inspect(engine).get_columns("verification_executions")}
+    assert {"record_sequence", "recorded_at"} <= columns
+    command.downgrade(config, "ab91c7d4e620")
+    columns = {column["name"] for column in inspect(engine).get_columns("verification_executions")}
+    assert "record_sequence" not in columns
+    assert "recorded_at" not in columns
+    command.upgrade(config, "head")
+    columns = {column["name"] for column in inspect(engine).get_columns("verification_executions")}
+    assert {"record_sequence", "recorded_at"} <= columns
+
+
+def test_verification_execution_order_migration_preserves_legacy_nulls(migrated_schema) -> None:
+    engine, _ = migrated_schema
+    _, _, _, _, execution = _create_verification_case(engine)
+    config = Config("alembic.ini")
+    command.downgrade(config, "ab91c7d4e620")
+    with engine.begin() as connection:
+        connection.execute(
+            VerificationExecutionRecord.__table__.insert().values(
+                **_verification_record_values(execution)
+            )
+        )
+        before = connection.execute(
+            text("SELECT id, verification, policy FROM verification_executions WHERE id = :id"),
+            {"id": execution.id},
+        ).one()
+    command.upgrade(config, "head")
+    with engine.begin() as connection:
+        after = connection.execute(
+            text(
+                "SELECT id, verification, policy, record_sequence, recorded_at "
+                "FROM verification_executions WHERE id = :id"
+            ),
+            {"id": execution.id},
+        ).one()
+    assert (after.id, after.verification, after.policy) == (
+        before.id,
+        before.verification,
+        before.policy,
+    )
+    assert after.record_sequence is None
+    assert after.recorded_at is None
+    with Session(engine) as session, session.begin():
+        inserted = VerificationExecutionRepository(session).add(replace(execution, id=uuid4()))
+    assert inserted.record_sequence is not None
+    assert inserted.recorded_at is not None
+
+
 def test_verification_and_policy_decisions_round_trip_as_append_only_history(
     migrated_schema,
 ) -> None:
@@ -345,8 +418,13 @@ def test_verification_and_policy_decisions_round_trip_as_append_only_history(
     with Session(engine) as session, session.begin():
         executions = VerificationExecutionRepository(session)
         executions.add(execution)
-        assert executions.get(tender_id, execution.id) == execution
-        assert executions.list_for_inputs(tender_id, execution.verification.inputs) == (execution,)
+        stored = executions.get(tender_id, execution.id)
+        assert stored is not None
+        assert stored.verification == execution.verification
+        assert stored.policy == execution.policy
+        assert stored.record_sequence is not None
+        assert stored.recorded_at is not None
+        assert executions.list_for_inputs(tender_id, execution.verification.inputs) == (stored,)
         decisions = ReviewDecisionRepository(session)
         assert decisions.history(tender_id, execution.id) == ()
         deferred = HumanReviewDecision(
@@ -715,13 +793,126 @@ def test_verification_repository_preserves_caller_rollback(migrated_schema) -> N
     engine, _ = migrated_schema
     tender_id, _, _, _, execution = _create_verification_case(engine)
     with Session(engine) as session:
-        VerificationExecutionRepository(session).add(execution)
-        assert VerificationExecutionRepository(session).get(tender_id, execution.id) == execution
+        stored = VerificationExecutionRepository(session).add(execution)
+        assert stored.record_sequence is not None
+        assert stored.recorded_at is not None
+        assert VerificationExecutionRepository(session).get(tender_id, execution.id) == stored
         with Session(engine) as other:
             assert VerificationExecutionRepository(other).get(tender_id, execution.id) is None
         session.rollback()
     with Session(engine) as session:
         assert VerificationExecutionRepository(session).get(tender_id, execution.id) is None
+
+
+def test_verification_execution_order_is_server_assigned_and_constrained(migrated_schema) -> None:
+    engine, _ = migrated_schema
+    tender_id, _, _, _, first = _create_verification_case(engine)
+    with Session(engine) as session, session.begin():
+        repository = VerificationExecutionRepository(session)
+        supplied = replace(
+            first,
+            record_sequence=999999,
+            recorded_at=datetime(2000, 1, 1, tzinfo=UTC),
+        )
+        stored_first = repository.add(supplied)
+        stored_second = repository.add(replace(first, id=uuid4()))
+        assert stored_first.record_sequence is not None
+        assert stored_second.record_sequence > stored_first.record_sequence
+        assert stored_first.recorded_at != supplied.recorded_at
+        assert stored_second.recorded_at is not None
+
+        with pytest.raises(IntegrityError), session.begin_nested():
+            session.execute(
+                VerificationExecutionRecord.__table__.insert().values(
+                    id=uuid4(),
+                    tender_id=tender_id,
+                    source_document_id=first.verification.inputs.source_document_id,
+                    source_sha256=first.verification.inputs.source_sha256,
+                    document_kind=first.verification.inputs.document_kind,
+                    extraction_run_id=first.verification.inputs.extraction_run_id,
+                    extraction_artifact_sha256=first.verification.inputs.extraction_artifact_sha256,
+                    candidate_collection=first.verification.inputs.candidate.collection,
+                    candidate_index=first.verification.inputs.candidate.candidate_index,
+                    candidate_evidence_index=first.verification.inputs.candidate.evidence_index,
+                    parse_run_id=None,
+                    parse_artifact_sha256=None,
+                    verification=first.verification.model_dump(mode="json"),
+                    policy=first.policy.model_dump(mode="json"),
+                    record_sequence=stored_first.record_sequence,
+                    recorded_at=stored_first.recorded_at,
+                )
+            )
+
+
+def test_verification_execution_order_lock_serializes_per_tender(migrated_schema) -> None:
+    engine, _ = migrated_schema
+    tender_id, _, _, _, first = _create_verification_case(engine, include_parse=False)
+    other_tender_id, _, _, _, other = _create_verification_case(engine, include_parse=False)
+    second = replace(first, id=uuid4())
+    session_a, session_b = Session(engine), Session(engine)
+    try:
+        transaction_a = session_a.begin()
+        assert session_a.scalar(text("SELECT pg_backend_pid()")) != session_b.scalar(
+            text("SELECT pg_backend_pid()")
+        )
+        stored_first = VerificationExecutionRepository(session_a).add(first)
+
+        session_b.execute(text("SET LOCAL lock_timeout = '150ms'"))
+        stored_other = VerificationExecutionRepository(session_b).add(other)
+        assert stored_other.tender_id == other_tender_id
+        session_b.commit()
+
+        session_b.execute(text("SET LOCAL lock_timeout = '150ms'"))
+        with pytest.raises(OperationalError) as blocked:
+            VerificationExecutionRepository(session_b).add(second)
+        assert blocked.value.orig.sqlstate == "55P03"
+        session_b.rollback()
+
+        transaction_a.commit()
+        with session_b.begin():
+            stored_second = VerificationExecutionRepository(session_b).add(second)
+        assert stored_second.tender_id == tender_id
+        assert stored_second.record_sequence > stored_first.record_sequence
+    finally:
+        session_a.close()
+        session_b.close()
+
+
+def test_verification_execution_recording_pair_constraint(migrated_schema) -> None:
+    engine, _ = migrated_schema
+    _, _, _, _, execution = _create_verification_case(engine, include_parse=False)
+    values = _verification_record_values(execution, record_id=uuid4())
+    values.update(record_sequence=123456789, recorded_at=None)
+    with Session(engine) as session, session.begin():
+        with pytest.raises(IntegrityError), session.begin_nested():
+            session.execute(VerificationExecutionRecord.__table__.insert().values(**values))
+
+
+def test_verification_execution_listing_orders_legacy_then_sequence_pages(migrated_schema) -> None:
+    engine, _ = migrated_schema
+    tender_id, _, _, _, execution = _create_verification_case(engine, include_parse=False)
+    legacy_ids = sorted((uuid4(), uuid4()))
+    with Session(engine) as session, session.begin():
+        for legacy_id in legacy_ids:
+            session.execute(
+                VerificationExecutionRecord.__table__.insert().values(
+                    **_verification_record_values(execution, record_id=legacy_id),
+                    record_sequence=None,
+                    recorded_at=None,
+                )
+            )
+        repository = VerificationExecutionRepository(session)
+        first = repository.add(execution)
+        second = repository.add(replace(execution, id=uuid4()))
+        page_one = repository.list_for_tender(tender_id, limit=2, offset=0)
+        page_two = repository.list_for_tender(tender_id, limit=2, offset=2)
+        complete = repository.list_for_tender(tender_id, limit=10, offset=0)
+    expected_ids = [*legacy_ids, execution.id, second.id]
+    assert [item.id for item in complete] == expected_ids
+    assert [item.id for item in page_one + page_two] == expected_ids
+    assert complete[0].record_sequence is None and complete[1].record_sequence is None
+    assert complete[2].record_sequence == first.record_sequence
+    assert complete[3].record_sequence == second.record_sequence
 
 
 def test_review_decision_requires_the_exact_stored_verification(migrated_schema) -> None:
@@ -1906,7 +2097,7 @@ def test_procurement_schema_migration_constraints_and_history(migrated_schema) -
     alembic = Config("alembic.ini")
 
     with engine.connect() as connection:
-        assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "ab91c7d4e620"
+        assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "c8d4f1a2b670"
     command.check(alembic)
 
     with engine.connect() as connection:
@@ -2540,7 +2731,7 @@ def test_procurement_schema_migration_constraints_and_history(migrated_schema) -
         assert connection.scalar(text("SELECT count(*) FROM tenders")) == tender_count
     command.upgrade(alembic, "head")
     with engine.connect() as connection:
-        assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "ab91c7d4e620"
+        assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "c8d4f1a2b670"
         assert connection.scalar(text("SELECT count(*) FROM tenders")) == tender_count
     command.check(alembic)
 
@@ -2574,7 +2765,7 @@ def test_procurement_schema_migration_constraints_and_history(migrated_schema) -
         assert connection.scalar(text("SELECT version_num FROM alembic_version")) is None
     command.upgrade(alembic, "head")
     with engine.connect() as connection:
-        assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "ab91c7d4e620"
+        assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "c8d4f1a2b670"
     command.check(alembic)
 
 

@@ -2,6 +2,8 @@ import hashlib
 import io
 from contextlib import nullcontext
 from datetime import UTC, datetime
+from types import SimpleNamespace
+from unittest.mock import Mock
 from uuid import uuid4
 
 import pytest
@@ -9,7 +11,7 @@ import pytest
 from app.documents.config import DocumentStorageSettings
 from app.documents.storage import LocalBlobStorage
 from app.domain.models import DocumentKind, SourceDocument
-from app.extraction.instructions import PROMPT_VERSION
+from app.extraction.instructions import PROMPT_VERSION, prompt, prompt_fingerprint
 from app.extraction.models import (
     AmendmentDocumentExtraction,
     AmendmentProposal,
@@ -25,6 +27,8 @@ from app.extraction.provider import (
     ExtractionRequest,
     ExtractionResult,
     FakeExtractionProvider,
+    LLMSettings,
+    OpenAIExtractionProvider,
     PdfExtractionInput,
     TextExtractionInput,
 )
@@ -123,6 +127,7 @@ def test_extracts_registered_document_with_kind_specific_contract_and_provenance
     result = make_service(monkeypatch, storage, provider).extract(source.id)
 
     assert isinstance(provider.request.input, PdfExtractionInput)
+    assert provider.request.instructions == prompt("native_pdf")
     assert provider.request.input.content == content
     assert result.source_document == source
     assert result.output.document_kind == kind.value
@@ -130,7 +135,9 @@ def test_extracts_registered_document_with_kind_specific_contract_and_provenance
     assert result.metadata.source_sha256 == hashlib.sha256(content).hexdigest()
     assert result.metadata.strategy == "native_pdf"
     assert result.metadata.prompt_version == PROMPT_VERSION
-    assert len(result.metadata.prompt_fingerprint) == 64
+    assert result.metadata.prompt_fingerprint == prompt_fingerprint("native_pdf")
+    assert result.run.configuration["prompt_version"] == "procurement-extraction-v4"
+    assert result.run.configuration["prompt_fingerprint"] == prompt_fingerprint("native_pdf")
     assert len(result.metadata.contract_fingerprint) == 64
     assert len(result.metadata.provider_schema_fingerprint) == 64
     assert result.metadata.provider_metadata.provider == "fake"
@@ -307,6 +314,52 @@ def test_provider_configuration_and_execution_failures_keep_safe_metadata(
     assert unexpected_error.value.metadata.input_fingerprint == source.content_sha256
     assert unexpected_error.value.metadata.provider_metadata is None
     assert "private detail" not in str(unexpected_error.value)
+
+
+def test_incomplete_provider_response_is_recorded_with_response_metadata(
+    monkeypatch, tmp_path, pdf_factory
+):
+    storage = LocalBlobStorage(tmp_path)
+    source, _ = make_document(storage, pdf_factory)
+    client = Mock()
+    client.responses.create.return_value = SimpleNamespace(
+        status="incomplete",
+        output=[
+            SimpleNamespace(
+                type="message",
+                content=[SimpleNamespace(type="output_text", text='{"document_kind":')],
+            )
+        ],
+        usage=SimpleNamespace(
+            input_tokens=5,
+            output_tokens=11,
+            total_tokens=16,
+            input_tokens_details=SimpleNamespace(cached_tokens=0),
+            output_tokens_details=SimpleNamespace(reasoning_tokens=0),
+        ),
+        model="test-model",
+        id="response-test",
+        _request_id="request-test",
+    )
+    provider = OpenAIExtractionProvider(
+        LLMSettings(_env_file=None, model="test-model", api_key="test-key"), client=client
+    )
+
+    with pytest.raises(ExtractionServiceError) as error:
+        make_service(monkeypatch, storage, provider).extract(source.id)
+
+    assert (error.value.code, error.value.stage) == (
+        "incomplete_response",
+        "provider_execution",
+    )
+    assert error.value.metadata.provider_metadata.output_tokens == 11
+    assert error.value.run.failure == {
+        "code": "incomplete_response",
+        "stage": "provider_execution",
+        "validation_errors": [],
+    }
+    assert error.value.run.configuration["provider_metadata"]["output_tokens"] == 11
+    client.responses.create.assert_called_once()
 
 
 def test_invalid_structured_output_keeps_provider_metadata_and_safe_diagnostics(

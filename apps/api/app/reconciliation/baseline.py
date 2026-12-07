@@ -26,6 +26,7 @@ from app.domain.models import (
     AcceptedFact,
     DocumentKind,
     DomainModel,
+    EvidenceLocation,
     EvidenceSpan,
     Requirement,
     TenderState,
@@ -39,6 +40,7 @@ from app.reconciliation.models import OriginalCandidateAcceptance
 from app.verification.models import CandidateReference, SourceMatchStatus
 from app.verification.policy import (
     TEXTUAL_EVIDENCE_REASON,
+    TEXTUAL_POLICY_VERSIONS,
     AcceptancePolicyStatus,
     HumanDecisionKind,
 )
@@ -266,6 +268,12 @@ def build_baseline(
         if decision.decision.metadata_approval is not None and path.collection != "requirements":
             raise BaselineError("metadata_approval_not_applicable")
         location = verification.source_match.locations[0]
+        if location.representation == "table_cell":
+            evidence_location = EvidenceLocation(page=location.location.page)
+        elif location.representation == "page_text":
+            evidence_location = location.location
+        else:
+            raise BaselineError("evidence_mismatch")
         clue = candidate.evidence[path.evidence_index]
         if (
             not clue.quote
@@ -283,7 +291,7 @@ def build_baseline(
                 {NormalizationStatus.NORMALIZED.value}
                 | (
                     {NormalizationStatus.UNSUPPORTED.value}
-                    if execution.policy.policy_version == "human-review-readiness-v2"
+                    if execution.policy.policy_version in TEXTUAL_POLICY_VERSIONS
                     and execution.policy.reason == TEXTUAL_EVIDENCE_REASON
                     else set()
                 )
@@ -301,7 +309,7 @@ def build_baseline(
             path.collection,
             path.candidate_index,
             path.evidence_index,
-            location.location.model_dump(mode="json"),
+            evidence_location.model_dump(mode="json"),
             clue.quote,
         )
         evidence_id = _identity("evidence", *identity)
@@ -313,7 +321,7 @@ def build_baseline(
                 tender_id=request.tender_id,
                 source_document_id=source.id,
                 quote=clue.quote,
-                location=location.location,
+                location=evidence_location,
             )
         )
         if path.collection == "requirements":

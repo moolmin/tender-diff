@@ -1,7 +1,7 @@
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from '@tanstack/react-router';
 import { useRef, useState } from 'react';
-import { FileSearch, FileText } from 'lucide-react';
+import { CircleHelp, CircleX, FileSearch, FileText } from 'lucide-react';
 import { ApiError, nextPageOffset } from '@/lib/api/client';
 import { Button } from '@/components/ui/button';
 import { Label } from '@/components/ui/label';
@@ -14,6 +14,7 @@ import {
 } from '@/components/ui/select';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Identifier, LineageMarker } from '@/components/workspace';
+import { formatDateTime } from '@/lib/format';
 import {
   Sheet,
   SheetContent,
@@ -25,20 +26,28 @@ import {
   acquireWorkspaceOperation,
   documentContentUrl,
   loadExtractionArtifact,
+  loadParseArtifact,
   WorkspaceBusyError,
   useDocuments,
   useExtractionRuns,
   useParseRuns,
   useWorkspaceBusy,
 } from '@/features/documents/api';
-import type { Candidate, ExtractionArtifact, Proposal } from '@/features/documents/types';
+import type {
+  Candidate,
+  ExtractionArtifact,
+  ParsedDocumentArtifact,
+  Proposal,
+} from '@/features/documents/types';
 import { DecisionForm, ReviewSections } from '@/features/review/ReviewSections';
+import { BulkAcceptDialog } from '@/features/review/BulkAcceptDialog';
 import { DecisionHistory } from '@/features/review/DecisionHistory';
 import {
-  clueInputs,
   getDecisions,
   getExecution,
+  listEligibleVerificationInputs,
   listExecutions,
+  listVerificationResults,
   operationKey,
   sameInputs,
   verificationKeys,
@@ -51,14 +60,13 @@ import type {
   VerifiedLocation,
 } from './types';
 import {
+  humanJudgmentReasons,
   policyPresentation,
   resolutionPresentation,
   semanticPresentation,
   sourceMatchPresentation,
   type Presentation,
 } from './status';
-
-const CURRENT_VERIFICATION_POLICY = 'source-match-and-bounded-semantics-v2';
 
 type Search = {
   document?: string;
@@ -67,6 +75,8 @@ type Search = {
   execution?: string;
   location?: number;
   inspect?: true;
+  currentState?: 'current' | 'unordered' | 'none';
+  sourceMatch?: 'unique' | 'ambiguous' | 'not_matched' | 'unassessed';
 };
 const collections = ['metadata', 'requirements', 'proposals', 'instructions'] as const;
 type Clue = {
@@ -107,6 +117,51 @@ const asPresentation = (item: Presentation) => (
 );
 const inputsPath = (inputs: VerificationInputs) =>
   `${inputs.candidate.collection}[${inputs.candidate.candidate_index}].evidence[${inputs.candidate.evidence_index ?? 'no evidence index'}]`;
+const sourceLimitationText = (code: string) =>
+  ({
+    ocr_likely_required:
+      'This page likely needs OCR (parser assessment: likely required); the quote may exist in the PDF image.',
+    ocr_possibly_required:
+      'This page may need OCR (parser assessment: possibly required); the quote may exist in the PDF image.',
+    ocr_assessment_unknown:
+      'The parser could not assess OCR needs; the quote may exist in the PDF image.',
+    page_text_partial: 'Only partial page text was available for matching.',
+    table_extraction_partial: 'Table extraction was partial; some cell text may be unavailable.',
+    table_extraction_failed: 'Table extraction failed; cell text was unavailable.',
+  })[code] ?? 'Parsed source text has a recorded limitation.';
+const locationDescription = (location: VerifiedLocation, artifact?: ParsedDocumentArtifact) => {
+  if (location.representation !== 'table_cell' || !location.table_cell)
+    return `page ${location.location.page ?? 'unknown'}, code-point offsets [${location.location.start_offset ?? 'unknown'}, ${location.location.end_offset ?? 'unknown'}), geometry ${location.geometry_mapping}`;
+  const cell = location.table_cell;
+  const text = artifact?.pages
+    .find((page) => page.page_number === location.location.page)
+    ?.tables.find((table) => table.table_index === cell.table_index)
+    ?.cells.find(
+      (item) => item.row_index === cell.row_index && item.column_index === cell.column_index,
+    )?.text;
+  const matchedText = text
+    ? Array.from(text).slice(cell.start_offset, cell.end_offset).join('')
+    : 'matched cell text unavailable';
+  return `Table ${cell.table_index + 1}, row ${cell.row_index + 1}, column ${cell.column_index + 1} (parsed table cell): ${matchedText}`;
+};
+const matchMethodLabel = (
+  method: 'exact' | 'whitespace_normalized' | null | undefined,
+  locations: VerifiedLocation[],
+) => {
+  const cell = locations.some((location) => location.representation === 'table_cell');
+  const page = locations.some((location) => location.representation !== 'table_cell');
+  const qualifier =
+    cell && page
+      ? 'in page text and parsed table cell'
+      : cell
+        ? 'in a parsed table cell'
+        : 'in page text';
+  return method === 'exact'
+    ? `Exact match ${qualifier}`
+    : method === 'whitespace_normalized'
+      ? `Whitespace-normalized match ${qualifier}`
+      : 'No matching method recorded';
+};
 
 export function VerificationWorkspace({ tenderId, search }: { tenderId: string; search: Search }) {
   const navigate = useNavigate({ from: '/tenders/$tenderId/review' });
@@ -136,12 +191,53 @@ export function VerificationWorkspace({ tenderId, search }: { tenderId: string; 
     enabled: !!selectedRun,
   });
   const historyRows = history.data?.pages.flat() ?? [];
+  const results = useInfiniteQuery({
+    queryKey: verificationKeys.results(tenderId, selectedRun?.id ?? '', selectedParse?.id ?? '', {
+      currentState: search.currentState,
+      sourceMatch: search.sourceMatch,
+    }),
+    initialPageParam: 0,
+    queryFn: ({ pageParam }) =>
+      listVerificationResults(tenderId, {
+        extractionRunId: selectedRun!.id,
+        parseRunId: selectedParse!.id,
+        limit: 100,
+        offset: pageParam,
+        currentState: search.currentState,
+        sourceMatch: search.sourceMatch,
+      }),
+    getNextPageParam: (last) =>
+      last.offset + last.items.length < last.total_matching
+        ? last.offset + last.items.length
+        : undefined,
+    enabled: !!selectedRun && !!selectedParse,
+  });
+  const eligibleQuery = useQuery({
+    queryKey: verificationKeys.results(tenderId, selectedRun?.id ?? '', selectedParse?.id ?? '', {
+      reverificationEligible: true,
+    }),
+    queryFn: () => listEligibleVerificationInputs(tenderId, selectedRun!.id, selectedParse!.id),
+    enabled: !!selectedRun && !!selectedParse,
+  });
+  const resultPages = results.data?.pages ?? [];
+  const resultRows = resultPages.flatMap((page) => page.items);
+  const totals = resultPages[0]?.totals;
   const executionQuery = useQuery({
     queryKey: verificationKeys.execution(tenderId, search.execution ?? ''),
     queryFn: () => getExecution(tenderId, search.execution!),
     enabled: !!search.execution,
   });
   const execution = executionQuery.data;
+  const parseRunId = execution?.verification.inputs.parse_artifact?.run_id;
+  const hasTableCell = execution?.verification.source_match.locations.some(
+    (location) => location.representation === 'table_cell',
+  );
+  const parsedArtifact = useQuery({
+    queryKey: ['parse-runs', parseRunId ?? '', 'artifact'],
+    queryFn: () => loadParseArtifact(parseRunId!),
+    enabled: !!parseRunId && !!hasTableCell,
+    retry: false,
+  });
   const notPart = Boolean(
     execution && selectedRun && execution.verification.inputs.extraction_run_id !== selectedRun.id,
   );
@@ -197,9 +293,12 @@ export function VerificationWorkspace({ tenderId, search }: { tenderId: string; 
           : `${results.length} verifications recorded. Verification does not change tender state.`,
       );
       if (selectedRun)
-        await client.invalidateQueries({
-          queryKey: verificationKeys.history(tenderId, selectedRun.id),
-        });
+        await Promise.all([
+          client.invalidateQueries({
+            queryKey: verificationKeys.history(tenderId, selectedRun.id),
+          }),
+          client.invalidateQueries({ queryKey: ['tenders', tenderId, 'verification-results'] }),
+        ]);
       // Show a single outcome inline; the evidence inspector opens only on request.
       if (results.length === 1)
         await navigate({
@@ -215,9 +314,12 @@ export function VerificationWorkspace({ tenderId, search }: { tenderId: string; 
       );
       // Earlier clues in a batch may already be recorded.
       if (selectedRun)
-        await client.invalidateQueries({
-          queryKey: verificationKeys.history(tenderId, selectedRun.id),
-        });
+        await Promise.all([
+          client.invalidateQueries({
+            queryKey: verificationKeys.history(tenderId, selectedRun.id),
+          }),
+          client.invalidateQueries({ queryKey: ['tenders', tenderId, 'verification-results'] }),
+        ]);
       if (
         error instanceof ApiError &&
         (['network_error', 'invalid_response'].includes(error.code) ||
@@ -227,6 +329,8 @@ export function VerificationWorkspace({ tenderId, search }: { tenderId: string; 
         await client.refetchQueries({
           queryKey: verificationKeys.history(tenderId, selectedRun.id),
         });
+      if (selectedRun)
+        await client.refetchQueries({ queryKey: ['tenders', tenderId, 'verification-results'] });
     },
   });
   const clues: Clue[] = [];
@@ -282,20 +386,7 @@ export function VerificationWorkspace({ tenderId, search }: { tenderId: string; 
           },
         }
       : undefined;
-  // ponytail: checks only loaded history pages; more than 100 executions may re-verify a clue.
-  // Old executions retain history, but only a current-policy result satisfies the verify clue count.
-  const isVerified = (inputs: VerificationInputs) =>
-    historyRows.some(
-      (item) =>
-        sameInputs(item.verification.inputs, inputs) &&
-        item.verification.policy_version === CURRENT_VERIFICATION_POLICY,
-    );
-  const unverified =
-    artifact && document && selectedParse && selectedRun
-      ? clueInputs(artifact, document, selectedRun, selectedParse).filter(
-          (inputs) => !isVerified(inputs),
-        )
-      : [];
+  const eligibleInputs = eligibleQuery.data ?? [];
   const updateSearch = (change: Partial<Search>) =>
     // Opening or closing the inspector keeps the reviewer's place in the list.
     navigate({ search: (old) => ({ ...old, ...change }), resetScroll: false });
@@ -310,9 +401,14 @@ export function VerificationWorkspace({ tenderId, search }: { tenderId: string; 
       setArtifactError(message(error, 'artifact'));
     }
   };
-  const retryVerify = () => {
-    const prior = verify.variables?.filter((inputs) => !isVerified(inputs));
-    if (prior?.length && !busy) verify.mutate(prior);
+  const retryVerify = async () => {
+    if (!selectedRun || !selectedParse || busy) return;
+    const currentEligible = await listEligibleVerificationInputs(
+      tenderId,
+      selectedRun.id,
+      selectedParse.id,
+    );
+    if (currentEligible.length) verify.mutate(currentEligible);
   };
   const loadMore = () => history.fetchNextPage();
 
@@ -475,12 +571,353 @@ export function VerificationWorkspace({ tenderId, search }: { tenderId: string; 
           )}
         </div>
       )}
+      {selectedRun && !selectedParse && (
+        <section className="rounded-lg border bg-card p-4 text-sm text-muted-foreground">
+          Choose a parse run to see current verification results. The workspace will not infer a
+          current result from verification history.
+        </section>
+      )}
+      {selectedRun && selectedParse && (
+        <section className="space-y-3">
+          <div className="flex flex-wrap items-center gap-3">
+            <div className="mr-auto">
+              <h2 className="font-semibold">Current verification results</h2>
+              {totals && (
+                <p className="text-xs text-muted-foreground">
+                  Policy {resultPages[0].versions.verification_policy_version} · implementation{' '}
+                  {resultPages[0].versions.implementation_version} · acceptance{' '}
+                  {resultPages[0].versions.acceptance_policy_version}. {totals.clues}{' '}
+                  {totals.clues === 1 ? 'clue' : 'clues'} · {totals.current} current · {totals.none}{' '}
+                  not verified under current policy · {totals.unordered} unordered legacy ·{' '}
+                  {totals.reverification_eligible} eligible.
+                </p>
+              )}
+            </div>
+            <Button
+              size="sm"
+              disabled={
+                !totals ||
+                !eligibleInputs.length ||
+                busy ||
+                verify.isPending ||
+                eligibleQuery.isPending ||
+                eligibleQuery.isError ||
+                results.isPending ||
+                results.isError
+              }
+              onClick={() => {
+                setActionMessage('');
+                if (eligibleInputs.length) verify.mutate(eligibleInputs);
+              }}
+            >
+              {progress
+                ? `Verifying ${progress.done + 1} of ${progress.total}…`
+                : `Verify ${totals?.reverification_eligible ?? 0} ${totals?.reverification_eligible === 1 ? 'clue' : 'clues'} without a current result`}
+            </Button>
+            <BulkAcceptDialog
+              tenderId={tenderId}
+              rows={resultRows}
+              // Reviewers need the extracted values, and the already-decided check needs every clue.
+              disabled={
+                busy || !artifact || results.isPending || results.isError || results.hasNextPage
+              }
+              label={(row) => {
+                const clue = clues.find((candidate) =>
+                  sameInputs(row.candidate, {
+                    collection: candidate.collection,
+                    candidate_index: candidate.candidateIndex,
+                    evidence_index: candidate.evidenceIndex,
+                  }),
+                );
+                const path = inputsPath(row.inputs);
+                return clue && 'extracted_value' in clue.candidate
+                  ? {
+                      title: `${clue.candidate.name} (${path})`,
+                      value: clue.candidate.extracted_value ?? 'No value provided',
+                    }
+                  : { title: path, value: 'Load the extraction artifact to see the value' };
+              }}
+            />
+            <Select
+              value={search.currentState ?? 'all'}
+              onValueChange={(value) =>
+                void updateSearch({
+                  currentState: value === 'all' ? undefined : (value as Search['currentState']),
+                })
+              }
+            >
+              <SelectTrigger aria-label="Filter current state" className="w-40">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">All states</SelectItem>
+                <SelectItem value="current">Current</SelectItem>
+                <SelectItem value="unordered">Unordered</SelectItem>
+                <SelectItem value="none">Not current</SelectItem>
+              </SelectContent>
+            </Select>
+            <Select
+              value={search.sourceMatch ?? 'all'}
+              onValueChange={(value) =>
+                void updateSearch({
+                  sourceMatch:
+                    value === 'all' ? undefined : (value as NonNullable<Search['sourceMatch']>),
+                })
+              }
+            >
+              <SelectTrigger aria-label="Filter source match" className="w-44">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">All source matches</SelectItem>
+                <SelectItem value="unique">Unique</SelectItem>
+                <SelectItem value="ambiguous">Ambiguous</SelectItem>
+                <SelectItem value="not_matched">Not matched</SelectItem>
+                <SelectItem value="unassessed">Unassessed</SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
+          {results.isPending && <p role="status">Loading current verification results…</p>}
+          {results.isError && (
+            <div role="alert">
+              Current results could not be loaded.{' '}
+              <Button onClick={() => void results.refetch()}>Retry</Button>
+            </div>
+          )}
+          {resultRows.length > 0 && (
+            <div className="overflow-x-auto rounded-lg border bg-card shadow-panel">
+              <table
+                aria-label="Current verification results"
+                className="w-full min-w-240 text-left text-sm"
+              >
+                <thead>
+                  <tr>
+                    {[
+                      'Candidate',
+                      'Current state',
+                      'Source match',
+                      'Semantic',
+                      'Acceptance policy',
+                      'Recorded',
+                      'Actions',
+                    ].map((label) => (
+                      <th key={label} className="px-3">
+                        {label}
+                      </th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {resultRows.map((row) => {
+                    const item = row.current_execution;
+                    const v = item?.verification;
+                    const clue = clues.find((candidate) =>
+                      sameInputs(row.candidate, {
+                        collection: candidate.collection,
+                        candidate_index: candidate.candidateIndex,
+                        evidence_index: candidate.evidenceIndex,
+                      }),
+                    );
+                    const method = v?.source_match.method;
+                    return (
+                      <tr
+                        key={`${row.candidate.collection}-${row.candidate.candidate_index}-${row.candidate.evidence_index}`}
+                        className="align-top"
+                      >
+                        <td className="p-3">
+                          <div className="font-mono text-xs">{inputsPath(row.inputs)}</div>
+                          {clue && 'name' in clue.candidate && (
+                            <div className="font-medium">{clue.candidate.name}</div>
+                          )}
+                        </td>
+                        <td className="p-3">
+                          <span className="inline-flex items-center gap-1.5 font-medium">
+                            {row.current_state === 'none' ? (
+                              <CircleX
+                                aria-hidden="true"
+                                className="size-4 text-muted-foreground"
+                              />
+                            ) : row.current_state === 'unordered' ? (
+                              <CircleHelp
+                                aria-hidden="true"
+                                className="size-4 text-muted-foreground"
+                              />
+                            ) : null}
+                            {row.current_state === 'none'
+                              ? 'Not verified under the current policy'
+                              : row.current_state === 'unordered'
+                                ? 'Order unknown'
+                                : 'Current'}
+                          </span>
+                          {row.current_state === 'none' && row.history.earlier_version > 0 && (
+                            <div className="text-xs text-muted-foreground">
+                              {row.history.earlier_version} under{' '}
+                              {row.history.earlier_version === 1
+                                ? 'an earlier policy'
+                                : 'earlier policies'}
+                            </div>
+                          )}
+                          {row.current_state === 'unordered' && (
+                            <div className="text-xs text-muted-foreground">
+                              Several current-policy results exist; their order is unknown.
+                              Re-verify to record an ordered result.
+                            </div>
+                          )}
+                        </td>
+                        <td className="p-3">
+                          {v && (
+                            <>
+                              {asPresentation(sourceMatchPresentation(v.source_match.status))}
+                              {(v.source_match.status === 'unique' ||
+                                v.source_match.status === 'ambiguous') &&
+                                method && (
+                                  <div className="text-xs text-muted-foreground">
+                                    {matchMethodLabel(method, v.source_match.locations)}
+                                  </div>
+                                )}
+                              {(v.source_match.source_text_limitations ?? []).map((limitation) => (
+                                <div key={limitation} className="flex items-start gap-1.5 text-xs">
+                                  <CircleHelp
+                                    aria-hidden="true"
+                                    className="mt-0.5 size-4 shrink-0"
+                                  />
+                                  {sourceLimitationText(limitation)}
+                                </div>
+                              ))}
+                            </>
+                          )}
+                        </td>
+                        <td className="p-3">
+                          {v && asPresentation(semanticPresentation(v.semantic.status))}
+                        </td>
+                        <td className="p-3">
+                          {item && (
+                            <>
+                              {asPresentation(policyPresentation(item.policy.status))}
+                              {humanJudgmentReasons[item.policy.reason] && (
+                                <div className="text-xs text-muted-foreground">
+                                  {humanJudgmentReasons[item.policy.reason]}
+                                </div>
+                              )}
+                            </>
+                          )}
+                        </td>
+                        <td className="p-3">
+                          {item &&
+                            (item.record_sequence == null ? (
+                              row.current_basis === 'single_result' ? (
+                                'Before ordering · only current-policy result'
+                              ) : (
+                                'Before ordering'
+                              )
+                            ) : (
+                              <>
+                                Recorded #{item.record_sequence}
+                                {item.recorded_at ? (
+                                  <time
+                                    className="block text-xs text-muted-foreground"
+                                    dateTime={item.recorded_at}
+                                    title={item.recorded_at}
+                                  >
+                                    {formatDateTime(item.recorded_at)}
+                                  </time>
+                                ) : (
+                                  <div className="text-xs text-muted-foreground">
+                                    Timestamp unavailable
+                                  </div>
+                                )}
+                              </>
+                            ))}
+                          <div className="text-xs text-muted-foreground">
+                            {[
+                              `${row.history.total} records`,
+                              row.history.earlier_version > 0
+                                ? `${row.history.earlier_version} under ${row.history.earlier_version === 1 ? 'an earlier policy' : 'earlier policies'}`
+                                : null,
+                              row.history.unsequenced > 0
+                                ? `${row.history.unsequenced} recorded before ordering`
+                                : null,
+                            ]
+                              .filter(Boolean)
+                              .join(' · ')}
+                          </div>
+                          {row.history.decisions_on_other_executions > 0 && (
+                            <div className="text-xs text-muted-foreground">
+                              {row.history.decisions_on_other_executions} review{' '}
+                              {row.history.decisions_on_other_executions === 1
+                                ? 'decision on another result'
+                                : 'decisions on other results'}
+                            </div>
+                          )}
+                        </td>
+                        <td className="p-2">
+                          <div className="flex flex-col items-start">
+                            {item && (
+                              <Button
+                                size="sm"
+                                variant="ghost"
+                                onClick={(e) => {
+                                  setTrigger(e.currentTarget);
+                                  void updateSearch({
+                                    execution: item.id,
+                                    inspect: true,
+                                    location: undefined,
+                                  });
+                                }}
+                              >
+                                <FileSearch aria-hidden="true" className="size-4" />
+                                Inspect
+                              </Button>
+                            )}
+                            {row.reverification_eligible && (
+                              <Button
+                                size="sm"
+                                variant="ghost"
+                                disabled={busy || verify.isPending}
+                                onClick={() => verify.mutate([row.inputs])}
+                              >
+                                Verify
+                              </Button>
+                            )}
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+          {results.isSuccess && resultRows.length === 0 && (
+            <p className="text-sm">
+              {totals?.clues === 0
+                ? 'No evidence clues in this extraction run.'
+                : `No clues match these filters (${resultPages[0]?.total_matching ?? 0} matching).`}
+            </p>
+          )}
+          {resultPages[0] && (
+            <p className="text-xs text-muted-foreground">
+              {resultPages[0].total_matching} matching results
+            </p>
+          )}
+          {results.hasNextPage && (
+            <Button
+              variant="outline"
+              disabled={results.isFetchingNextPage}
+              onClick={() => void results.fetchNextPage()}
+            >
+              Load more current results
+            </Button>
+          )}
+        </section>
+      )}
       {selectedRun && (
         <section className="space-y-3">
           <div className="flex items-center gap-3">
-            <h2 className="font-semibold">Verification history</h2>
+            <h2 className="font-semibold">Verification history (all records)</h2>
             <span className="text-xs text-muted-foreground">
-              Ordered by execution ID; IDs are not chronological.
+              Legacy records without a recorded order are listed first by ID; that order is not
+              chronological. Newer records follow in recorded order.
             </span>
           </div>
           {history.isPending && <p role="status">Loading execution history…</p>}
@@ -492,12 +929,17 @@ export function VerificationWorkspace({ tenderId, search }: { tenderId: string; 
           )}
           {historyRows.length > 0 && (
             <div className="overflow-x-auto rounded-lg border bg-card shadow-panel">
-              <table className="w-full min-w-240 text-left text-sm">
+              <table
+                aria-label="Verification history"
+                className="w-full min-w-240 text-left text-sm"
+              >
                 <thead>
                   <tr>
                     {[
                       'Candidate path',
+                      'Recorded',
                       'Execution ID',
+                      'Policy',
                       'Parse run',
                       'Evidence resolution',
                       'Source match',
@@ -528,8 +970,31 @@ export function VerificationWorkspace({ tenderId, search }: { tenderId: string; 
                           )}
                         </td>
                         <td className="p-3">
+                          {item.record_sequence == null ? (
+                            'Legacy — order unknown'
+                          ) : (
+                            <>
+                              {item.record_sequence}
+                              {item.recorded_at ? (
+                                <time
+                                  className="block text-xs text-muted-foreground"
+                                  dateTime={item.recorded_at}
+                                  title={item.recorded_at}
+                                >
+                                  {formatDateTime(item.recorded_at)}
+                                </time>
+                              ) : (
+                                <div className="text-xs text-muted-foreground">
+                                  Timestamp unavailable
+                                </div>
+                              )}
+                            </>
+                          )}
+                        </td>
+                        <td className="p-3">
                           <Identifier value={item.id} />
                         </td>
+                        <td className="p-3">{v.policy_version}</td>
                         <td className="p-3">
                           {v.inputs.parse_artifact?.run_id ? (
                             <Identifier value={v.inputs.parse_artifact.run_id} />
@@ -542,6 +1007,13 @@ export function VerificationWorkspace({ tenderId, search }: { tenderId: string; 
                         </td>
                         <td className="p-3">
                           {asPresentation(sourceMatchPresentation(v.source_match.status))}
+                          {(v.source_match.status === 'unique' ||
+                            v.source_match.status === 'ambiguous') &&
+                            v.source_match.method && (
+                              <div className="text-xs text-muted-foreground">
+                                {matchMethodLabel(v.source_match.method, v.source_match.locations)}
+                              </div>
+                            )}
                         </td>
                         <td className="p-3">
                           {asPresentation(semanticPresentation(v.semantic.status))}
@@ -575,12 +1047,7 @@ export function VerificationWorkspace({ tenderId, search }: { tenderId: string; 
             </div>
           )}
           {historyRows.length === 0 && history.isSuccess && (
-            <p className="text-sm">
-              No verification executions for this extraction run in the loaded list.
-            </p>
-          )}
-          {history.hasNextPage && (
-            <p className="text-xs text-muted-foreground">More executions may exist.</p>
+            <p className="text-sm">No verification executions for this extraction run.</p>
           )}
           {history.hasNextPage && (
             <Button
@@ -599,31 +1066,24 @@ export function VerificationWorkspace({ tenderId, search }: { tenderId: string; 
               </Button>
             </div>
           )}
+          {results.isFetchNextPageError && (
+            <div role="alert">
+              More current results could not be loaded.{' '}
+              <Button variant="outline" onClick={() => void results.fetchNextPage()}>
+                Retry loading more
+              </Button>
+            </div>
+          )}
         </section>
       )}
       {selectedRun && (
         <section className="space-y-3">
           <div className="flex items-center gap-3">
             <h2 className="font-semibold">Extraction candidates</h2>
-            {/* Candidates are model output, not tender state; the tag says so without a dashed frame. */}
+            {/* Extraction output is a suggestion, not tender state. */}
             <span className="rounded-sm bg-muted px-1.5 py-0.5 text-xs font-medium text-muted-foreground">
               Unverified
             </span>
-            {artifact && (
-              <Button
-                className="ml-auto"
-                size="sm"
-                disabled={!unverified.length || busy || verify.isPending}
-                onClick={() => {
-                  setActionMessage('');
-                  verify.mutate(unverified);
-                }}
-              >
-                {progress
-                  ? `Verifying ${progress.done + 1} of ${progress.total}…`
-                  : `Verify ${unverified.length} clues (unverified or earlier policy)`}
-              </Button>
-            )}
             <Button
               className={artifact ? undefined : 'ml-auto'}
               variant="outline"
@@ -675,14 +1135,12 @@ export function VerificationWorkspace({ tenderId, search }: { tenderId: string; 
                         <p className="mt-2 text-sm">No evidence clue provided</p>
                       )}
                       {candidate.evidence.map((evidence, evidenceIndex) => {
-                        const matching = historyRows.filter(
-                          (item) =>
-                            artifactMatches(item) &&
-                            sameInputs(item.verification.inputs.candidate, {
-                              collection,
-                              candidate_index: index,
-                              evidence_index: evidenceIndex,
-                            }),
+                        const result = resultRows.find((item) =>
+                          sameInputs(item.candidate, {
+                            collection,
+                            candidate_index: index,
+                            evidence_index: evidenceIndex,
+                          }),
                         );
                         const inputs = inputsFor({
                           collection,
@@ -722,18 +1180,10 @@ export function VerificationWorkspace({ tenderId, search }: { tenderId: string; 
                               </p>
                             )}
                             <p className="mt-2 text-xs text-muted-foreground">
-                              {matching.length === 0
-                                ? 'Not verified'
-                                : `${matching.length} matching executions`}
+                              {result
+                                ? `${result.current_state === 'current' ? 'Current' : result.current_state === 'unordered' ? 'Order unknown' : 'Not verified under the current policy'} · ${result.history.total} history ${result.history.total === 1 ? 'record' : 'records'} · ${result.reverification_eligible ? 'eligible for reverification' : 'not eligible for reverification'}`
+                                : 'Current state is outside the loaded result page or active filters.'}
                             </p>
-                            {matching.map((item) => (
-                              <span
-                                key={item.id}
-                                className="mr-2 font-mono text-xs text-muted-foreground"
-                              >
-                                {item.id}
-                              </span>
-                            ))}
                           </div>
                         );
                       })}
@@ -770,6 +1220,7 @@ export function VerificationWorkspace({ tenderId, search }: { tenderId: string; 
         <ExecutionPanel
           tenderId={tenderId}
           execution={execution}
+          parsedArtifact={parsedArtifact.data}
           artifact={artifactMatches(execution) ? artifact : undefined}
           decisions={decisions.data ?? []}
           decisionsLoading={decisions.isPending}
@@ -799,6 +1250,7 @@ export function VerificationWorkspace({ tenderId, search }: { tenderId: string; 
         location={activeLocation}
         clue={chosenClue}
         execution={execution}
+        parsedArtifact={parsedArtifact.data}
         executionLoading={executionQuery.isPending}
         executionError={
           executionQuery.isError
@@ -827,6 +1279,7 @@ export function VerificationWorkspace({ tenderId, search }: { tenderId: string; 
 function ExecutionPanel({
   tenderId,
   execution,
+  parsedArtifact,
   artifact,
   decisions,
   decisionsLoading,
@@ -835,6 +1288,7 @@ function ExecutionPanel({
 }: {
   tenderId: string;
   execution: VerificationExecution;
+  parsedArtifact?: import('@/features/documents/types').ParsedDocumentArtifact;
   artifact?: ExtractionArtifact;
   decisions: ExecutionDecision[];
   decisionsLoading: boolean;
@@ -861,25 +1315,28 @@ function ExecutionPanel({
           [
             'Source match',
             sourceMatchPresentation(v.source_match.status),
-            v.source_match.method === 'exact'
-              ? 'Exact text match'
-              : v.source_match.method === 'whitespace_normalized'
-                ? 'Matched after whitespace normalization'
-                : v.source_match.diagnostic,
+            v.source_match.method
+              ? matchMethodLabel(v.source_match.method, locations)
+              : v.source_match.diagnostic,
           ],
           ['Semantic', semanticPresentation(v.semantic.status), v.semantic.diagnostic],
           [
             'Acceptance policy',
             policyPresentation(execution.policy.status),
-            execution.policy.reason === 'source_matched_text_requires_human_judgment'
-              ? 'Source text found — correctness needs your judgment'
-              : execution.policy.reason,
+            humanJudgmentReasons[execution.policy.reason] ?? execution.policy.reason,
           ],
         ].map(([label, presentation, diagnostic]) => (
           <div key={String(label)}>
             <h3 className="text-xs font-medium">{String(label)}</h3>
             {asPresentation(presentation as Presentation)}
             <p>{String(diagnostic ?? 'No diagnostic recorded')}</p>
+            {label === 'Source match' &&
+              (v.source_match.source_text_limitations ?? []).map((limitation) => (
+                <p key={limitation} className="flex items-start gap-1.5">
+                  <CircleHelp aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
+                  {sourceLimitationText(limitation)}
+                </p>
+              ))}
             {label === 'Semantic' && <p>Rule ID: {v.semantic.rule_id ?? 'Unknown'}</p>}
             {label === 'Acceptance policy' && (
               <p>Policy version: {execution.policy.verification_policy_version}</p>
@@ -894,9 +1351,7 @@ function ExecutionPanel({
         <ul>
           {locations.map((loc, index) => (
             <li key={`${loc.parse_run_id}-${index}`}>
-              Location {index + 1}: page {loc.location.page ?? 'unknown'}, code-point offsets [
-              {loc.location.start_offset ?? 'unknown'}, {loc.location.end_offset ?? 'unknown'}),
-              geometry {loc.geometry_mapping}
+              Location {index + 1}: {locationDescription(loc, parsedArtifact)}
               <Button size="sm" variant="outline" onClick={(event) => onInspect(index, event)}>
                 Inspect evidence
               </Button>
@@ -923,6 +1378,7 @@ function EvidenceSheet({
   location,
   clue,
   execution,
+  parsedArtifact,
   executionLoading,
   executionError,
   onRetryExecution,
@@ -936,6 +1392,7 @@ function EvidenceSheet({
   location?: VerifiedLocation;
   clue?: Clue;
   execution?: VerificationExecution;
+  parsedArtifact?: import('@/features/documents/types').ParsedDocumentArtifact;
   executionLoading: boolean;
   executionError: string;
   onRetryExecution: () => void;
@@ -949,9 +1406,7 @@ function EvidenceSheet({
   const unique =
     execution?.verification.source_match.status === 'unique' &&
     !!matchedLocation &&
-    matchedLocation.location.page !== null &&
-    matchedLocation.location.start_offset !== null &&
-    matchedLocation.location.end_offset !== null;
+    matchedLocation.location.page !== null;
   const ambiguous = execution?.verification.source_match.status === 'ambiguous';
   const locations = execution?.verification.source_match.locations ?? [];
   const sourceId =
@@ -1007,16 +1462,24 @@ function EvidenceSheet({
             )}
             {unique && (
               <p>
-                {execution.verification.source_match.method === 'exact'
-                  ? 'The clue text was found exactly once on page '
-                  : execution.verification.source_match.method === 'whitespace_normalized'
-                    ? 'The clue text was found once on page '
-                    : 'The clue text was found exactly (exact-v1) once on page '}
-                {matchedLocation!.location.page}
-                {execution.verification.source_match.method === 'whitespace_normalized' &&
-                  ' after whitespace normalization (line breaks and repeated spaces only)'}{' '}
-                at code-point offsets {matchedLocation!.location.start_offset}–
-                {matchedLocation!.location.end_offset}.
+                {matchedLocation!.representation === 'table_cell'
+                  ? `${matchMethodLabel(execution.verification.source_match.method, [matchedLocation!])}: `
+                  : execution.verification.source_match.method === 'exact'
+                    ? 'The clue text was found exactly once on page '
+                    : execution.verification.source_match.method === 'whitespace_normalized'
+                      ? 'The clue text was found once on page '
+                      : 'The clue text was found exactly (exact-v1) once on page '}
+                {matchedLocation!.representation === 'table_cell' ? (
+                  locationDescription(matchedLocation!, parsedArtifact)
+                ) : (
+                  <>
+                    {matchedLocation!.location.page}
+                    {execution.verification.source_match.method === 'whitespace_normalized' &&
+                      ' after whitespace normalization (line breaks and repeated spaces only)'}{' '}
+                    at code-point offsets {matchedLocation!.location.start_offset}–
+                    {matchedLocation!.location.end_offset}.
+                  </>
+                )}
               </p>
             )}
             {ambiguous && (
@@ -1024,11 +1487,7 @@ function EvidenceSheet({
                 <p>The clue text occurs at multiple locations:</p>
                 <ul>
                   {locations.map((loc, index) => (
-                    <li key={index}>
-                      Page {loc.location.page ?? 'unknown'}, code-point offsets [
-                      {loc.location.start_offset ?? 'unknown'},{' '}
-                      {loc.location.end_offset ?? 'unknown'})
-                    </li>
+                    <li key={index}>{locationDescription(loc, parsedArtifact)}</li>
                   ))}
                 </ul>
               </div>
@@ -1036,19 +1495,13 @@ function EvidenceSheet({
             {locations.length === 0 ? (
               <p>Location unknown — no verified page or offsets</p>
             ) : location ? (
-              <p>
-                Selected matched location: page {location.location.page ?? 'unknown'}, offsets [
-                {location.location.start_offset ?? 'unknown'},{' '}
-                {location.location.end_offset ?? 'unknown'}), geometry {location.geometry_mapping}
-              </p>
+              <p>Selected matched location: {locationDescription(location, parsedArtifact)}</p>
             ) : null}
             {locations.length > 0 && !location && (
               <ul>
                 {locations.map((item, index) => (
                   <li key={`${item.parse_run_id}-${index}`}>
-                    Matched location {index + 1}: page {item.location.page ?? 'unknown'}, offsets [
-                    {item.location.start_offset ?? 'unknown'},{' '}
-                    {item.location.end_offset ?? 'unknown'})
+                    Matched location {index + 1}: {locationDescription(item, parsedArtifact)}
                   </li>
                 ))}
               </ul>

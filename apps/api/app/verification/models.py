@@ -67,6 +67,21 @@ class SourceMatchStatus(StrEnum):
     UNASSESSED = "unassessed"
 
 
+class TableCellLocation(DomainModel):
+    table_index: int = Field(ge=0)
+    row_index: int = Field(ge=0)
+    column_index: int = Field(ge=0)
+    start_offset: int = Field(ge=0)
+    end_offset: int = Field(gt=0)
+    cell_bounding_box: BoundingBox
+
+    @model_validator(mode="after")
+    def valid_range(self) -> "TableCellLocation":
+        if self.end_offset <= self.start_offset:
+            raise ValueError("Table cell location requires a non-empty cell text range")
+        return self
+
+
 class VerifiedLocation(DomainModel):
     source_document_id: UUID
     parse_run_id: UUID
@@ -74,19 +89,40 @@ class VerifiedLocation(DomainModel):
     location: EvidenceLocation
     geometry_mapping: GeometryMapping
     bounding_boxes: tuple[BoundingBox, ...] = ()
+    representation: Literal["page_text", "table_cell"] = Field(
+        default="page_text", exclude_if=lambda value: value == "page_text"
+    )
+    table_cell: TableCellLocation | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
 
     @model_validator(mode="after")
     def valid_location(self) -> "VerifiedLocation":
         place = self.location
-        if (
-            place.page is None
-            or place.start_offset is None
-            or place.end_offset is None
-            or place.end_offset <= place.start_offset
+        if place.page is None:
+            raise ValueError("Verified locations require a physical page")
+        if self.representation == "page_text":
+            if (
+                place.start_offset is None
+                or place.end_offset is None
+                or place.end_offset <= place.start_offset
+                or self.table_cell is not None
+            ):
+                raise ValueError("Page text locations require page offsets and no table cell")
+            if (self.geometry_mapping == GeometryMapping.SOURCE) != bool(self.bounding_boxes):
+                raise ValueError("Only source-backed geometry may contain bounding boxes")
+        elif (
+            place.section is not None
+            or place.paragraph is not None
+            or place.start_offset is not None
+            or place.end_offset is not None
+            or self.geometry_mapping != GeometryMapping.UNAVAILABLE
+            or self.bounding_boxes
+            or self.table_cell is None
         ):
-            raise ValueError("Verified locations require a physical page and non-empty offsets")
-        if (self.geometry_mapping == GeometryMapping.SOURCE) != bool(self.bounding_boxes):
-            raise ValueError("Only source-backed geometry may contain bounding boxes")
+            raise ValueError(
+                "Table cell locations require page-only location and unavailable geometry"
+            )
         return self
 
 
@@ -95,6 +131,7 @@ class SourceMatch(DomainModel):
     locations: tuple[VerifiedLocation, ...] = ()
     diagnostic: str | None = Field(default=None, min_length=1)
     method: Literal["exact", "whitespace_normalized"] | None = None
+    source_text_limitations: tuple[str, ...] = Field(default=(), exclude_if=lambda value: not value)
 
     @model_validator(mode="after")
     def valid_locations(self) -> "SourceMatch":
@@ -115,6 +152,10 @@ class SourceMatch(DomainModel):
             and self.method is not None
         ):
             raise ValueError("Unmatched outcomes cannot have a matching method")
+        if self.status in {SourceMatchStatus.UNIQUE, SourceMatchStatus.AMBIGUOUS} and (
+            self.source_text_limitations
+        ):
+            raise ValueError("Located outcomes cannot carry source text limitations")
         return self
 
 

@@ -6,10 +6,10 @@ context. It locates text only; it neither verifies nor reinterprets the evidence
 
 from typing import Literal
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
-from app.parsing.models import ParsedPage, ParsingStatus
-from app.verification.whitespace import whitespace_equivalent
+from app.parsing.models import ParsedPage, ParsingStatus, TableCellStatus
+from app.verification.whitespace import whitespace_equivalent, whitespace_matches
 
 ExcerptStatus = Literal[
     "at_recorded_offsets",
@@ -19,7 +19,19 @@ ExcerptStatus = Literal[
     "page_failed",
     "page_unavailable",
     "parse_unavailable",
+    "table_cell_match",
+    "lineage_unavailable",
 ]
+
+TableCellBasis = Literal["verification_lineage", "relocated"]
+
+
+class TableCellExcerpt(BaseModel):
+    table_index: int
+    row_index: int
+    column_index: int
+    basis: TableCellBasis
+
 
 # Enough surrounding lines to read a clause without returning the whole page.
 CONTEXT_LINES = 2
@@ -34,10 +46,18 @@ class SourceExcerpt(BaseModel):
     quote_end: int | None = None
     truncated_before: bool = False
     truncated_after: bool = False
+    table_cell: TableCellExcerpt | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
 
 
 def source_excerpt(
-    page: ParsedPage, quote: str, start_offset: int | None, end_offset: int | None
+    page: ParsedPage,
+    quote: str,
+    start_offset: int | None,
+    end_offset: int | None,
+    *,
+    relocate_cells: bool = False,
 ) -> SourceExcerpt:
     if page.status == ParsingStatus.FAILED:
         return SourceExcerpt(status="page_failed")
@@ -51,10 +71,74 @@ def source_excerpt(
     # Same exact-substring rule as source matching; several hits are not guessed between.
     first = text.find(quote)
     if first == -1:
+        if relocate_cells and start_offset is None and end_offset is None:
+            return _relocate_cell(page, quote)
         return SourceExcerpt(status="quote_not_found")
     if text.find(quote, first + 1) != -1:
         return SourceExcerpt(status="ambiguous_text_match")
     return _window(text, first, first + len(quote), "unique_text_match")
+
+
+def table_cell_excerpt(
+    page: ParsedPage,
+    quote: str,
+    table_index: int,
+    row_index: int,
+    column_index: int,
+    start_offset: int,
+    end_offset: int,
+    basis: TableCellBasis,
+) -> SourceExcerpt:
+    cell = _cell(page, table_index, row_index, column_index)
+    if cell is None or cell.text is None or end_offset > len(cell.text):
+        return SourceExcerpt(status="lineage_unavailable")
+    if not whitespace_equivalent(cell.text[start_offset:end_offset], quote):
+        return SourceExcerpt(status="lineage_unavailable")
+    excerpt = _window(cell.text, start_offset, end_offset, "table_cell_match")
+    excerpt.table_cell = TableCellExcerpt(
+        table_index=table_index, row_index=row_index, column_index=column_index, basis=basis
+    )
+    return excerpt
+
+
+def _cell(page: ParsedPage, table_index: int, row_index: int, column_index: int):
+    table = next((item for item in page.tables if item.table_index == table_index), None)
+    if table is None:
+        return None
+    return next(
+        (
+            cell
+            for cell in table.cells
+            if cell.row_index == row_index
+            and cell.column_index == column_index
+            and cell.status == TableCellStatus.TEXT
+        ),
+        None,
+    )
+
+
+def _relocate_cell(page: ParsedPage, quote: str) -> SourceExcerpt:
+    occurrences = []
+    page_matches = whitespace_matches(page.text, quote)
+    for table in page.tables:
+        for cell in table.cells:
+            if cell.status != TableCellStatus.TEXT or cell.text is None:
+                continue
+            for start, end in whitespace_matches(cell.text, quote):
+                occurrences.append((table, cell, start, end))
+    if len(page_matches) + len(occurrences) > 1:
+        return SourceExcerpt(status="ambiguous_text_match")
+    if not occurrences:
+        return SourceExcerpt(status="quote_not_found")
+    table, cell, start, end = occurrences[0]
+    excerpt = _window(cell.text, start, end, "table_cell_match")
+    excerpt.table_cell = TableCellExcerpt(
+        table_index=table.table_index,
+        row_index=cell.row_index,
+        column_index=cell.column_index,
+        basis="relocated",
+    )
+    return excerpt
 
 
 def _window(text: str, start: int, end: int, status: ExcerptStatus) -> SourceExcerpt:

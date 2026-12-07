@@ -34,6 +34,23 @@ import type { BaselineConflict, BaselineRequest, ConflictRecord } from './types'
 import { ConflictStatus } from './presentation';
 import { AmendmentReconciliation } from '@/features/reconciliation/AmendmentReconciliation';
 
+/** Mirrors the server's acceptance preconditions; the server still enforces them. */
+export function isAcceptEligible(execution: VerificationExecution) {
+  return (
+    execution.policy.status === 'eligible_for_human_decision' &&
+    execution.verification.resolution.status === 'resolved' &&
+    execution.verification.source_match.status === 'unique' &&
+    ((execution.verification.semantic.status === 'supported' &&
+      !!execution.verification.semantic.rule_id) ||
+      (execution.policy.reason === 'source_matched_text_requires_human_judgment' &&
+        execution.verification.semantic.status === 'unsupported') ||
+      (execution.policy.reason === 'source_matched_scalar_requires_human_judgment' &&
+        execution.verification.semantic.status === 'unsupported' &&
+        execution.verification.semantic.diagnostic === 'quote_value_not_safely_normalized')) &&
+    execution.verification.inputs.document_kind === 'original'
+  );
+}
+
 export function DecisionForm({
   tenderId,
   execution,
@@ -53,15 +70,7 @@ export function DecisionForm({
   const [notice, setNotice] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const lock = useRef(false);
-  const eligible =
-    execution.policy.status === 'eligible_for_human_decision' &&
-    execution.verification.resolution.status === 'resolved' &&
-    execution.verification.source_match.status === 'unique' &&
-    ((execution.verification.semantic.status === 'supported' &&
-      !!execution.verification.semantic.rule_id) ||
-      (execution.policy.reason === 'source_matched_text_requires_human_judgment' &&
-        execution.verification.semantic.status === 'unsupported')) &&
-    execution.verification.inputs.document_kind === 'original';
+  const eligible = isAcceptEligible(execution);
   const mutation = useMutation({
     mutationKey: ['review-decision', tenderId, execution.id],
     retry: false,

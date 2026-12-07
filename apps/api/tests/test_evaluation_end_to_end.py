@@ -28,6 +28,7 @@ from app.evaluation.tenderdiff_adapter import (
     run_tenderdiff_case,
     tenderdiff_outputs,
 )
+from app.extraction.instructions import PROMPT_VERSION, prompt_fingerprint
 from app.extraction.provider import (
     ExtractionProviderError,
     ExtractionRequest,
@@ -126,6 +127,11 @@ def test_live_run_records_provider_kinds_without_constructing_openai_clients(tmp
         "baseline": "custom-baseline",
         "tenderdiff_extraction": "custom-extraction",
     }
+    tenderdiff_method = artifact["methods"]["tenderdiff"]
+    assert tenderdiff_method["extraction_prompt_version"] == PROMPT_VERSION
+    assert tenderdiff_method["extraction_prompt_fingerprints"]["native_pdf"] == prompt_fingerprint(
+        "native_pdf"
+    )
     limitations = " ".join(artifact["limitations"])
     assert "normalized-scalar-equality-v1" in limitations
     assert "source_matched_text_requires_human_judgment" in limitations
@@ -430,3 +436,19 @@ def test_upload_uses_injected_session_factory_and_storage(monkeypatch):
 
 
 pytestmark = pytest.mark.filterwarnings("ignore::DeprecationWarning")
+
+
+def test_simulated_reviewer_judges_the_deterministic_clue_over_an_earlier_scalar_clue():
+    from app.evaluation.reviewers import policy_original
+    from app.evaluation.tenderdiff_adapter import _simulated_review_policy
+
+    def check(reason):
+        return ({}, {"policy": {"status": "eligible_for_human_decision", "reason": reason}})
+
+    sentence = check("source_matched_scalar_requires_human_judgment")
+    value_only = check("supported_unique_evidence")
+    policy = _simulated_review_policy([sentence, value_only], value_only)
+    assert policy_original(policy["status"], policy["reason"]).decision == "accept"
+    # Without a deterministic clue the human-judgment reason is still deferred.
+    policy = _simulated_review_policy([sentence], None)
+    assert policy_original(policy["status"], policy["reason"]).decision == "defer"

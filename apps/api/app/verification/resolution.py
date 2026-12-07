@@ -16,7 +16,7 @@ from app.db.repositories import (
 from app.documents.storage import BlobNotFoundError, BlobStorageError, LocalBlobStorage
 from app.extraction.inputs import serialize_parsed_document
 from app.extraction.service import ExtractionArtifactIntegrityError, ProcurementExtractionService
-from app.parsing.models import ParsedDocument, ParsedPage, ParsingStatus
+from app.parsing.models import ParsedDocument, ParsedPage
 from app.parsing.service import DocumentParsingService, ParseArtifactIntegrityError
 from app.verification.models import EvidenceResolution, EvidenceResolutionStatus, VerificationInputs
 
@@ -184,12 +184,6 @@ def _resolve_candidate_page(
     page = next((item for item in document.pages if item.page_number == page_number), None)
     if page is None:
         return _outcome(inputs, EvidenceResolutionStatus.INVALID_REFERENCE, "physical_page_invalid")
-    if page.status == ParsingStatus.FAILED:
-        return _outcome(inputs, EvidenceResolutionStatus.UNSUPPORTED_SOURCE, "page_parsing_failed")
-    if not page.text and not any(cell.text for table in page.tables for cell in table.cells):
-        return _outcome(
-            inputs, EvidenceResolutionStatus.UNSUPPORTED_SOURCE, "page_content_unavailable"
-        )
     return ResolvedEvidence(
         inputs,
         EvidenceResolution(status=EvidenceResolutionStatus.RESOLVED),

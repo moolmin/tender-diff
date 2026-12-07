@@ -398,6 +398,20 @@ def _safe_validation_errors(exc: ValidationError) -> list[dict]:
     ]
 
 
+def openai_response_output(response: Any) -> tuple[list[str], bool]:
+    output_texts = []
+    refusal = False
+    for item in response.output:
+        if item.type != "message":
+            continue
+        for part in item.content:
+            if part.type == "output_text":
+                output_texts.append(part.text)
+            elif part.type == "refusal":
+                refusal = True
+    return output_texts, refusal and not output_texts
+
+
 class OpenAIExtractionProvider:
     def __init__(self, settings: LLMSettings, client: Any | None = None):
         if not settings.model:
@@ -454,11 +468,14 @@ class OpenAIExtractionProvider:
             content = [{"type": "input_text", "text": request.input.text}]
         started = time.monotonic()
         try:
-            response = self._client.responses.parse(
+            # Use create so response status is checked before structured parsing.
+            from openai.lib._parsing._responses import type_to_text_format_param
+
+            response = self._client.responses.create(
                 model=self._settings.model,
                 instructions=request.instructions,
                 input=[{"role": "user", "content": content}],
-                text_format=_ProviderOutput,
+                text={"format": type_to_text_format_param(_ProviderOutput)},
                 max_output_tokens=self._settings.max_output_tokens,
                 store=False,
                 tools=[],
@@ -477,8 +494,6 @@ class OpenAIExtractionProvider:
             if code == "provider_rejected_request":
                 raise ExtractionRequestError(code) from None
             raise ExtractionProviderError(code) from None
-        except ValidationError as exc:
-            raise ExtractionOutputError("schema_validation", _safe_validation_errors(exc)) from None
 
         duration = time.monotonic() - started
         metadata = ExtractionMetadata(
@@ -497,15 +512,18 @@ class OpenAIExtractionProvider:
             raise ExtractionIncompleteError(metadata=metadata)
         if response.status != "completed":
             raise ExtractionProviderError("provider_failure", metadata=metadata)
-        parsed = response.output_parsed
-        if parsed is None:
-            refusal = any(
-                item.type == "message" and any(part.type == "refusal" for part in item.content)
-                for item in response.output
-            )
-            if refusal:
-                raise ExtractionRefusalError(metadata=metadata)
+        output_texts, refusal = openai_response_output(response)
+        if refusal:
+            raise ExtractionRefusalError(metadata=metadata)
+        if not output_texts:
             raise ExtractionOutputError("response_parsing", metadata=metadata)
+        try:
+            parsed_outputs = [_ProviderOutput.model_validate_json(text) for text in output_texts]
+        except ValidationError as exc:
+            raise ExtractionOutputError(
+                "schema_validation", _safe_validation_errors(exc), metadata=metadata
+            ) from None
+        parsed = parsed_outputs[0]
         try:
             output = parsed.to_contract()
         except ExtractionProviderError as exc:

@@ -5,15 +5,16 @@ from dataclasses import replace
 from datetime import UTC, datetime
 from decimal import Decimal
 from threading import BoundedSemaphore, Event
+from types import SimpleNamespace
 from uuid import UUID, uuid4
 
 import pytest
 from fastapi.encoders import jsonable_encoder
 from fastapi.testclient import TestClient
-from sqlalchemy import func, select, update
+from sqlalchemy import func, insert, select, update
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session, sessionmaker
-from test_persistence_integration import _create_verification_case
+from test_persistence_integration import _create_verification_case, _verification_record_values
 from test_reconciliation_baseline import case as baseline_case
 from test_reconciliation_baseline import persist_case
 from test_reconciliation_operations import case as amendment_case
@@ -63,18 +64,31 @@ from app.db.repositories import (
 from app.domain.metadata import MetadataApproval, MetadataChoice, NormalizationChoice
 from app.domain.models import (
     DecimalValue,
+    DocumentKind,
     EvidenceLocation,
     EvidenceSpan,
     OperationKind,
     ParseRun,
+    SourceDocument,
     Tender,
 )
 from app.extraction.artifacts import canonical_artifact_bytes
 from app.extraction.models import AmendmentProposal, ProcurementCategory
 from app.main import create_app
 from app.parsing.config import ParsingConfig
-from app.parsing.models import ParsingStatus
+from app.parsing.models import (
+    BoundingBox,
+    GeometryMapping,
+    ParsedDocument,
+    ParsedPage,
+    ParsedTable,
+    ParsedTableCell,
+    ParsingStatus,
+    TableCellStatus,
+    TableExtractionStatus,
+)
 from app.parsing.pdfplumber_adapter import parser_metadata
+from app.parsing.service import DocumentParsingService
 from app.reconciliation import (
     AmendmentReviewDecision,
     ApplicationPreconditions,
@@ -87,6 +101,21 @@ from app.reconciliation import (
 )
 from app.reconciliation.application import _value_sha
 from app.reconciliation.operations import OperationResolutionError, proposal_fingerprint
+from app.verification import (
+    ACCEPTANCE_POLICY_VERSION,
+    SOURCE_MATCH_POLICY_VERSION,
+    VERIFICATION_IMPLEMENTATION_VERSION,
+)
+from app.verification.models import (
+    EvidenceResolution,
+    EvidenceResolutionStatus,
+    ParseArtifactReference,
+    SemanticStatus,
+    SourceMatch,
+    SourceMatchStatus,
+    TableCellLocation,
+    VerifiedLocation,
+)
 from app.verification.policy import HumanDecisionKind
 
 pytest_plugins = ("test_persistence_integration",)
@@ -108,6 +137,606 @@ def _client(monkeypatch, engine, *, raise_server_exceptions=True, capacity=None)
         client=("127.0.0.1", 50000),
         raise_server_exceptions=raise_server_exceptions,
     )
+
+
+def _assert_execution_response_matches(actual, expected):
+    encoded_expected = jsonable_encoder(expected)
+    actual = dict(actual)
+    actual_timestamp = actual.pop("recorded_at")
+    expected_timestamp = encoded_expected.pop("recorded_at")
+    assert actual_timestamp is not None
+    assert expected_timestamp is not None
+    assert datetime.fromisoformat(
+        actual_timestamp.replace("Z", "+00:00")
+    ) == datetime.fromisoformat(expected_timestamp.replace("Z", "+00:00"))
+    assert actual == encoded_expected
+
+
+def _verification_results_fixture(engine, *, clue_count=3):
+    tender_id, document_id, extraction, parse_run, execution = _create_verification_case(engine)
+    artifact = dict(extraction.result_artifact)
+    output = dict(artifact["output"])
+    candidate = output["requirements"][0]
+    output["requirements"] = [candidate] * clue_count
+    artifact["output"] = output
+    artifact_bytes = canonical_artifact_bytes(artifact)
+    config = {
+        **extraction.configuration,
+        "artifact_sha256": hashlib.sha256(artifact_bytes).hexdigest(),
+        "artifact_size_bytes": len(artifact_bytes),
+    }
+    with Session(engine) as session, session.begin():
+        session.execute(
+            update(ExtractionRunRecord)
+            .where(ExtractionRunRecord.id == extraction.id)
+            .values(configuration=config, result_artifact=artifact)
+        )
+    return (
+        tender_id,
+        document_id,
+        replace(extraction, configuration=config, result_artifact=artifact),
+        parse_run,
+        execution,
+    )
+
+
+def _inputs_for(execution, *, clue_index=0, extraction=None, parse_run=None):
+    inputs = execution.verification.inputs
+    extraction = extraction or SimpleNamespace(
+        id=inputs.extraction_run_id,
+        configuration={"artifact_sha256": inputs.extraction_artifact_sha256},
+    )
+    parse_run = parse_run or SimpleNamespace(
+        id=inputs.parse_artifact.run_id,
+        artifact_sha256=inputs.parse_artifact.artifact_sha256,
+    )
+    return inputs.model_copy(
+        update={
+            "extraction_run_id": extraction.id,
+            "extraction_artifact_sha256": extraction.configuration["artifact_sha256"],
+            "candidate": inputs.candidate.model_copy(update={"candidate_index": clue_index}),
+            "parse_artifact": ParseArtifactReference(
+                run_id=parse_run.id,
+                artifact_sha256=parse_run.artifact_sha256,
+            ),
+        }
+    )
+
+
+def _persist_result(
+    engine,
+    tender_id,
+    execution,
+    inputs,
+    *,
+    current=True,
+    source_match=None,
+    session=None,
+    legacy=False,
+):
+    verification_version = (
+        SOURCE_MATCH_POLICY_VERSION if current else "source-match-and-bounded-semantics-v2"
+    )
+    implementation_version = (
+        VERIFICATION_IMPLEMENTATION_VERSION if current else "trusted-local-verification-v2"
+    )
+    verification = execution.verification.model_copy(
+        update={
+            "inputs": inputs,
+            "policy_version": verification_version,
+            "implementation_version": implementation_version,
+            **({"source_match": source_match} if source_match else {}),
+        }
+    )
+    policy_version = ACCEPTANCE_POLICY_VERSION if current else "human-review-readiness-v2"
+    policy = execution.policy.model_copy(
+        update={
+            "inputs": inputs,
+            "policy_version": policy_version,
+            "verification_policy_version": verification_version,
+            "verification_implementation_version": implementation_version,
+        }
+    )
+    result = replace(
+        execution,
+        id=uuid4(),
+        tender_id=tender_id,
+        verification=verification,
+        policy=policy,
+    )
+    if legacy:
+        values = _verification_record_values(result)
+        values.update(record_sequence=None, recorded_at=None)
+        if session is not None:
+            session.execute(insert(VerificationExecutionRecord).values(**values))
+        else:
+            with Session(engine) as db_session, db_session.begin():
+                db_session.execute(insert(VerificationExecutionRecord).values(**values))
+        return replace(result, record_sequence=None, recorded_at=None)
+    if session is not None:
+        return VerificationExecutionRepository(session).add(result)
+    with Session(engine) as db_session, db_session.begin():
+        return VerificationExecutionRepository(db_session).add(result)
+
+
+def _get_verification_results(client, tender_id, extraction, parse_run, **params):
+    return client.get(
+        f"/api/tenders/{tender_id}/verification-results",
+        headers={"host": "localhost:8000"},
+        params={
+            "extraction_run_id": extraction.id,
+            "parse_run_id": parse_run.id,
+            **params,
+        },
+    )
+
+
+@pytest.mark.integration
+def test_verification_results_hides_unknown_and_foreign_extraction_runs(
+    migrated_schema, monkeypatch
+):
+    engine, _ = migrated_schema
+    tender_id, _, extraction, parse_run, _ = _create_verification_case(engine)
+    _, _, other_extraction, _, _ = _create_verification_case(engine)
+    different_document_id = uuid4()
+    different_sha = hashlib.sha256(uuid4().bytes).hexdigest()
+    now = datetime.now(UTC)
+    different_parse = ParseRun(
+        id=uuid4(),
+        source_document_id=different_document_id,
+        source_sha256=different_sha,
+        metadata=parser_metadata(ParsingConfig()),
+        outcome=ParsingStatus.SUCCESS,
+        artifact_sha256="e" * 64,
+        artifact_size_bytes=1,
+        started_at=now,
+        finished_at=now,
+    )
+    with Session(engine) as session, session.begin():
+        SourceDocumentRepository(session).add(
+            SourceDocument(
+                id=different_document_id,
+                tender_id=tender_id,
+                kind=DocumentKind.AMENDMENT,
+                filename="different.pdf",
+                content_sha256=different_sha,
+            )
+        )
+        DocumentParseRunRepository(session).add(different_parse)
+    with _client(monkeypatch, engine) as client:
+        unknown = client.get(
+            f"/api/tenders/{tender_id}/verification-results",
+            headers={"host": "localhost:8000"},
+            params={"extraction_run_id": uuid4(), "parse_run_id": parse_run.id},
+        )
+        foreign = client.get(
+            f"/api/tenders/{tender_id}/verification-results",
+            headers={"host": "localhost:8000"},
+            params={"extraction_run_id": other_extraction.id, "parse_run_id": parse_run.id},
+        )
+        mismatched = client.get(
+            f"/api/tenders/{tender_id}/verification-results",
+            headers={"host": "localhost:8000"},
+            params={"extraction_run_id": extraction.id, "parse_run_id": different_parse.id},
+        )
+    assert unknown.status_code == 404
+    assert unknown.json()["error"]["code"] == "extraction_run_not_found"
+    assert foreign.status_code == 404
+    assert foreign.json()["error"]["code"] == "extraction_run_not_found"
+    assert mismatched.status_code == 409
+    assert mismatched.json()["error"]["code"] == "provenance_mismatch"
+
+
+@pytest.mark.integration
+def test_verification_results_pages_full_history_and_counts_per_clue(migrated_schema, monkeypatch):
+    engine, _ = migrated_schema
+    tender_id, _, extraction, parse_run, base = _verification_results_fixture(engine)
+    with Session(engine) as session, session.begin():
+        for index in range(55):
+            _persist_result(
+                engine,
+                tender_id,
+                base,
+                _inputs_for(base, extraction=extraction, parse_run=parse_run),
+                current=index % 2 == 0,
+                session=session,
+            )
+            _persist_result(
+                engine,
+                tender_id,
+                base,
+                _inputs_for(base, extraction=extraction, parse_run=parse_run),
+                current=index % 2 != 0,
+                session=session,
+            )
+        _persist_result(
+            engine,
+            tender_id,
+            base,
+            _inputs_for(base, clue_index=1, extraction=extraction, parse_run=parse_run),
+            session=session,
+        )
+    monkeypatch.setattr(DocumentParsingService, "load_artifact_bytes", lambda self, run: b"")
+    with _client(monkeypatch, engine) as client:
+        whole = _get_verification_results(client, tender_id, extraction, parse_run)
+        pages = [
+            _get_verification_results(
+                client, tender_id, extraction, parse_run, limit=1, offset=offset
+            )
+            for offset in range(3)
+        ]
+    assert whole.status_code == 200
+    body = whole.json()
+    assert body["totals"] == {
+        "clues": 3,
+        "current": 2,
+        "unordered": 0,
+        "none": 1,
+        "reverification_eligible": 1,
+    }
+    assert body["items"][0]["history"]["total"] == 110
+    assert body["items"][0]["history"]["current_version"] == 55
+    assert body["items"][0]["history"]["earlier_version"] == 55
+    assert body["items"][0]["current_state"] == "current"
+    assert body["items"][1]["current_state"] == "current"
+    assert body["items"][2]["reverification_reason"] == "not_verified"
+    assert [item for page in pages for item in page.json()["items"]] == body["items"]
+    assert all(page.json()["totals"] == body["totals"] for page in pages)
+
+
+@pytest.mark.integration
+def test_verification_results_classifies_legacy_histories(migrated_schema, monkeypatch):
+    engine, _ = migrated_schema
+    tender_id, _, extraction, parse_run, base = _verification_results_fixture(engine, clue_count=4)
+    with Session(engine) as session, session.begin():
+        _persist_result(
+            engine,
+            tender_id,
+            base,
+            _inputs_for(base, clue_index=0, extraction=extraction, parse_run=parse_run),
+            session=session,
+            legacy=True,
+        )
+        _persist_result(
+            engine,
+            tender_id,
+            base,
+            _inputs_for(base, clue_index=1, extraction=extraction, parse_run=parse_run),
+            session=session,
+            legacy=True,
+        )
+        _persist_result(
+            engine,
+            tender_id,
+            base,
+            _inputs_for(base, clue_index=1, extraction=extraction, parse_run=parse_run),
+            session=session,
+            legacy=True,
+        )
+        _persist_result(
+            engine,
+            tender_id,
+            base,
+            _inputs_for(base, clue_index=2, extraction=extraction, parse_run=parse_run),
+            session=session,
+            legacy=True,
+        )
+        _persist_result(
+            engine,
+            tender_id,
+            base,
+            _inputs_for(base, clue_index=2, extraction=extraction, parse_run=parse_run),
+            session=session,
+            legacy=True,
+        )
+        sequenced = _persist_result(
+            engine,
+            tender_id,
+            base,
+            _inputs_for(base, clue_index=2, extraction=extraction, parse_run=parse_run),
+            session=session,
+        )
+        _persist_result(
+            engine,
+            tender_id,
+            base,
+            _inputs_for(base, clue_index=3, extraction=extraction, parse_run=parse_run),
+            current=False,
+            session=session,
+            legacy=True,
+        )
+    monkeypatch.setattr(DocumentParsingService, "load_artifact_bytes", lambda self, run: b"")
+    with _client(monkeypatch, engine) as client:
+        response = _get_verification_results(client, tender_id, extraction, parse_run)
+    assert response.status_code == 200
+    first, second, third, fourth = response.json()["items"]
+    assert (first["current_state"], first["current_basis"]) == ("current", "single_result")
+    assert second["current_state"] == "unordered"
+    assert second["current_execution"] is None
+    assert second["reverification_reason"] == "current_policy_unordered"
+    assert third["current_state"] == "current"
+    assert third["current_basis"] == "recorded_order"
+    assert third["current_execution"]["id"] == str(sequenced.id)
+    assert third["history"]["unsequenced"] == 2
+    assert third["reverification_eligible"] is False
+    assert fourth["current_state"] == "none"
+    assert fourth["reverification_reason"] == "earlier_policy_only"
+
+
+@pytest.mark.integration
+def test_verification_results_isolates_parse_and_extraction_runs(migrated_schema, monkeypatch):
+    engine, _ = migrated_schema
+    tender_id, _, extraction, parse_run, base = _verification_results_fixture(engine)
+    other_parse = parse_run.model_copy(update={"id": uuid4(), "artifact_sha256": "f" * 64})
+    other_extraction = replace(extraction, id=uuid4())
+    with Session(engine) as session, session.begin():
+        DocumentParseRunRepository(session).add(other_parse)
+        ExtractionRunRepository(session).add(other_extraction)
+    _persist_result(
+        engine,
+        tender_id,
+        base,
+        _inputs_for(base, extraction=extraction, parse_run=parse_run),
+    )
+    _persist_result(
+        engine,
+        tender_id,
+        base,
+        _inputs_for(base, extraction=other_extraction, parse_run=parse_run),
+    )
+    monkeypatch.setattr(DocumentParsingService, "load_artifact_bytes", lambda self, run: b"")
+    with _client(monkeypatch, engine) as client:
+        original_parse = _get_verification_results(client, tender_id, extraction, parse_run).json()
+        other_parse_body = _get_verification_results(
+            client, tender_id, extraction, other_parse
+        ).json()
+        original_extraction = _get_verification_results(
+            client, tender_id, extraction, parse_run
+        ).json()
+        other_extraction_body = _get_verification_results(
+            client, tender_id, other_extraction, parse_run
+        ).json()
+    assert original_parse["items"][0]["current_state"] == "current"
+    assert original_parse["items"][0]["history"]["total"] == 1
+    assert other_parse_body["items"][0]["current_state"] == "none"
+    assert other_parse_body["items"][0]["reverification_reason"] == "not_verified"
+    assert other_parse_body["items"][0]["history"]["total"] == 0
+    assert original_extraction["items"][0]["current_state"] == "current"
+    assert other_extraction_body["items"][0]["current_state"] == "current"
+    assert other_extraction_body["items"][0]["history"]["total"] == 1
+
+
+@pytest.mark.integration
+def test_verification_results_keeps_current_policy_ahead_of_later_earlier_policy(
+    migrated_schema, monkeypatch
+):
+    engine, _ = migrated_schema
+    tender_id, _, extraction, parse_run, base = _verification_results_fixture(engine)
+    inputs = _inputs_for(base, extraction=extraction, parse_run=parse_run)
+    earlier_match = SourceMatch(status=SourceMatchStatus.NOT_MATCHED)
+    current_match = SourceMatch(
+        status=SourceMatchStatus.UNIQUE,
+        locations=(
+            VerifiedLocation(
+                source_document_id=inputs.source_document_id,
+                parse_run_id=parse_run.id,
+                parse_artifact_sha256=parse_run.artifact_sha256,
+                location=EvidenceLocation(page=1, start_offset=0, end_offset=1),
+                geometry_mapping=GeometryMapping.UNAVAILABLE,
+            ),
+        ),
+    )
+    selected = _persist_result(
+        engine,
+        tender_id,
+        base,
+        inputs,
+        source_match=current_match,
+    )
+    later_earlier = _persist_result(
+        engine,
+        tender_id,
+        base,
+        inputs,
+        current=False,
+        source_match=earlier_match,
+    )
+    assert later_earlier.record_sequence > selected.record_sequence
+    monkeypatch.setattr(DocumentParsingService, "load_artifact_bytes", lambda self, run: b"")
+    with _client(monkeypatch, engine) as client:
+        response = _get_verification_results(client, tender_id, extraction, parse_run)
+    assert response.status_code == 200
+    assert response.json()["items"][0]["current_execution"]["id"] == str(selected.id)
+    assert response.json()["items"][0]["history"]["current_version"] == 1
+    assert response.json()["items"][0]["history"]["earlier_version"] == 1
+
+
+@pytest.mark.integration
+def test_verification_results_filters_preserve_totals_and_order(migrated_schema, monkeypatch):
+    engine, _ = migrated_schema
+    tender_id, _, extraction, parse_run, base = _verification_results_fixture(engine)
+    _persist_result(
+        engine,
+        tender_id,
+        base,
+        _inputs_for(base, extraction=extraction, parse_run=parse_run),
+    )
+    monkeypatch.setattr(DocumentParsingService, "load_artifact_bytes", lambda self, run: b"")
+    with _client(monkeypatch, engine) as client:
+        all_items = _get_verification_results(client, tender_id, extraction, parse_run).json()
+        current = _get_verification_results(
+            client, tender_id, extraction, parse_run, current_state="current"
+        ).json()
+        matched = _get_verification_results(
+            client, tender_id, extraction, parse_run, source_match="unassessed"
+        ).json()
+        eligible = _get_verification_results(
+            client, tender_id, extraction, parse_run, reverification_eligible="true"
+        ).json()
+        repeated = _get_verification_results(client, tender_id, extraction, parse_run).json()
+    assert all_items["totals"] == current["totals"] == matched["totals"] == eligible["totals"]
+    assert current["total_matching"] == 1
+    assert matched["total_matching"] == 1
+    assert eligible["total_matching"] == 2
+    assert [item["candidate"] for item in all_items["items"]] == [
+        item["candidate"] for item in repeated["items"]
+    ]
+
+
+@pytest.mark.integration
+def test_verification_results_post_reverification_is_read_only(migrated_schema, monkeypatch):
+    engine, _ = migrated_schema
+    tender_id, _, extraction, parse_run, base = _create_verification_case(engine)
+    inputs = base.verification.inputs.model_dump(mode="json")
+    with _client(monkeypatch, engine) as client:
+        first = client.post(
+            f"/api/tenders/{tender_id}/verification-executions",
+            headers={"host": "localhost:8000"},
+            json={"inputs": inputs},
+        )
+        second = client.post(
+            f"/api/tenders/{tender_id}/verification-executions",
+            headers={"host": "localhost:8000"},
+            json={"inputs": inputs},
+        )
+        assert first.status_code == second.status_code == 201
+        with Session(engine) as session:
+            counts_before = (
+                session.scalar(select(func.count()).select_from(VerificationExecutionRecord)),
+                session.scalar(select(func.count()).select_from(ReviewDecisionRecord)),
+            )
+        monkeypatch.setattr(DocumentParsingService, "load_artifact_bytes", lambda self, run: b"")
+        result = _get_verification_results(client, tender_id, extraction, parse_run)
+        with Session(engine) as session:
+            counts_after = (
+                session.scalar(select(func.count()).select_from(VerificationExecutionRecord)),
+                session.scalar(select(func.count()).select_from(ReviewDecisionRecord)),
+            )
+    assert result.status_code == 200
+    item = result.json()["items"][0]
+    assert item["current_execution"]["id"] == second.json()["id"]
+    assert second.json()["record_sequence"] > first.json()["record_sequence"]
+    assert item["reverification_eligible"] is False
+    assert counts_after == counts_before
+
+
+@pytest.mark.integration
+def test_verification_results_keeps_decisions_on_their_original_execution(
+    migrated_schema, monkeypatch
+):
+    engine, _ = migrated_schema
+    tender_id, _, extraction, parse_run, base = _create_verification_case(engine)
+    endpoint = f"/api/tenders/{tender_id}/verification-executions"
+    with _client(monkeypatch, engine) as client:
+        earlier = client.post(
+            endpoint,
+            headers={"host": "localhost:8000"},
+            json={"inputs": base.verification.inputs.model_dump(mode="json")},
+        )
+        earlier_id = earlier.json()["id"]
+        decision = client.post(
+            f"{endpoint}/{earlier_id}/decisions",
+            headers={"host": "localhost:8000"},
+            json={
+                "decision": "defer",
+                "rationale": "Keep the decision attached to this execution.",
+                "decided_at": datetime.now(UTC).isoformat(),
+            },
+        )
+        assert decision.status_code == 201
+        decision_path = f"{endpoint}/{earlier_id}/decisions"
+        effective_path = f"{endpoint}/{earlier_id}/effective-decision"
+        decisions_before = client.get(decision_path, headers={"host": "localhost:8000"}).json()
+        effective_before = client.get(effective_path, headers={"host": "localhost:8000"}).json()
+        later = client.post(
+            endpoint,
+            headers={"host": "localhost:8000"},
+            json={"inputs": base.verification.inputs.model_dump(mode="json")},
+        )
+        monkeypatch.setattr(DocumentParsingService, "load_artifact_bytes", lambda self, run: b"")
+        results = _get_verification_results(client, tender_id, extraction, parse_run).json()
+        decisions_after = client.get(decision_path, headers={"host": "localhost:8000"}).json()
+        effective_after = client.get(effective_path, headers={"host": "localhost:8000"}).json()
+    assert later.status_code == 201
+    assert results["items"][0]["current_execution"]["id"] == later.json()["id"]
+    assert results["items"][0]["history"]["decisions_on_other_executions"] == 1
+    assert decisions_after == decisions_before
+    assert effective_after == effective_before
+
+
+@pytest.mark.integration
+def test_v2_results_reverification_preserves_decision_history_and_becomes_current(
+    migrated_schema, monkeypatch
+):
+    engine, _ = migrated_schema
+    tender_id, _, extraction, parse_run, base = _verification_results_fixture(engine, clue_count=1)
+    inputs = _inputs_for(base, extraction=extraction, parse_run=parse_run)
+    earlier = _persist_result(engine, tender_id, base, inputs, current=False)
+    assert earlier.verification.policy_version == "source-match-and-bounded-semantics-v2"
+    assert earlier.verification.implementation_version == "trusted-local-verification-v2"
+    endpoint = f"/api/tenders/{tender_id}/verification-executions"
+    headers = {"host": "localhost:8000"}
+    decision_path = f"{endpoint}/{earlier.id}/decisions"
+    effective_path = f"{endpoint}/{earlier.id}/effective-decision"
+    monkeypatch.setattr(DocumentParsingService, "load_artifact_bytes", lambda self, run: b"")
+
+    resolved = SimpleNamespace(
+        inputs=inputs,
+        resolution=EvidenceResolution(status=EvidenceResolutionStatus.RESOLVED),
+        candidate=None,
+        normalization=None,
+        evidence={"quote": "10 units"},
+        page=ParsedPage(page_number=1, text="10 units", status=ParsingStatus.SUCCESS),
+        normalization_version=None,
+    )
+    monkeypatch.setattr(
+        reconciliation_api,
+        "resolve_evidence",
+        lambda selected_inputs, **kwargs: (
+            resolved if selected_inputs == inputs else pytest.fail("Unexpected verification inputs")
+        ),
+    )
+
+    with _client(monkeypatch, engine) as client:
+        decision = client.post(
+            decision_path,
+            headers=headers,
+            json={
+                "decision": "defer",
+                "rationale": "Keep the earlier policy result attached to its execution.",
+                "decided_at": datetime.now(UTC).isoformat(),
+            },
+        )
+        assert decision.status_code == 201
+        before = _get_verification_results(client, tender_id, extraction, parse_run).json()[
+            "items"
+        ][0]
+        decisions_before = client.get(decision_path, headers=headers).json()
+        effective_before = client.get(effective_path, headers=headers).json()
+
+        after_post = client.post(
+            endpoint,
+            headers=headers,
+            json={"inputs": inputs.model_dump(mode="json")},
+        )
+        assert after_post.status_code == 201
+        after = _get_verification_results(client, tender_id, extraction, parse_run).json()["items"][
+            0
+        ]
+        decisions_after = client.get(decision_path, headers=headers).json()
+        effective_after = client.get(effective_path, headers=headers).json()
+
+    assert before["current_state"] == "none"
+    assert before["reverification_eligible"] is True
+    assert before["reverification_reason"] == "earlier_policy_only"
+    assert before["history"]["earlier_version"] == 1
+    assert before["history"]["decisions_on_other_executions"] == 1
+    assert after["current_state"] == "current"
+    assert after["current_execution"]["id"] == after_post.json()["id"]
+    assert after["history"]["earlier_version"] == 1
+    assert after["history"]["decisions_on_other_executions"] == 1
+    assert decisions_after == decisions_before
+    assert effective_after == effective_before
 
 
 @pytest.mark.integration
@@ -234,11 +863,13 @@ def test_verification_review_retrieval_and_cross_tender_rejection(migrated_schem
         )
         assert created.status_code == 201
         created_id = created.json()["id"]
+        assert created.json()["record_sequence"] is not None
+        assert created.json()["recorded_at"] is not None
         with Session(engine) as session:
             stored_execution = VerificationExecutionRepository(session).get(
                 tender_id, UUID(created_id)
             )
-        assert created.json() == jsonable_encoder(stored_execution)
+        _assert_execution_response_matches(created.json(), stored_execution)
         retrieved = client.get(
             f"/api/tenders/{tender_id}/verification-executions/{created_id}",
             headers={"host": "localhost:8000"},
@@ -254,7 +885,7 @@ def test_verification_review_retrieval_and_cross_tender_rejection(migrated_schem
             stored_execution = VerificationExecutionRepository(session).get(
                 tender_id, UUID(created_id)
             )
-        assert retrieved.json() == jsonable_encoder(stored_execution)
+        _assert_execution_response_matches(retrieved.json(), stored_execution)
         assert retrieved.json()["verification"]["resolution"]["diagnostic"] == (
             "parse_artifact_required"
         )
@@ -296,6 +927,11 @@ def test_verification_review_retrieval_and_cross_tender_rejection(migrated_schem
         assert history.status_code == 200
         assert len(history.json()) == 1
         assert history.json() == jsonable_encoder(stored_decisions)
+        prior_effective = client.get(
+            f"/api/tenders/{tender_id}/verification-executions/{created_id}/effective-decision",
+            headers={"host": "localhost:8000"},
+        )
+        assert prior_effective.status_code == 200
         reverified = client.post(
             f"/api/tenders/{tender_id}/verification-executions",
             headers={"host": "localhost:8000"},
@@ -304,6 +940,8 @@ def test_verification_review_retrieval_and_cross_tender_rejection(migrated_schem
         assert reverified.status_code == 201
         reverified_id = reverified.json()["id"]
         assert reverified_id != created_id
+        assert reverified.json()["record_sequence"] > created.json()["record_sequence"]
+        assert reverified.json()["recorded_at"] is not None
         new_history = client.get(
             f"/api/tenders/{tender_id}/verification-executions/{reverified_id}/decisions",
             headers={"host": "localhost:8000"},
@@ -316,6 +954,11 @@ def test_verification_review_retrieval_and_cross_tender_rejection(migrated_schem
         )
         assert unchanged_history.status_code == 200
         assert unchanged_history.json() == history.json()
+        effective_after_reverification = client.get(
+            f"/api/tenders/{tender_id}/verification-executions/{created_id}/effective-decision",
+            headers={"host": "localhost:8000"},
+        )
+        assert effective_after_reverification.json() == prior_effective.json()
         cross_tender = client.post(
             f"/api/tenders/{other_tender.id}/verification-executions",
             headers={"host": "localhost:8000"},
@@ -470,7 +1113,7 @@ def test_verification_execution_list_filters_orders_pages_and_matches_get(
         repository = VerificationExecutionRepository(session)
         for item in executions:
             repository.add(item)
-        repository.add(foreign_execution)
+        stored_foreign_execution = repository.add(foreign_execution)
     with _client(monkeypatch, engine) as client:
         base = f"/api/tenders/{tender_id}/verification-executions"
         all_items = client.get(base, headers={"host": "localhost:8000"})
@@ -504,13 +1147,12 @@ def test_verification_execution_list_filters_orders_pages_and_matches_get(
     assert first.json() + second.json() == all_items.json()
     assert [item["id"] for item in filtered.json()] == [str(execution.id)]
     assert foreign_run.json() == []
-    assert foreign_tender.json() == [jsonable_encoder(foreign_execution)]
+    _assert_execution_response_matches(foreign_tender.json()[0], stored_foreign_execution)
     assert by_id.json() == all_items.json()[0]
     with Session(engine) as session:
         repository = VerificationExecutionRepository(session)
-        assert all_items.json() == [
-            jsonable_encoder(repository.get(tender_id, item.id)) for item in executions
-        ]
+        for actual, item in zip(all_items.json(), executions, strict=True):
+            _assert_execution_response_matches(actual, repository.get(tender_id, item.id))
 
 
 @pytest.mark.integration
@@ -816,6 +1458,44 @@ def test_baseline_rejects_superseded_acceptance_without_authoritative_writes(
             )
             == 2
         )
+
+
+@pytest.mark.integration
+def test_scalar_human_judgment_accept_establishes_baseline_without_claiming_support(
+    migrated_schema, monkeypatch
+):
+    engine, _ = migrated_schema
+    request, source, run, executions, decisions = baseline_case(
+        monkeypatch, second=False, scalar=True
+    )
+    monkeypatch.undo()
+    selected = request.acceptances[0]
+    execution = executions[selected.verification_id]
+    assert execution.policy.policy_version == "human-review-readiness-v3"
+    assert execution.policy.reason == "source_matched_scalar_requires_human_judgment"
+    persist_case(engine, request, source, run, executions, decisions)
+    base = f"/api/tenders/{request.tender_id}"
+    with _client(monkeypatch, engine) as client:
+        initialized = client.post(
+            f"{base}/baseline",
+            headers={"host": "localhost:8000"},
+            json={"request": request.model_dump(mode="json")},
+        )
+    assert initialized.status_code == 201
+    result = initialized.json()["result"]
+    (requirement,) = result["state"]["requirements"]
+    assert requirement["name"] == "deadline"
+    lineage = next(
+        item for item in result["lineage"] if item["candidate"]["collection"] == "requirements"
+    )
+    assert lineage["decision_id"] == str(selected.decision_id)
+    with Session(engine) as session:
+        stored = VerificationExecutionRepository(session).get(
+            request.tender_id, selected.verification_id
+        )
+        # Acceptance records human judgment; the stored assessment is never upgraded.
+        assert stored.verification.semantic.status == SemanticStatus.UNSUPPORTED
+        assert stored.policy.reason == "source_matched_scalar_requires_human_judgment"
 
 
 @pytest.mark.integration
@@ -2302,6 +2982,12 @@ def test_evidence_excerpts_place_quotes_in_parsed_text_and_hide_foreign_tender(
         quote="12:00 ACST",
         location=EvidenceLocation(page=9),
     )
+    other_page_cell = EvidenceSpan(
+        tender_id=tender_id,
+        source_document_id=document_id,
+        quote="CELL_ONLY_QUOTE",
+        location=EvidenceLocation(page=1),
+    )
     foreign = EvidenceSpan(
         tender_id=foreign_id,
         source_document_id=foreign_document_id,
@@ -2310,7 +2996,7 @@ def test_evidence_excerpts_place_quotes_in_parsed_text_and_hide_foreign_tender(
     )
     with Session(engine) as session, session.begin():
         repository = EvidenceRepository(session)
-        for item in (located, off_page, foreign):
+        for item in (located, off_page, other_page_cell, foreign):
             repository.add(item)
 
     def load_artifact(self, run):
@@ -2318,19 +3004,45 @@ def test_evidence_excerpts_place_quotes_in_parsed_text_and_hide_foreign_tender(
             source_sha256=run.source_sha256,
             metadata=run.metadata,
             status=ParsingStatus.SUCCESS,
-            pages=(ParsedPage(page_number=1, text=text, status=ParsingStatus.SUCCESS),),
+            pages=(
+                ParsedPage(page_number=1, text=text, status=ParsingStatus.SUCCESS),
+                ParsedPage(
+                    page_number=2,
+                    text="Other page",
+                    status=ParsingStatus.SUCCESS,
+                    tables=(
+                        ParsedTable(
+                            page_number=2,
+                            table_index=0,
+                            bounding_box=BoundingBox(x0=0, top=0, x1=10, bottom=10),
+                            row_count=1,
+                            column_count=1,
+                            cells=(
+                                ParsedTableCell(
+                                    row_index=0,
+                                    column_index=0,
+                                    text="CELL_ONLY_QUOTE",
+                                    bounding_box=BoundingBox(x0=0, top=0, x1=10, bottom=10),
+                                    status=TableCellStatus.TEXT,
+                                ),
+                            ),
+                        ),
+                    ),
+                    table_extraction_status=TableExtractionStatus.SUCCESS,
+                ),
+            ),
         )
 
     monkeypatch.setattr(DocumentParsingService, "load_artifact", load_artifact)
     with _client(monkeypatch, engine) as client:
         response = client.get(
             f"/api/tenders/{tender_id}/evidence/excerpts?ids={located.id}"
-            f"&ids={off_page.id}&ids={foreign.id}",
+            f"&ids={off_page.id}&ids={other_page_cell.id}&ids={foreign.id}",
             headers={"host": "localhost:8000"},
         )
     assert response.status_code == 200
     body = response.json()
-    first, second = body["items"]
+    first, second, third = body["items"]
     assert first["filename"] == "verification.pdf"
     assert first["document_kind"] == "original"
     assert first["excerpt"]["status"] == "unique_text_match"
@@ -2344,8 +3056,276 @@ def test_evidence_excerpts_place_quotes_in_parsed_text_and_hide_foreign_tender(
         "truncated_before": False,
         "truncated_after": False,
     }
+    assert third["excerpt"]["status"] == "quote_not_found"
+    assert "table_cell" not in third["excerpt"]
     assert body["missing_ids"] == [str(foreign.id)]
     assert "FOREIGN_SECRET" not in response.text
+
+
+@pytest.mark.integration
+def test_baseline_table_cell_excerpt_is_relocated_without_read_writes(migrated_schema, monkeypatch):
+    engine, _ = migrated_schema
+    request, source, extraction, executions, decisions = baseline_case(
+        monkeypatch, textual=True, table_cell_evidence=True
+    )
+    monkeypatch.undo()
+    persist_case(engine, request, source, extraction, executions, decisions)
+    evidence_quote = "Supplier will provide a staffed help desk"
+    cell_text = "Supplier will provide a staffed\nhelp desk"
+
+    def load_artifact(self, run):
+        return ParsedDocument(
+            source_sha256=run.source_sha256,
+            metadata=run.metadata,
+            status=ParsingStatus.SUCCESS,
+            pages=(
+                ParsedPage(
+                    page_number=1,
+                    text="Other page content",
+                    status=ParsingStatus.SUCCESS,
+                    tables=(
+                        ParsedTable(
+                            page_number=1,
+                            table_index=0,
+                            bounding_box=BoundingBox(x0=0, top=0, x1=10, bottom=10),
+                            row_count=2,
+                            column_count=3,
+                            cells=tuple(
+                                ParsedTableCell(
+                                    row_index=row,
+                                    column_index=column,
+                                    text=cell_text if (row, column) == (1, 2) else "",
+                                    bounding_box=BoundingBox(x0=0, top=0, x1=10, bottom=10),
+                                    status=(
+                                        TableCellStatus.TEXT
+                                        if (row, column) == (1, 2)
+                                        else TableCellStatus.EMPTY
+                                    ),
+                                )
+                                for row in range(2)
+                                for column in range(3)
+                            ),
+                        ),
+                    ),
+                    table_extraction_status=TableExtractionStatus.SUCCESS,
+                ),
+            ),
+        )
+
+    monkeypatch.setattr(DocumentParsingService, "load_artifact", load_artifact)
+    with _client(monkeypatch, engine) as client:
+        baseline = client.post(
+            f"/api/tenders/{request.tender_id}/baseline",
+            headers={"host": "localhost:8000"},
+            json={"request": request.model_dump(mode="json")},
+        )
+        assert baseline.status_code == 201
+        evidence_id = next(
+            item["id"]
+            for item in baseline.json()["result"]["evidence"]
+            if item["quote"] == evidence_quote
+        )
+        with Session(engine) as session:
+            before = _baseline_write_inventory(session, request.tender_id)
+        response = client.get(
+            f"/api/tenders/{request.tender_id}/evidence/excerpts?ids={evidence_id}",
+            headers={"host": "localhost:8000"},
+        )
+        with Session(engine) as session:
+            after = _baseline_write_inventory(session, request.tender_id)
+    assert response.status_code == 200
+    result = response.json()["items"][0]
+    assert result["excerpt"]["status"] == "table_cell_match"
+    assert result["excerpt"]["table_cell"] == {
+        "table_index": 0,
+        "row_index": 1,
+        "column_index": 2,
+        "basis": "relocated",
+    }
+    excerpt = result["excerpt"]
+    assert excerpt["text"][excerpt["quote_start"] : excerpt["quote_end"]] == cell_text
+    assert before == after
+
+
+@pytest.mark.integration
+def test_amendment_table_excerpt_uses_accepted_verification_parse_run(migrated_schema, monkeypatch):
+    engine, _ = migrated_schema
+    decision, baseline, sources, requirement, extraction, execution = amendment_case(
+        monkeypatch, records=True
+    )
+    quote = "Deadline now June"
+    location = VerifiedLocation(
+        source_document_id=decision.source_document_id,
+        parse_run_id=execution.verification.inputs.parse_artifact.run_id,
+        parse_artifact_sha256=execution.verification.inputs.parse_artifact.artifact_sha256,
+        location=EvidenceLocation(page=1),
+        geometry_mapping=GeometryMapping.UNAVAILABLE,
+        representation="table_cell",
+        table_cell=TableCellLocation(
+            table_index=0,
+            row_index=0,
+            column_index=0,
+            start_offset=0,
+            end_offset=len(quote),
+            cell_bounding_box=BoundingBox(x0=0, top=0, x1=10, bottom=10),
+        ),
+    )
+    verification = execution.verification.model_copy(
+        update={
+            "source_match": execution.verification.source_match.model_copy(
+                update={"locations": (location,)}
+            )
+        }
+    )
+    execution = replace(execution, verification=verification)
+    monkeypatch.undo()
+    decision, baseline, sources = _persist_amendment_api_case(
+        engine, (decision, baseline, sources, requirement, extraction, execution)
+    )
+
+    mismatched_cell = False
+
+    def load_artifact(self, run):
+        cell_text = (
+            "different verified cell text"
+            if mismatched_cell and run.id == location.parse_run_id
+            else quote
+            if run.id == location.parse_run_id
+            else "newer parse does not contain quote"
+        )
+        return ParsedDocument(
+            source_sha256=run.source_sha256,
+            metadata=run.metadata,
+            status=ParsingStatus.SUCCESS,
+            pages=(
+                ParsedPage(
+                    page_number=1,
+                    text="newer flattened text" if run.id != location.parse_run_id else "old page",
+                    status=ParsingStatus.SUCCESS,
+                    tables=(
+                        ParsedTable(
+                            page_number=1,
+                            table_index=0,
+                            bounding_box=BoundingBox(x0=0, top=0, x1=10, bottom=10),
+                            row_count=1,
+                            column_count=1,
+                            cells=(
+                                ParsedTableCell(
+                                    row_index=0,
+                                    column_index=0,
+                                    text=cell_text,
+                                    bounding_box=BoundingBox(x0=0, top=0, x1=10, bottom=10),
+                                    status=TableCellStatus.TEXT,
+                                ),
+                            ),
+                        ),
+                    ),
+                    table_extraction_status=TableExtractionStatus.SUCCESS,
+                ),
+            ),
+        )
+
+    monkeypatch.setattr(DocumentParsingService, "load_artifact", load_artifact)
+    headers = {"host": "localhost:8000"}
+    base = f"/api/tenders/{decision.tender_id}"
+    with _client(monkeypatch, engine) as client:
+        resolved = client.post(
+            f"{base}/amendments/resolve",
+            headers=headers,
+            json={
+                "prior_state": StateReference(
+                    id=baseline.id, version=baseline.version, as_of_order=baseline.as_of_order
+                ).model_dump(mode="json"),
+                "source_document_ids": [str(item.id) for item in sources],
+                "decision": decision.model_dump(mode="json"),
+            },
+        )
+        assert resolved.status_code == 200
+        applied = client.post(
+            f"{base}/amendments/apply",
+            headers=headers,
+            json={
+                "expected": StateReference(
+                    id=baseline.id, version=baseline.version, as_of_order=baseline.as_of_order
+                ).model_dump(mode="json"),
+                "decisions": [decision.model_dump(mode="json")],
+                "preconditions": [resolved.json()["preconditions"]],
+            },
+        )
+        assert applied.status_code == 200
+        with Session(engine) as session, session.begin():
+            newer = ParseRun(
+                id=uuid4(),
+                source_document_id=decision.source_document_id,
+                source_sha256=decision.source_sha256,
+                metadata=parser_metadata(ParsingConfig()),
+                outcome=ParsingStatus.SUCCESS,
+                artifact_sha256="d" * 64,
+                artifact_size_bytes=1,
+                started_at=extraction.started_at.replace(year=2027),
+                finished_at=extraction.finished_at.replace(year=2027),
+            )
+            DocumentParseRunRepository(session).add(newer)
+            evidence_id = session.scalar(
+                select(AmendmentOperationEvidence.evidence_id).where(
+                    AmendmentOperationEvidence.tender_id == decision.tender_id
+                )
+            )
+        excerpt_url = f"{base}/evidence/excerpts?ids={evidence_id}"
+        response = client.get(excerpt_url, headers=headers)
+        original_get = DocumentParseRunRepository.get
+        with monkeypatch.context() as patch:
+            patch.setattr(
+                DocumentParseRunRepository,
+                "get",
+                lambda repository, run_id: (
+                    None if run_id == location.parse_run_id else original_get(repository, run_id)
+                ),
+            )
+            missing_run = client.get(excerpt_url, headers=headers)
+        with monkeypatch.context() as patch:
+
+            def mismatched_sha_get(repository, run_id):
+                value = original_get(repository, run_id)
+                return (
+                    value.model_copy(update={"artifact_sha256": "e" * 64})
+                    if run_id == location.parse_run_id and value is not None
+                    else value
+                )
+
+            patch.setattr(DocumentParseRunRepository, "get", mismatched_sha_get)
+            mismatched_sha = client.get(excerpt_url, headers=headers)
+        mismatched_cell = True
+        cell_mismatch = client.get(excerpt_url, headers=headers)
+        second_location = location.model_copy(
+            update={"table_cell": location.table_cell.model_copy(update={"column_index": 1})}
+        )
+        inconsistent_verification = verification.model_copy(
+            update={
+                "source_match": verification.source_match.model_copy(
+                    update={
+                        "status": SourceMatchStatus.AMBIGUOUS,
+                        "locations": (location, second_location),
+                    }
+                )
+            }
+        )
+        with Session(engine) as session, session.begin():
+            session.execute(
+                update(VerificationExecutionRecord)
+                .where(VerificationExecutionRecord.id == execution.id)
+                .values(verification=inconsistent_verification.model_dump(mode="json"))
+            )
+        inconsistent_lineage = client.get(excerpt_url, headers=headers)
+    assert response.status_code == 200
+    item = response.json()["items"][0]
+    assert item["parse_run_id"] == str(location.parse_run_id)
+    assert item["excerpt"]["table_cell"]["basis"] == "verification_lineage"
+    for conservative in (missing_run, mismatched_sha, cell_mismatch, inconsistent_lineage):
+        assert conservative.status_code == 200
+        assert conservative.json()["items"][0]["excerpt"]["status"] == "lineage_unavailable"
+    assert missing_run.json()["items"][0]["parse_run_id"] is None
+    assert mismatched_sha.json()["items"][0]["parse_run_id"] is None
 
 
 @pytest.mark.integration

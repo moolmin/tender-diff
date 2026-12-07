@@ -38,7 +38,7 @@ from app.evaluation.tenderdiff_adapter import (
     tenderdiff_outputs,
 )
 from app.extraction.experiment import repository_metadata
-from app.extraction.instructions import CONTRACT_FINGERPRINT, prompt_fingerprint
+from app.extraction.instructions import CONTRACT_FINGERPRINT, PROMPT_VERSION, prompt_fingerprint
 from app.extraction.provider import (
     LLMSettings,
     OpenAIExtractionProvider,
@@ -306,13 +306,14 @@ def run_end_to_end(
     limitations = [
         "V9: amendments target requirements only; metadata facts cannot be amended.",
         "V10: Only normalized-scalar-equality-v1 on value-only quotes can be deterministically "
-        "supported; sentence-length quotes for normalized scalars remain review_required. "
-        "Amendment proposals remain outside semantic verification scope.",
-        "human-review-readiness-v2 allows eligible_for_human_decision via "
-        "supported_unique_evidence or source_matched_text_requires_human_judgment; the latter "
-        "establishes unique source presence only, not correctness, and requires explicit human "
-        "judgment. No genuine human decisions are recorded; tenderdiff_human_reviewer is "
-        "unavailable.",
+        "supported; under human-review-readiness-v3, sentence-length quotes for normalized "
+        "scalars are eligible only for explicit human judgment. Amendment proposals remain "
+        "outside semantic verification scope.",
+        "human-review-readiness-v3 allows eligible_for_human_decision via "
+        "supported_unique_evidence, source_matched_text_requires_human_judgment, or "
+        "source_matched_scalar_requires_human_judgment; the latter two establish unique source "
+        "presence only, not correctness, and require explicit human judgment. No genuine human "
+        "decisions are recorded; tenderdiff_human_reviewer is unavailable.",
         "policy-reviewer-v2 is a simulated evaluation policy, not a human reviewer or product "
         "feature; it accepts only supported_unique_evidence originals and defers candidates "
         "requiring human judgment, so it may accept nothing on sentence-quote data.",
@@ -390,6 +391,7 @@ def run_end_to_end(
                 "schema_fingerprint": baseline_schema_fingerprint(),
             },
             "tenderdiff": {
+                "extraction_prompt_version": PROMPT_VERSION,
                 "extraction_prompt_fingerprints": {
                     strategy: prompt_fingerprint(strategy) for strategy in ("native_pdf",)
                 },

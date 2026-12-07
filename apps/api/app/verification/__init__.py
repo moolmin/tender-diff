@@ -11,6 +11,7 @@ from app.verification.models import (
     SemanticStatus,
     SourceMatch,
     SourceMatchStatus,
+    TableCellLocation,
     VerificationInputs,
     VerifiedLocation,
 )
@@ -25,8 +26,8 @@ from app.verification.policy import (
 from app.verification.resolution import ResolvedEvidence, resolve_evidence
 from app.verification.semantics import assess_semantics
 
-SOURCE_MATCH_POLICY_VERSION = "source-match-and-bounded-semantics-v2"
-VERIFICATION_IMPLEMENTATION_VERSION = "trusted-local-verification-v2"
+SOURCE_MATCH_POLICY_VERSION = "source-match-and-bounded-semantics-v3"
+VERIFICATION_IMPLEMENTATION_VERSION = "trusted-local-verification-v3"
 
 __all__ = [
     "CandidateReference",
@@ -38,6 +39,7 @@ __all__ = [
     "SemanticStatus",
     "SourceMatch",
     "SourceMatchStatus",
+    "TableCellLocation",
     "SOURCE_MATCH_POLICY_VERSION",
     "VERIFICATION_IMPLEMENTATION_VERSION",
     "VerificationInputs",

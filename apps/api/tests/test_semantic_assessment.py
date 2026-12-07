@@ -8,7 +8,14 @@ import pytest
 
 from app.extraction.models import CandidateStatus, InformationCandidate, ProcurementCategory
 from app.extraction.normalization import normalize_value
-from app.parsing.models import ParsedPage, ParsingStatus
+from app.parsing.models import (
+    BoundingBox,
+    ParsedPage,
+    ParsedTable,
+    ParsedTableCell,
+    ParsingStatus,
+    TableCellStatus,
+)
 from app.verification import (
     CandidateReference,
     EvidenceResolution,
@@ -104,6 +111,59 @@ def test_scalar_quote_with_whitespace_normalized_source_match_remains_supported(
     assert match.method == "whitespace_normalized"
     assessment = assess_semantics(resolved, match)
     assert assessment.status == SemanticStatus.SUPPORTED
+
+
+def test_table_cell_scalar_is_unassessed_and_free_text_keeps_unsupported_outcome():
+    resolved, _ = case("10 units", "10 units", page_text="unrelated")
+    cell = ParsedTableCell(
+        row_index=0,
+        column_index=0,
+        text="10 units",
+        bounding_box=BoundingBox(x0=0, top=0, x1=10, bottom=10),
+        status=TableCellStatus.TEXT,
+    )
+    table = ParsedTable(
+        page_number=1,
+        table_index=0,
+        bounding_box=BoundingBox(x0=0, top=0, x1=10, bottom=10),
+        row_count=1,
+        column_count=1,
+        cells=(cell,),
+    )
+    resolved = ResolvedEvidence(
+        resolved.inputs,
+        resolved.resolution,
+        resolved.candidate,
+        resolved.normalization,
+        resolved.evidence,
+        resolved.page.model_copy(update={"tables": (table,)}),
+        resolved.normalization_version,
+    )
+    matched = match_evidence(resolved)
+    result = assess_semantics(resolved, matched)
+    assert (result.status, result.diagnostic) == (
+        SemanticStatus.INSUFFICIENT_CONTEXT,
+        "table_cell_semantics_unassessed",
+    )
+    free, _ = case(
+        "ten vendors must participate", "ten vendors must participate", page_text="unrelated"
+    )
+    free_cell = cell.model_copy(update={"text": "ten vendors must participate"})
+    free_table = table.model_copy(update={"cells": (free_cell,)})
+    free = ResolvedEvidence(
+        free.inputs,
+        free.resolution,
+        free.candidate,
+        free.normalization,
+        free.evidence,
+        free.page.model_copy(update={"tables": (free_table,)}),
+        free.normalization_version,
+    )
+    free_result = assess_semantics(free, match_evidence(free))
+    assert (free_result.status, free_result.diagnostic) == (
+        SemanticStatus.UNSUPPORTED,
+        "candidate_value_not_normalized",
+    )
 
 
 def test_value_only_scalar_quote_adjacent_to_punctuation_remains_supported():

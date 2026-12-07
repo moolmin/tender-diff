@@ -609,6 +609,81 @@ describe('analysis and changes workspace', () => {
     ).toBeInTheDocument();
     expect(within(earlier).getByText(/Section 4.2 Securities/)).toBeInTheDocument();
   });
+  it('shows relocated table-cell excerpts with their location and explicit basis', async () => {
+    setup(changes(`?from=${s1}&to=${s2}`), (url, init) =>
+      url.includes('/evidence/excerpts?')
+        ? Response.json({
+            items: [
+              {
+                ...excerptItem,
+                excerpt: {
+                  status: 'table_cell_match',
+                  text: 'The mandatory bid bond is set at\n1,250,000.',
+                  quote_start: 0,
+                  quote_end: 'The mandatory bid bond is set at\n1,250,000.'.length,
+                  truncated_before: false,
+                  truncated_after: false,
+                  table_cell: {
+                    table_index: 0,
+                    row_index: 1,
+                    column_index: 2,
+                    basis: 'relocated',
+                  },
+                },
+              },
+            ],
+            missing_ids: [],
+          })
+        : defaults(url, init),
+    );
+    expect(
+      await screen.findAllByText(/Table 1, row 2, column 3 \(parsed table cell\)/),
+    ).toHaveLength(2);
+    expect(
+      screen.getAllByText('Located again in the current parse; not the verified location.').length,
+    ).toBeGreaterThan(0);
+    expect(
+      screen.getAllByText(
+        (_, element) =>
+          element?.tagName === 'MARK' &&
+          element.textContent === 'The mandatory bid bond is set at\n1,250,000.',
+      ).length,
+    ).toBeGreaterThan(0);
+    expect(screen.getAllByText('Stored quote:').length).toBeGreaterThan(0);
+    expect(
+      screen.getAllByText('The mandatory bid bond is set at 1,250,000.', { selector: 'span' })
+        .length,
+    ).toBeGreaterThan(0);
+  });
+  it('labels excerpts located from accepted verification lineage', async () => {
+    setup(changes(`?from=${s1}&to=${s2}`), (url, init) =>
+      url.includes('/evidence/excerpts?')
+        ? Response.json({
+            items: [
+              {
+                ...excerptItem,
+                excerpt: {
+                  status: 'table_cell_match',
+                  text: 'The mandatory bid bond is set at 1,250,000.',
+                  quote_start: 0,
+                  quote_end: 'The mandatory bid bond is set at 1,250,000.'.length,
+                  truncated_before: false,
+                  truncated_after: false,
+                  table_cell: {
+                    table_index: 0,
+                    row_index: 1,
+                    column_index: 2,
+                    basis: 'verification_lineage',
+                  },
+                },
+              },
+            ],
+            missing_ids: [],
+          })
+        : defaults(url, init),
+    );
+    expect(await screen.findAllByText('Location from the accepted verification.')).toHaveLength(2);
+  });
   it('falls back to the stored quote when the excerpt cannot be located', async () => {
     setup(changes(`?from=${s1}&to=${s2}`), (url, init) =>
       url.includes('/evidence/excerpts?')
@@ -631,7 +706,9 @@ describe('analysis and changes workspace', () => {
         : defaults(url, init),
     );
     expect(
-      await screen.findAllByText(/The stored quote was not found in the parsed page text/),
+      await screen.findAllByText(
+        /The stored quote was not found in the parsed page text or table cells of this current parse\./,
+      ),
     ).toHaveLength(2);
     expect(screen.queryByText(/./, { selector: 'mark' })).not.toBeInTheDocument();
   });

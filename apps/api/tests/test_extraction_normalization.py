@@ -88,6 +88,18 @@ def test_quantities_percentages_scores_and_durations():
         ("120%", ProcurementCategory.EVALUATION_CRITERION, "invalid", "invalid_percentage"),
         ("110/100 points", ProcurementCategory.EVALUATION_CRITERION, "invalid", "invalid_score"),
         (
+            "Must include Project Manager/CEO and Operations Manager.",
+            ProcurementCategory.SUBMISSION_DOCUMENT,
+            "unsupported",
+            "text_not_safely_reducible",
+        ),
+        (
+            "Any applicable licensing, certification and/or authorization.",
+            ProcurementCategory.SUBMISSION_DOCUMENT,
+            "unsupported",
+            "text_not_safely_reducible",
+        ),
+        (
             "At least USD 2 million in annual revenue",
             ProcurementCategory.FINANCIAL_REQUIREMENT,
             "unsupported",

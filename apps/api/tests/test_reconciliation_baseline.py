@@ -37,7 +37,7 @@ from app.extraction.models import (
 )
 from app.extraction.service import ExtractionRun
 from app.parsing.config import ParsingConfig
-from app.parsing.models import GeometryMapping, ParsingStatus
+from app.parsing.models import BoundingBox, GeometryMapping, ParsingStatus
 from app.parsing.pdfplumber_adapter import parser_metadata
 from app.reconciliation.baseline import (
     BaselineConflictError,
@@ -62,6 +62,7 @@ from app.verification.models import (
     SemanticStatus,
     SourceMatch,
     SourceMatchStatus,
+    TableCellLocation,
     VerificationInputs,
     VerifiedLocation,
 )
@@ -75,7 +76,16 @@ from app.verification.policy import (
 pytest_plugins = ("test_persistence_integration",)
 
 
-def case(monkeypatch, *, second=True, conflict=False, two_conflicts=False, textual=False):
+def case(
+    monkeypatch,
+    *,
+    second=True,
+    conflict=False,
+    two_conflicts=False,
+    textual=False,
+    table_cell_evidence=False,
+    scalar=False,
+):
     tender_id, source_id, run_id, parse_id = (uuid4() for _ in range(4))
     sha = "a" * 64
     source = SourceDocument(
@@ -93,7 +103,11 @@ def case(monkeypatch, *, second=True, conflict=False, two_conflicts=False, textu
         evidence=(
             {
                 "page_number": 1,
-                "quote": "Supplier will provide a staffed help desk" if textual else "June 1",
+                "quote": "Supplier will provide a staffed help desk"
+                if textual
+                else "The deadline is June 1."
+                if scalar
+                else "June 1",
             },
         ),
     )
@@ -196,10 +210,31 @@ def case(monkeypatch, *, second=True, conflict=False, two_conflicts=False, textu
                         source_document_id=source_id,
                         parse_run_id=parse_id,
                         parse_artifact_sha256="b" * 64,
-                        location=EvidenceLocation(
-                            page=1, start_offset=0, end_offset=len(candidate.evidence[0].quote)
+                        location=(
+                            EvidenceLocation(page=1)
+                            if table_cell_evidence and collection == "requirements"
+                            else EvidenceLocation(
+                                page=1, start_offset=0, end_offset=len(candidate.evidence[0].quote)
+                            )
                         ),
                         geometry_mapping=GeometryMapping.UNAVAILABLE,
+                        representation=(
+                            "table_cell"
+                            if table_cell_evidence and collection == "requirements"
+                            else "page_text"
+                        ),
+                        table_cell=(
+                            TableCellLocation(
+                                table_index=0,
+                                row_index=1,
+                                column_index=2,
+                                start_offset=0,
+                                end_offset=len(candidate.evidence[0].quote),
+                                cell_bounding_box=BoundingBox(x0=1, top=2, x1=3, bottom=4),
+                            )
+                            if table_cell_evidence and collection == "requirements"
+                            else None
+                        ),
                     ),
                 ),
             ),
@@ -209,6 +244,11 @@ def case(monkeypatch, *, second=True, conflict=False, two_conflicts=False, textu
                     diagnostic="candidate_value_not_normalized",
                 )
                 if textual and collection == "requirements"
+                else SemanticAssessment(
+                    status=SemanticStatus.UNSUPPORTED,
+                    diagnostic="quote_value_not_safely_normalized",
+                )
+                if scalar and collection == "requirements"
                 else SemanticAssessment(status=SemanticStatus.SUPPORTED, rule_id="test-v1")
             ),
         )
@@ -217,11 +257,15 @@ def case(monkeypatch, *, second=True, conflict=False, two_conflicts=False, textu
             reason=(
                 "source_matched_text_requires_human_judgment"
                 if textual and collection == "requirements"
+                else "source_matched_scalar_requires_human_judgment"
+                if scalar and collection == "requirements"
                 else "supported_unique_evidence"
             ),
             policy_version=(
                 "human-review-readiness-v2"
                 if textual and collection == "requirements"
+                else "human-review-readiness-v3"
+                if scalar and collection == "requirements"
                 else "human-review-readiness-v1"
             ),
             inputs=inputs,
@@ -296,6 +340,16 @@ def test_baseline_materializes_reviewed_requirement_and_metadata(monkeypatch):
     reordered = request.model_copy(update={"acceptances": tuple(reversed(request.acceptances))})
     assert build_baseline(None, reordered).state == result.state
     assert build_baseline(None, reordered).evidence == result.evidence
+
+
+def test_baseline_table_cell_acceptance_keeps_lineage_and_page_only_evidence(monkeypatch):
+    request, _, _, _, _ = case(monkeypatch, second=False, textual=True, table_cell_evidence=True)
+    result = build_baseline(None, request)
+    assert len(result.evidence) == 1
+    assert result.evidence[0].location == EvidenceLocation(page=1)
+    assert result.lineage[0].evidence_id == result.evidence[0].id
+    assert result.lineage[0].verification_id
+    assert result.lineage[0].decision_id
 
 
 def test_baseline_rejects_metadata_approval_on_non_requirement_candidate(monkeypatch):

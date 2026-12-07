@@ -1,5 +1,6 @@
 """Trusted-local endpoints for verification review and tender reconciliation."""
 
+import json
 import logging
 from datetime import datetime
 from typing import Annotated, Any, Literal
@@ -13,11 +14,17 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from app.api.router import APIError, _service_settings, _storage
 from app.api.schemas import ErrorResponse
-from app.db.models import ReconciliationConflictRecord, TenderRecord
+from app.db.models import (
+    AmendmentAcceptanceRecord,
+    AmendmentOperationEvidence,
+    ReconciliationConflictRecord,
+    TenderRecord,
+)
 from app.db.repositories import (
     AmendmentRepository,
     DocumentParseRunRepository,
     EvidenceRepository,
+    ExtractionRunRepository,
     PersistedDataIntegrityError,
     PersistedVerificationExecution,
     RepositoryIntegrityError,
@@ -31,7 +38,7 @@ from app.db.repositories import (
 from app.db.session import get_session_factory
 from app.domain.models import DocumentKind, EvidenceSpan, ReviewIssue, TenderState
 from app.extraction.models import AmendmentProposal
-from app.extraction.service import ProcurementExtractionService
+from app.extraction.service import ExtractionArtifactIntegrityError, ProcurementExtractionService
 from app.parsing.service import DocumentParsingService, ParseArtifactIntegrityError
 from app.reconciliation import (
     AmendmentReviewDecision,
@@ -58,6 +65,7 @@ from app.reconciliation import (
 )
 from app.reconciliation.operations import load_amendment_proposal, proposal_fingerprint
 from app.verification import (
+    ACCEPTANCE_POLICY_VERSION,
     SOURCE_MATCH_POLICY_VERSION,
     VERIFICATION_IMPLEMENTATION_VERSION,
     HumanDecisionKind,
@@ -67,8 +75,8 @@ from app.verification import (
     match_evidence,
     resolve_evidence,
 )
-from app.verification.excerpts import SourceExcerpt, source_excerpt
-from app.verification.models import EvidenceVerification
+from app.verification.excerpts import SourceExcerpt, source_excerpt, table_cell_excerpt
+from app.verification.models import CandidateReference, EvidenceVerification, SourceMatchStatus
 from app.verification.policy import AcceptancePolicyResult, HumanReviewDecision
 
 logger = logging.getLogger(__name__)
@@ -154,6 +162,97 @@ class VerificationExecutionResponse(BaseModel):
     tender_id: UUID
     verification: EvidenceVerification
     policy: AcceptancePolicyResult
+    record_sequence: int | None = None
+    recorded_at: datetime | None = None
+
+
+class VerificationHistoryCounts(BaseModel):
+    total: int
+    current_version: int
+    earlier_version: int
+    unsequenced: int
+    decisions_on_other_executions: int
+
+
+class VerificationResultItem(BaseModel):
+    candidate: CandidateReference
+    inputs: VerificationInputs
+    current_state: Literal["current", "unordered", "none"]
+    current_basis: Literal["recorded_order", "single_result"] | None
+    current_execution: VerificationExecutionResponse | None
+    reverification_eligible: bool
+    reverification_reason: (
+        Literal["not_verified", "earlier_policy_only", "current_policy_unordered"] | None
+    )
+    history: VerificationHistoryCounts
+
+
+class VerificationResultVersions(BaseModel):
+    verification_policy_version: str
+    implementation_version: str
+    acceptance_policy_version: str
+
+
+class VerificationResultTotals(BaseModel):
+    clues: int
+    current: int
+    unordered: int
+    none: int
+    reverification_eligible: int
+
+
+class VerificationResultsResponse(BaseModel):
+    extraction_run_id: UUID
+    parse_run_id: UUID
+    source_document_id: UUID
+    document_kind: DocumentKind
+    versions: VerificationResultVersions
+    totals: VerificationResultTotals
+    limit: int
+    offset: int
+    total_matching: int
+    items: list[VerificationResultItem]
+
+
+def _is_current_version(row: PersistedVerificationExecution) -> bool:
+    return (
+        row.verification.policy_version == SOURCE_MATCH_POLICY_VERSION
+        and row.verification.implementation_version == VERIFICATION_IMPLEMENTATION_VERSION
+        and row.policy.policy_version == ACCEPTANCE_POLICY_VERSION
+    )
+
+
+def _current_result(rows: tuple[PersistedVerificationExecution, ...]):
+    current = tuple(row for row in rows if _is_current_version(row))
+    sequenced = tuple(row for row in current if row.record_sequence is not None)
+    if sequenced:
+        return "current", "recorded_order", max(sequenced, key=lambda row: row.record_sequence)
+    if len(current) == 1:
+        return "current", "single_result", current[0]
+    if len(current) > 1:
+        return "unordered", None, None
+    return "none", None, None
+
+
+def _clue_candidates(output: dict, kind: DocumentKind):
+    collections = (
+        ("metadata", "requirements")
+        if kind == DocumentKind.ORIGINAL
+        else ("proposals", "instructions")
+    )
+    for collection in collections:
+        candidates = output.get(collection, [])
+        if not isinstance(candidates, list):
+            continue
+        for candidate_index, candidate in enumerate(candidates):
+            evidence = candidate.get("evidence") if isinstance(candidate, dict) else None
+            if isinstance(evidence, list):
+                for evidence_index in range(len(evidence)):
+                    yield CandidateReference(
+                        collection=collection,
+                        candidate_index=candidate_index,
+                        evidence_index=evidence_index,
+                    )
 
 
 class EvidenceListResponse(BaseModel):
@@ -317,6 +416,47 @@ def create_reconciliation_router(settings, *, session_factory=None, storage=None
                     item: DocumentParseRunRepository(session).latest_with_artifact(item)
                     for item in document_ids
                 }
+                lineage = {}
+                lineage_runs = {}
+                if found:
+                    rows = session.execute(
+                        select(
+                            AmendmentOperationEvidence.evidence_id,
+                            AmendmentAcceptanceRecord.verification_execution_id,
+                        )
+                        .join(
+                            AmendmentAcceptanceRecord,
+                            (
+                                AmendmentAcceptanceRecord.operation_id
+                                == AmendmentOperationEvidence.operation_id
+                            )
+                            & (
+                                AmendmentAcceptanceRecord.tender_id
+                                == AmendmentOperationEvidence.tender_id
+                            ),
+                        )
+                        .where(
+                            AmendmentOperationEvidence.tender_id == tender_id,
+                            AmendmentOperationEvidence.evidence_id.in_([item.id for item in found]),
+                        )
+                    ).all()
+                    verification_repository = VerificationExecutionRepository(session)
+                    executions = {}
+                    for _, execution_id in rows:
+                        if execution_id not in executions:
+                            try:
+                                executions[execution_id] = verification_repository.get(
+                                    tender_id, execution_id
+                                )
+                            except PersistedDataIntegrityError:
+                                executions[execution_id] = None
+                    for evidence_id, execution_id in rows:
+                        lineage.setdefault(evidence_id, []).append(executions[execution_id])
+                    parse_repository = DocumentParseRunRepository(session)
+                    for execution in executions.values():
+                        if execution is not None and execution.verification.inputs.parse_artifact:
+                            parse_run_id = execution.verification.inputs.parse_artifact.run_id
+                            lineage_runs[parse_run_id] = parse_repository.get(parse_run_id)
         except APIError:
             raise
         except SQLAlchemyError as exc:
@@ -338,31 +478,99 @@ def create_reconciliation_router(settings, *, session_factory=None, storage=None
                 continue
             document = documents[span.source_document_id]
             parsed_document = parsed[span.source_document_id]
-            page = (
-                next(
-                    (p for p in parsed_document.pages if p.page_number == span.location.page),
-                    None,
-                )
-                if parsed_document
-                else None
-            )
-            excerpt = (
-                SourceExcerpt(status="parse_unavailable")
-                if parsed_document is None
-                else SourceExcerpt(status="page_unavailable")
-                if page is None
-                else source_excerpt(
-                    page, span.quote, span.location.start_offset, span.location.end_offset
-                )
-            )
             run = runs[span.source_document_id]
+            used_run = run
+            executions = lineage.get(span.id, [])
+            verified_location = None
+            lineage_invalid = bool(executions) and len(executions) != 1
+            if len(executions) == 1:
+                execution = executions[0]
+                if execution is None:
+                    lineage_invalid = True
+                else:
+                    verification = execution.verification
+                    locations = verification.source_match.locations
+                    if (
+                        execution.tender_id == tender_id
+                        and execution.verification.inputs.source_document_id
+                        == span.source_document_id
+                        and len(locations) == 1
+                        and locations[0].location.page == span.location.page
+                        and locations[0].location.page is not None
+                        and locations[0].source_document_id == span.source_document_id
+                    ):
+                        verified_location = locations[0]
+                    else:
+                        lineage_invalid = True
+            if lineage_invalid:
+                excerpt = SourceExcerpt(status="lineage_unavailable")
+                used_run = None
+            elif verified_location is not None and verified_location.representation == "table_cell":
+                location = verified_location
+                specific = lineage_runs.get(location.parse_run_id)
+                if (
+                    specific is None
+                    or specific.source_document_id != span.source_document_id
+                    or specific.artifact_sha256 != location.parse_artifact_sha256
+                ):
+                    excerpt = SourceExcerpt(status="lineage_unavailable")
+                    used_run = None
+                else:
+                    try:
+                        specific_document = parser.load_artifact(specific)
+                        specific_page = next(
+                            p
+                            for p in specific_document.pages
+                            if p.page_number == span.location.page
+                        )
+                        cell = location.table_cell
+                        excerpt = table_cell_excerpt(
+                            specific_page,
+                            span.quote,
+                            cell.table_index,
+                            cell.row_index,
+                            cell.column_index,
+                            cell.start_offset,
+                            cell.end_offset,
+                            "verification_lineage",
+                        )
+                        used_run = specific
+                    except (ParseArtifactIntegrityError, StopIteration):
+                        excerpt = SourceExcerpt(status="lineage_unavailable")
+                        used_run = None
+            else:
+                page = (
+                    next(
+                        (p for p in parsed_document.pages if p.page_number == span.location.page),
+                        None,
+                    )
+                    if parsed_document
+                    else None
+                )
+                excerpt = (
+                    SourceExcerpt(status="parse_unavailable")
+                    if parsed_document is None
+                    else SourceExcerpt(status="page_unavailable")
+                    if page is None
+                    else source_excerpt(
+                        page,
+                        span.quote,
+                        span.location.start_offset,
+                        span.location.end_offset,
+                        relocate_cells=not executions,
+                    )
+                )
             items.append(
                 EvidenceExcerptItem(
                     evidence=span,
                     filename=document.filename,
                     document_kind=document.kind,
                     amendment_order=document.amendment_order,
-                    parse_run_id=run.id if run and parsed_document else None,
+                    parse_run_id=(
+                        used_run.id
+                        if used_run and (parsed_document or used_run is not run)
+                        else None
+                    ),
                     excerpt=excerpt,
                 )
             )
@@ -396,6 +604,191 @@ def create_reconciliation_router(settings, *, session_factory=None, storage=None
                 503, "persistence_unavailable", "Could not retrieve verification history"
             ) from exc
         return executions
+
+    @router.get("/verification-results", response_model=VerificationResultsResponse)
+    def list_verification_results(
+        tender_id: UUID,
+        extraction_run_id: UUID,
+        parse_run_id: UUID,
+        limit: Annotated[int, Query(ge=1, le=500)] = 100,
+        offset: Annotated[int, Query(ge=0)] = 0,
+        current_state: Literal["current", "unordered", "none"] | None = None,
+        source_match: SourceMatchStatus | None = None,
+        reverification_eligible: bool | None = None,
+    ):
+        try:
+            with factory()() as session:
+                if TenderRepository(session).get(tender_id) is None:
+                    raise APIError(404, "tender_not_found", "Tender does not exist")
+                extraction = ExtractionRunRepository(session).get(extraction_run_id)
+                if (
+                    extraction is None
+                    or SourceDocumentRepository(session).get(
+                        tender_id, extraction.source_document_id
+                    )
+                    is None
+                ):
+                    raise APIError(404, "extraction_run_not_found", "Extraction run does not exist")
+                parse = DocumentParseRunRepository(session).get(parse_run_id)
+                if (
+                    parse is None
+                    or SourceDocumentRepository(session).get(tender_id, parse.source_document_id)
+                    is None
+                ):
+                    raise APIError(404, "parse_run_not_found", "Parse run does not exist")
+                document = SourceDocumentRepository(session).get(
+                    tender_id, extraction.source_document_id
+                )
+                if parse.source_document_id != extraction.source_document_id:
+                    raise APIError(409, "provenance_mismatch", "Runs belong to different documents")
+                if (
+                    extraction.outcome != "success"
+                    or extraction.result_artifact is None
+                    or not isinstance(extraction.configuration, dict)
+                    or extraction.configuration.get("document_kind") != document.kind.value
+                    or not extraction.configuration.get("artifact_sha256")
+                ):
+                    raise APIError(409, "provenance_mismatch", "Extraction artifact is unavailable")
+                if (
+                    parse.source_sha256 != extraction.source_sha256
+                    or parse.outcome.value == "failed"
+                    or parse.artifact_sha256 is None
+                ):
+                    raise APIError(409, "provenance_mismatch", "Run provenance is incomplete")
+                executions = VerificationExecutionRepository(session).list_for_scope(
+                    tender_id,
+                    extraction.source_document_id,
+                    extraction.id,
+                    extraction.configuration["artifact_sha256"],
+                    parse.id,
+                    parse.artifact_sha256,
+                )
+                decision_counts = VerificationExecutionRepository(session).decision_counts(
+                    tuple(item.id for item in executions)
+                )
+        except APIError:
+            raise
+        except (RepositoryIntegrityError, PersistedDataIntegrityError) as exc:
+            logger.exception("Verification result scope is corrupt")
+            raise APIError(409, "provenance_mismatch", "Selected run data is inconsistent") from exc
+        except SQLAlchemyError as exc:
+            logger.exception("Verification result retrieval failed")
+            raise APIError(
+                503, "persistence_unavailable", "Could not retrieve verification results"
+            ) from exc
+
+        storage = active_storage()
+        extraction_reader = ProcurementExtractionService(
+            factory(), storage, None, _service_settings(settings)
+        )
+        parser = DocumentParsingService(factory(), storage, _service_settings(settings))
+        try:
+            extraction_bytes = extraction_reader.load_artifact_bytes(extraction)
+            parser.load_artifact_bytes(parse)
+        except (ExtractionArtifactIntegrityError, ParseArtifactIntegrityError) as exc:
+            raise APIError(409, "provenance_mismatch", "Selected artifact is unavailable") from exc
+        output = json.loads(extraction_bytes)["output"]
+        by_candidate: dict[tuple[str, int, int], list[PersistedVerificationExecution]] = {}
+        for row in executions:
+            inputs = row.verification.inputs
+            by_candidate.setdefault(
+                (
+                    inputs.candidate.collection,
+                    inputs.candidate.candidate_index,
+                    inputs.candidate.evidence_index,
+                ),
+                [],
+            ).append(row)
+        items = []
+        for candidate_ref in _clue_candidates(output, document.kind):
+            collection = candidate_ref.collection
+            candidate_index = candidate_ref.candidate_index
+            evidence_index = candidate_ref.evidence_index
+            assert evidence_index is not None
+            inputs = VerificationInputs(
+                extraction_run_id=extraction.id,
+                extraction_artifact_sha256=extraction.configuration["artifact_sha256"],
+                document_kind=document.kind.value,
+                candidate=candidate_ref,
+                source_document_id=document.id,
+                source_sha256=document.content_sha256,
+                parse_artifact={"run_id": parse.id, "artifact_sha256": parse.artifact_sha256},
+            )
+            history = tuple(by_candidate.get((collection, candidate_index, evidence_index), ()))
+            state, basis, selected = _current_result(history)
+            eligible = state in {"none", "unordered"}
+            reason = (
+                "not_verified"
+                if not history
+                else "earlier_policy_only"
+                if state == "none"
+                else "current_policy_unordered"
+                if state == "unordered"
+                else None
+            )
+            matching = source_match is None or (
+                selected is not None and selected.verification.source_match.status == source_match
+            )
+            matching = matching and (current_state is None or current_state == state)
+            matching = matching and (
+                reverification_eligible is None or reverification_eligible == eligible
+            )
+            item = VerificationResultItem(
+                candidate=candidate_ref,
+                inputs=inputs,
+                current_state=state,
+                current_basis=basis,
+                current_execution=(
+                    VerificationExecutionResponse(
+                        id=selected.id,
+                        tender_id=selected.tender_id,
+                        verification=selected.verification,
+                        policy=selected.policy,
+                        record_sequence=selected.record_sequence,
+                        recorded_at=selected.recorded_at,
+                    )
+                    if selected
+                    else None
+                ),
+                reverification_eligible=eligible,
+                reverification_reason=reason,
+                history=VerificationHistoryCounts(
+                    total=len(history),
+                    current_version=sum(_is_current_version(row) for row in history),
+                    earlier_version=sum(not _is_current_version(row) for row in history),
+                    unsequenced=sum(row.record_sequence is None for row in history),
+                    decisions_on_other_executions=sum(
+                        decision_counts.get(row.id, 0)
+                        for row in history
+                        if selected is None or row.id != selected.id
+                    ),
+                ),
+            )
+            items.append((item, matching))
+        totals = {
+            "clues": len(items),
+            "current": sum(item.current_state == "current" for item, _ in items),
+            "unordered": sum(item.current_state == "unordered" for item, _ in items),
+            "none": sum(item.current_state == "none" for item, _ in items),
+            "reverification_eligible": sum(item.reverification_eligible for item, _ in items),
+        }
+        matched = [item for item, include in items if include]
+        return VerificationResultsResponse(
+            extraction_run_id=extraction.id,
+            parse_run_id=parse.id,
+            source_document_id=document.id,
+            document_kind=document.kind,
+            versions=VerificationResultVersions(
+                verification_policy_version=SOURCE_MATCH_POLICY_VERSION,
+                implementation_version=VERIFICATION_IMPLEMENTATION_VERSION,
+                acceptance_policy_version=ACCEPTANCE_POLICY_VERSION,
+            ),
+            totals=VerificationResultTotals(**totals),
+            limit=limit,
+            offset=offset,
+            total_matching=len(matched),
+            items=matched[offset : offset + limit],
+        )
 
     @router.post(
         "/verification-executions",
@@ -438,7 +831,7 @@ def create_reconciliation_router(settings, *, session_factory=None, storage=None
             with factory()() as session, session.begin():
                 if TenderRepository(session).get(tender_id) is None:
                     raise APIError(404, "tender_not_found", "Tender does not exist")
-                VerificationExecutionRepository(session).add(execution)
+                execution = VerificationExecutionRepository(session).add(execution)
         except APIError:
             raise
         except PersistedDataIntegrityError:

@@ -60,6 +60,7 @@ export type AmendmentDecision = {
   reviewed_at: string;
   reviewer: 'local_unattributed';
   supersedes_review_decision_ids?: string[];
+  resolved_intent?: 'add' | 'update';
   metadata_approval?: {
     category: { action: 'unknown' } | { action: 'approved'; value: string };
     normalized: { action: 'unknown' };

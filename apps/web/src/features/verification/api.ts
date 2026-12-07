@@ -6,9 +6,22 @@ import type {
   ExtractionRunResponse,
   ParseRunResponse,
 } from '@/features/documents/types';
-import type { ExecutionDecision, VerificationExecution, VerificationInputs } from './types';
+import type {
+  ExecutionDecision,
+  VerificationExecution,
+  VerificationInputs,
+  VerificationResultItem,
+  VerificationResultsResponse,
+} from './types';
 
 export const verificationKeys = {
+  results: (tenderId: string, extractionRunId: string, parseRunId: string, filters: object = {}) =>
+    [
+      'tenders',
+      tenderId,
+      'verification-results',
+      { extractionRunId, parseRunId, ...filters },
+    ] as const,
   history: (tenderId: string, runId: string) =>
     ['tenders', tenderId, 'verification-executions', { extractionRunId: runId }] as const,
   execution: (tenderId: string, id: string) =>
@@ -16,6 +29,58 @@ export const verificationKeys = {
   decisions: (tenderId: string, id: string) =>
     ['tenders', tenderId, 'verification-executions', id, 'decisions'] as const,
 };
+
+export function listVerificationResults(
+  tenderId: string,
+  params: {
+    extractionRunId: string;
+    parseRunId: string;
+    limit?: number;
+    offset?: number;
+    currentState?: VerificationResultItem['current_state'];
+    sourceMatch?: 'unique' | 'ambiguous' | 'not_matched' | 'unassessed';
+    reverificationEligible?: boolean;
+  },
+) {
+  const query = new URLSearchParams({
+    extraction_run_id: params.extractionRunId,
+    parse_run_id: params.parseRunId,
+  });
+  for (const [key, value] of Object.entries({
+    limit: params.limit,
+    offset: params.offset,
+    current_state: params.currentState,
+    source_match: params.sourceMatch,
+    reverification_eligible: params.reverificationEligible,
+  }))
+    if (value !== undefined) query.set(key, String(value));
+  return apiFetch<VerificationResultsResponse>(
+    `${tenderPath(tenderId)}/verification-results?${query}`,
+  );
+}
+
+export async function listEligibleVerificationInputs(
+  tenderId: string,
+  extractionRunId: string,
+  parseRunId: string,
+) {
+  const inputs: VerificationInputs[] = [];
+  let offset = 0;
+  for (;;) {
+    const page = await listVerificationResults(tenderId, {
+      extractionRunId,
+      parseRunId,
+      reverificationEligible: true,
+      limit: 500,
+      offset,
+    });
+    inputs.push(
+      ...page.items.filter((item) => item.reverification_eligible).map((item) => item.inputs),
+    );
+    offset += page.items.length;
+    if (!page.items.length || offset >= page.total_matching) return inputs;
+  }
+}
 
 export { documentKeys };
 export const listExecutions = (tenderId: string, runId: string, offset: number) =>
@@ -69,15 +134,6 @@ export function clueInputs(
         : [],
     );
   });
-}
-
-export async function listAllExecutions(tenderId: string, runId: string) {
-  const all: VerificationExecution[] = [];
-  for (;;) {
-    const page = await listExecutions(tenderId, runId, all.length);
-    all.push(...page);
-    if (page.length < 100) return all;
-  }
 }
 
 /** Structural equality for verification inputs, independent of key order. */

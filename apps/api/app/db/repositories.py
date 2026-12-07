@@ -9,7 +9,7 @@ from __future__ import annotations
 import hashlib
 import json
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import TYPE_CHECKING, Any
 from uuid import UUID, uuid4
@@ -1448,6 +1448,8 @@ class PersistedVerificationExecution:
     tender_id: UUID
     verification: EvidenceVerification
     policy: AcceptancePolicyResult
+    record_sequence: int | None = None
+    recorded_at: datetime | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -1561,7 +1563,10 @@ class VerificationExecutionRepository:
     def __init__(self, session: Session) -> None:
         self.session = session
 
-    def add(self, execution: PersistedVerificationExecution) -> None:
+    def add(self, execution: PersistedVerificationExecution) -> PersistedVerificationExecution:
+        self.session.scalar(
+            select(TenderRecord.id).where(TenderRecord.id == execution.tender_id).with_for_update()
+        )
         verification, policy = _verified_snapshot_values(execution.verification, execution.policy)
         _validate_verification_parents(self.session, execution.tender_id, verification)
         inputs = verification.inputs
@@ -1593,6 +1598,8 @@ class VerificationExecutionRepository:
                 "fk_verification_executions_parse_identity",
             },
         )
+        self.session.refresh(row, attribute_names=["record_sequence", "recorded_at"])
+        return replace(execution, record_sequence=row.record_sequence, recorded_at=row.recorded_at)
 
     def get(self, tender_id: UUID, execution_id: UUID) -> PersistedVerificationExecution | None:
         row = self.session.scalar(
@@ -1616,8 +1623,15 @@ class VerificationExecutionRepository:
         )
         if extraction_run_id is not None:
             query = query.where(VerificationExecutionRecord.extraction_run_id == extraction_run_id)
-        # Execution rows have no timestamp, so IDs provide deterministic, not chronological, order.
-        query = query.order_by(VerificationExecutionRecord.id).limit(limit).offset(offset)
+        # Legacy rows precede post-migration rows; ID order among legacy rows is not chronology.
+        query = (
+            query.order_by(
+                VerificationExecutionRecord.record_sequence.nulls_first(),
+                VerificationExecutionRecord.id,
+            )
+            .limit(limit)
+            .offset(offset)
+        )
         return tuple(self._domain(row) for row in self.session.scalars(query))
 
     def list_for_inputs(
@@ -1642,9 +1656,54 @@ class VerificationExecutionRepository:
                 VerificationExecutionRecord.parse_artifact_sha256
                 == (inputs.parse_artifact.artifact_sha256 if inputs.parse_artifact else None),
             )
-            .order_by(VerificationExecutionRecord.id)
+            # Legacy rows precede post-migration rows; ID order among legacy rows is not chronology.
+            .order_by(
+                VerificationExecutionRecord.record_sequence.nulls_first(),
+                VerificationExecutionRecord.id,
+            )
         )
         return tuple(self._domain(row) for row in self.session.scalars(query))
+
+    def list_for_scope(
+        self,
+        tender_id: UUID,
+        source_document_id: UUID,
+        extraction_run_id: UUID,
+        extraction_artifact_sha256: str,
+        parse_run_id: UUID,
+        parse_artifact_sha256: str,
+    ) -> tuple[PersistedVerificationExecution, ...]:
+        # Full history is bounded to one tender/document/extraction/parse identity.
+        query = (
+            select(VerificationExecutionRecord)
+            .where(
+                VerificationExecutionRecord.tender_id == tender_id,
+                VerificationExecutionRecord.source_document_id == source_document_id,
+                VerificationExecutionRecord.extraction_run_id == extraction_run_id,
+                VerificationExecutionRecord.extraction_artifact_sha256
+                == extraction_artifact_sha256,
+                VerificationExecutionRecord.parse_run_id == parse_run_id,
+                VerificationExecutionRecord.parse_artifact_sha256 == parse_artifact_sha256,
+            )
+            .order_by(
+                VerificationExecutionRecord.record_sequence.nulls_first(),
+                VerificationExecutionRecord.id,
+            )
+        )
+        return tuple(self._domain(row) for row in self.session.scalars(query))
+
+    def decision_counts(self, execution_ids: tuple[UUID, ...]) -> dict[UUID, int]:
+        if not execution_ids:
+            return {}
+        rows = self.session.execute(
+            select(
+                ReviewDecisionRecord.verification_execution_id,
+                func.count(ReviewDecisionRecord.id),
+            )
+            .where(ReviewDecisionRecord.verification_execution_id.in_(execution_ids))
+            .group_by(ReviewDecisionRecord.verification_execution_id)
+        )
+        return {execution_id: count for execution_id, count in rows}
 
     def _domain(self, row: VerificationExecutionRecord) -> PersistedVerificationExecution:
         from app.verification.models import EvidenceVerification
@@ -1677,7 +1736,9 @@ class VerificationExecutionRepository:
             raise PersistedDataIntegrityError(
                 "Persisted verification data is inconsistent"
             ) from exc
-        return PersistedVerificationExecution(row.id, row.tender_id, verification, policy)
+        return PersistedVerificationExecution(
+            row.id, row.tender_id, verification, policy, row.record_sequence, row.recorded_at
+        )
 
     def _insert(self, row: VerificationExecutionRecord, known_constraints: set[str]) -> None:
         try:

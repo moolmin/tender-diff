@@ -5,6 +5,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
+from openai.lib._parsing._responses import type_to_text_format_param
 from openai.lib._pydantic import to_strict_json_schema
 from pydantic import ValidationError
 
@@ -12,6 +13,7 @@ from app.evaluation.baseline import (
     BASELINE_INSTRUCTIONS,
     BASELINE_SEMANTIC_INSTRUCTIONS,
     BaselineEvidence,
+    BaselineOperation,
     BaselineOutput,
     BaselineProviderError,
     BaselineSettings,
@@ -32,13 +34,35 @@ DATASET = Path(__file__).parents[1] / "evaluation/synthetic-sequences-v1/dataset
 SCRIPT = DATASET.parent / "scripted-predictions/baseline.json"
 
 
-def _response(*, status="completed", parsed=None, refusal=False):
-    output = [SimpleNamespace(type="message", content=[SimpleNamespace(type="refusal")])]
+def _response(
+    *, status="completed", parsed=None, output_text=None, refusal=False, output_tokens=None
+):
+    if output_text is None and parsed is not None:
+        output_text = parsed.model_dump_json()
+    output = []
+    if output_text is not None:
+        output.append(
+            SimpleNamespace(
+                type="message",
+                content=[SimpleNamespace(type="output_text", text=output_text)],
+            )
+        )
+    if refusal:
+        output.append(SimpleNamespace(type="message", content=[SimpleNamespace(type="refusal")]))
     return SimpleNamespace(
         status=status,
-        output_parsed=parsed,
-        output=output if refusal else [],
-        usage=None,
+        output=output,
+        usage=(
+            SimpleNamespace(
+                input_tokens=5,
+                output_tokens=output_tokens,
+                total_tokens=5 + output_tokens,
+                input_tokens_details=SimpleNamespace(cached_tokens=0),
+                output_tokens_details=SimpleNamespace(reasoning_tokens=0),
+            )
+            if output_tokens is not None
+            else None
+        ),
         model="test-model",
         id="resp",
         _request_id="req",
@@ -488,7 +512,7 @@ def test_openai_provider_sends_labeled_pdfs_and_maps_incomplete_refusal_timeout(
     case = load_sequence_dataset(DATASET).cases[0]
     request = build_baseline_request(case, DATASET.parent)
     client = Mock()
-    client.responses.parse.return_value = _response(
+    client.responses.create.return_value = _response(
         parsed=BaselineOutput.model_validate(
             {
                 "documents": [
@@ -499,8 +523,9 @@ def test_openai_provider_sends_labeled_pdfs_and_maps_incomplete_refusal_timeout(
         )
     )
     result = OpenAIBaselineProvider(_settings(), client=client).reconstruct(request)
-    args = client.responses.parse.call_args.kwargs
+    args = client.responses.create.call_args.kwargs
     assert args["max_output_tokens"] == 32768
+    assert args["text"] == {"format": type_to_text_format_param(BaselineOutput)}
     content = args["input"][0]["content"]
     assert content[0]["text"] == "Document 0: original, order 0, file original.pdf"
     assert content[1]["type"] == "input_file"
@@ -511,7 +536,7 @@ def test_openai_provider_sends_labeled_pdfs_and_maps_incomplete_refusal_timeout(
         (_response(status="incomplete"), "output_limit"),
         (_response(refusal=True), "model_refusal"),
     ]:
-        client.responses.parse.return_value = response
+        client.responses.create.return_value = response
         with pytest.raises(BaselineProviderError) as error:
             OpenAIBaselineProvider(_settings(), client=client).reconstruct(request)
         assert error.value.code == code
@@ -519,7 +544,7 @@ def test_openai_provider_sends_labeled_pdfs_and_maps_incomplete_refusal_timeout(
     from httpx import Request
     from openai import APITimeoutError
 
-    client.responses.parse.side_effect = APITimeoutError(
+    client.responses.create.side_effect = APITimeoutError(
         request=Request("POST", "https://example.test")
     )
     with pytest.raises(BaselineProviderError, match="provider_timeout"):
@@ -528,13 +553,96 @@ def test_openai_provider_sends_labeled_pdfs_and_maps_incomplete_refusal_timeout(
     from httpx import Response
     from openai import BadRequestError
 
-    client.responses.parse.side_effect = BadRequestError(
+    client.responses.create.side_effect = BadRequestError(
         message="context window exceeded",
         response=Response(400, request=Request("POST", "https://example.test")),
         body={"message": "maximum context length exceeded"},
     )
     with pytest.raises(BaselineProviderError, match="context_limit"):
         OpenAIBaselineProvider(_settings(), client=client).reconstruct(request)
+
+
+def test_baseline_checks_status_before_schema_parsing_and_keeps_metadata():
+    case = load_sequence_dataset(DATASET).cases[0]
+    request = build_baseline_request(case, DATASET.parent)
+    client = Mock()
+    client.responses.create.return_value = _response(
+        status="incomplete", output_text='{"', output_tokens=12
+    )
+    with pytest.raises(BaselineProviderError) as incomplete:
+        OpenAIBaselineProvider(_settings(), client=client).reconstruct(request)
+    assert (incomplete.value.code, incomplete.value.stage) == ("output_limit", "response_parsing")
+    assert incomplete.value.metadata.output_tokens == 12
+
+    client.responses.create.return_value = _response(output_text='{"invalid json')
+    with pytest.raises(BaselineProviderError) as invalid:
+        OpenAIBaselineProvider(_settings(), client=client).reconstruct(request)
+    assert (invalid.value.code, invalid.value.stage) == (
+        "invalid_structured_output",
+        "schema_validation",
+    )
+    assert invalid.value.metadata is not None
+
+
+def test_baseline_rejects_later_invalid_output_text():
+    case = load_sequence_dataset(DATASET).cases[0]
+    request = build_baseline_request(case, DATASET.parent)
+    parsed = BaselineOutput.model_validate(
+        {
+            "documents": [
+                {"document_index": index, "state": [], "operations": [], "issues": []}
+                for index in range(len(request.documents))
+            ]
+        }
+    )
+    result = _response(parsed=parsed)
+    result.output[0].content.append(SimpleNamespace(type="output_text", text="{"))
+    client = Mock()
+    client.responses.create.return_value = result
+
+    with pytest.raises(BaselineProviderError) as error:
+        OpenAIBaselineProvider(_settings(), client=client).reconstruct(request)
+
+    assert (error.value.code, error.value.stage) == (
+        "invalid_structured_output",
+        "schema_validation",
+    )
+    assert error.value.metadata is not None
+
+
+def test_baseline_uses_first_of_multiple_valid_output_texts_and_ignores_refusal():
+    case = load_sequence_dataset(DATASET).cases[0]
+    request = build_baseline_request(case, DATASET.parent)
+    parsed = BaselineOutput.model_validate(
+        {
+            "documents": [
+                {"document_index": index, "state": [], "operations": [], "issues": []}
+                for index in range(len(request.documents))
+            ]
+        }
+    )
+    second_documents = [
+        document.model_copy(
+            update={
+                "operations": [
+                    BaselineOperation(intent="add", name="different", value="value", evidence=[])
+                ]
+            }
+        )
+        for document in parsed.documents
+    ]
+    second = parsed.model_copy(update={"documents": second_documents})
+    result = _response(parsed=parsed)
+    result.output[0].content.append(
+        SimpleNamespace(type="output_text", text=second.model_dump_json())
+    )
+    result.output.append(SimpleNamespace(type="message", content=[SimpleNamespace(type="refusal")]))
+    client = Mock()
+    client.responses.create.return_value = result
+
+    reconstructed = OpenAIBaselineProvider(_settings(), client=client).reconstruct(request)
+
+    assert reconstructed.output == parsed
 
 
 def test_failure_record_keeps_unknown_usage_null_and_script_covers_every_case():
@@ -564,7 +672,7 @@ def test_provider_input_limit_failure_has_zero_calls_and_unknown_tokens():
 def test_incomplete_provider_failure_is_recorded_with_unknown_token_counts():
     case = load_sequence_dataset(DATASET).cases[0]
     client = Mock()
-    client.responses.parse.return_value = _response(status="incomplete")
+    client.responses.create.return_value = _response(status="incomplete")
     provider = OpenAIBaselineProvider(_settings(), client=client)
     _, record = run_baseline_case(case, DATASET.parent, provider)
     assert record["failure_category"] == "output_limit"

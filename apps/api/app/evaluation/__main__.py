@@ -34,7 +34,7 @@ from app.evaluation.redaction import (
 )
 from app.evaluation.scoring import SCORING_VERSION, aggregate, score_case, score_extraction
 from app.extraction.artifacts import canonical_artifact_bytes
-from app.extraction.instructions import INPUT_INSTRUCTIONS, prompt_fingerprint
+from app.extraction.instructions import INPUT_INSTRUCTIONS, PROMPT_VERSION, prompt_fingerprint
 from app.extraction.models import ExtractionOutput
 from app.extraction.provider import (
     ExtractionConfigurationError,
@@ -250,6 +250,7 @@ def main() -> None:
                     "real_world_annotations_eligible": annotations_eligible,
                     "clean_tree": clean_tree,
                 },
+                "prompt_version": PROMPT_VERSION,
                 "prompt_fingerprints": {s: prompt_fingerprint(s) for s in strategies},
                 "estimated_cost_upper_bound": None
                 if pricing is None

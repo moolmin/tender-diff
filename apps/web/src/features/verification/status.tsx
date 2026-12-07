@@ -121,3 +121,11 @@ export const policyPresentation = (value: string): Presentation =>
   })[value] ?? unknown(value);
 
 export type { Presentation };
+
+/** Reasons a candidate is eligible only for human judgment, never deterministic support. */
+export const humanJudgmentReasons: Record<string, string> = {
+  source_matched_text_requires_human_judgment:
+    'Source text found — correctness needs your judgment',
+  source_matched_scalar_requires_human_judgment:
+    'Value found inside a sentence and not compared automatically — correctness needs your judgment',
+};

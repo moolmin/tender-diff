@@ -17,6 +17,7 @@ from app.evaluation.redaction import (
     redact_unpermitted_quotes,
 )
 from app.extraction.artifacts import canonical_artifact_bytes
+from app.extraction.instructions import PROMPT_VERSION
 
 
 @pytest.mark.parametrize(
@@ -481,6 +482,8 @@ def test_extraction_rescore_reproduces_scripted_run_aggregates_and_pairs(pricing
     rescored = _rescore_artifact(persisted_source, dataset, dataset_path.parent)
 
     assert persisted_source == source
+    assert rescored["strategies"]["native_pdf"]["prompt_version"] == PROMPT_VERSION
+    assert rescored["strategies"] == persisted_source["strategies"]
     assert all(
         new["phase9_score"] == old["phase9_score"]
         for old, new in zip(persisted_source["records"], rescored["records"], strict=True)
