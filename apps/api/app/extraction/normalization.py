@@ -177,9 +177,11 @@ def normalize_value(
             )
         return ValueNormalization(NormalizationStatus.INVALID, reason="invalid_percentage")
     match = _SCORE.fullmatch(text)
-    if match:
-        amount, total = _number(match["amount"]), _number(match["total"])
-        if amount is not None and total is not None and total > 0 and amount <= total:
+    # Prose such as "Manager/CEO" or "and/or" also contains a slash; only numeric
+    # sides make a score, so anything else falls through to free-text handling.
+    amount, total = (_number(match["amount"]), _number(match["total"])) if match else (None, None)
+    if amount is not None and total is not None:
+        if total > 0 and amount <= total:
             return ValueNormalization(
                 NormalizationStatus.NORMALIZED,
                 NormalizedValue("score", amount, operator, unit=f"of {total}"),
