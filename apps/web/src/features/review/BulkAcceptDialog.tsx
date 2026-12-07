@@ -12,7 +12,7 @@ import {
 import { ApiError } from '@/lib/api/client';
 import type { VerificationExecution, VerificationResultItem } from '@/features/verification/types';
 import { getEffectiveDecision, recordDecision } from './api';
-import { isAcceptEligible } from './ReviewSections';
+import { isAcceptEligible } from './utils';
 
 type Label = { title: string; value: string };
 type Group = Label & { key: string; executions: VerificationExecution[] };
