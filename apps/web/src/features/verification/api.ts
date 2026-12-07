@@ -39,7 +39,7 @@ export const verifyCandidate = (tenderId: string, inputs: VerificationInputs) =>
 
 export const operationKey = (tenderId: string) => documentKeys.operation(tenderId);
 
-const clueCollections = ['metadata', 'requirements', 'proposals', 'instructions'] as const;
+export const clueCollections = ['metadata', 'requirements', 'proposals', 'instructions'] as const;
 
 /** One verification input per evidence clue in an extraction artifact. */
 export function clueInputs(
