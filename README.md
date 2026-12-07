@@ -6,7 +6,7 @@ TenderDiff aims to maintain an auditable view of a tender as original procuremen
 
 ## Status
 
-Early development. The Phase 7 backend provides deterministic evidence verification, append-only human review decisions, baseline initialization, explicitly ordered amendment reconciliation (including later confirmation of an unknown amendment order), and authoritative state/history reconstruction. Effective review authorization supports explicit inline supersession. Deterministic change analysis classifies materiality and produces evidence-backed summaries and derived action items. Typed APIs support these workflows for trusted local use. They have no authentication or resource authorization; OCR is assessed but not executed; coverage remains unknown without an explicit processing selection; and no real-world accuracy claims have been established. The web app (Phase 8) provides a tender workspace over these APIs: tender management, document registration and processing, source PDF access, verification and evidence inspection, original review and baseline, amendment reconciliation, current state and revision history, changes and derived analysis, and a tender overview. Phase 9 adds an evaluation harness with Extraction Strategy and End-to-End Comparison modes, versioned run persistence with rescoring and export, a read-only evaluation API, and the Evaluations workspace. Both modes have completed synthetic functional validation with deterministic fake providers; real-world and live-model empirical evaluation remains pending (see the [evaluation guide](docs/evaluation.md)). See [Local document API](docs/document-api.md) for API behavior and the security boundary.
+Early development. The Phase 7 backend provides deterministic evidence verification, append-only human review decisions, baseline initialization, explicitly ordered amendment reconciliation (including later confirmation of an unknown amendment order), and authoritative state/history reconstruction. Effective review authorization supports explicit inline supersession. Deterministic change analysis classifies materiality and produces evidence-backed summaries and derived action items. Typed APIs support these workflows for trusted local use. They have no authentication or resource authorization; OCR is assessed but not executed; coverage remains unknown without an explicit processing selection; and no real-world accuracy claims have been established. The web app (Phase 8) provides a tender workspace over these APIs: tender management, document registration and processing, source PDF access, verification and evidence inspection, original review and baseline, amendment reconciliation, current state and revision history, changes and derived analysis, and a tender overview. Phase 9 adds an evaluation harness with Extraction Strategy and End-to-End Comparison modes, versioned run persistence with rescoring and export, a read-only evaluation API, and the Evaluations workspace. Both modes have completed synthetic functional validation with deterministic fake providers; real-world and live-model empirical evaluation remains pending (see the [evaluation guide](docs/evaluation.md)). See [Local document API](docs/document-api.md) for API behavior and the security boundary. A read-only [interactive demo](#interactive-demo) replays recorded pipeline results without a backend.
 
 ## Getting started
 
@@ -77,6 +77,63 @@ The API uses synchronous SQLAlchemy with Psycopg 3. Database settings use `DB_*`
 
 The extraction provider is optional and is not initialized during application startup. To explicitly call it, configure `OPENAI_API_KEY` and `LLM_MODEL` in the local `.env`; `.env.example` documents the supported settings. Its initial example is `gpt-6.1-terra`, a choice balancing document understanding and cost that remains subject to comparative evaluation; no procurement extraction accuracy advantage has been established. OpenAI documents Responses, image input, and Structured Outputs support for this model, and Responses PDF inputs provide document text and page images ([model capabilities](https://developers.openai.com/api/docs/models/gpt-6.1-terra), [file inputs](https://developers.openai.com/api/docs/guides/file-inputs), [Structured Outputs](https://developers.openai.com/api/docs/guides/structured-outputs)). Requests accept bounded inline PDF bytes or exact supplied text and require caller-provided instructions. Application byte limits do not guarantee that the encoded request or extracted PDF content fits the model context limit. The provider supplies no tools; document content remains untrusted input, and returned candidates are validated but unverified. Provider calls transmit document content to OpenAI; requests set `store=false`, but this does not guarantee zero retention. OpenAI's API data controls describe default abuse-monitoring retention and temporary response handling; see [OpenAI data controls](https://developers.openai.com/api/docs/guides/your-data). The SDK request timeout is not an end-to-end execution deadline; retries default to zero and can be bounded with `LLM_RETRY_LIMIT`. Offline tests use mocked SDK responses and never make provider calls. Earlier live runs used synthetic documents and are recorded in [the comparative evaluation](apps/api/evaluation/COMPARATIVE-RESULTS.md); they do not establish real-world superiority. Live provider requests are not part of routine checks, and real-world comparative validation remains incomplete.
 
+## Interactive demo
+
+The interactive demo is the same web app running in a read-only demo mode. It replays API responses recorded from the real TenderDiff pipeline, so it needs no backend, database, model provider, or credentials. It is not a separate prototype, and it shows no invented metrics.
+
+### Run and build
+
+`VITE_APP_MODE` selects the mode: `live` (the default) or `demo`. Any other value fails at build and at startup. There is no automatic fallback from live to demo data.
+
+```sh
+cd apps/web
+npm run dev:demo                          # demo mode on http://localhost:5173
+npm run build:demo                        # static assets in apps/web/dist
+npm run build:demo -- --base=/tender-diff/  # served from a sub-path
+```
+
+The full application continues to use `make dev-api` and `make dev-web` (see [Run locally](#run-locally)). Live builds contain neither the demo snapshot nor the demo PDFs.
+
+### What the demo contains
+
+- **Tenders**: two public municipal RFP sequences, City of Iqaluit 2024-RFP-O34 (Janitorial Services, original and two addenda) and Town of Lunenburg TOL2025017 (Tree Delivery and Planting, original and three addenda). The repository owner supplied the documents and approved them for publication. No redistribution license was verified, and no affiliation with or endorsement by the issuers is implied. Attribution and official source URLs are recorded in `apps/api/demo/sources/*/source.json` and in the snapshot provenance.
+- **Extraction**: recorded once from a live model (`gpt-6.1-terra`, `procurement-extraction-v4`, native PDF) and replayed through the extraction service.
+- **Review decisions**: none of them is human review.
+  - Original-document candidates are accepted by script only when the backend makes them eligible.
+  - The maintainer's AI agent classified each amendment Q&A proposal as an addition or left it deferred, using the committed decision table in `apps/api/demo/sources/*/review-decisions.json`.
+  - Ambiguous and unmatched evidence stays unresolved.
+- **Evaluations**: the offline `synthetic-sequences-v1` runs with scripted fake providers. They validate the evaluation machinery only. They are not model results, and empirical evaluation remains pending.
+
+### Supported and restricted functionality
+
+Supported: tender navigation, search, filtering, and sorting; documents and source PDFs; extraction runs; verification results, evidence inspection, and recorded decision history; amendment history; current state and revisions; change comparison and derived analysis for recorded revision pairs; and evaluation runs and cases.
+
+Restricted: operations that need the backend or would persist changes. These include creating tenders, registering documents, parsing, extraction, verification, recording decisions, establishing baselines, resolving or applying amendments, and exporting evaluation runs. These controls are disabled with the explanation "Available when running TenderDiff with its backend." Decision inputs are hidden, and recorded decisions stay visible. The data layer enforces the same rules: in demo mode, the shared API client never calls the network. It rejects any mutation with `demo_read_only` and any unrecorded read with `demo_snapshot_missing` ("This data is not included in the demo.").
+
+### Refresh the snapshot
+
+`make demo-snapshot` rebuilds the snapshot. It drops and recreates only the `tenderdiff_demo` and `tenderdiff_demo_eval_sandbox` databases, runs the offline evaluations, and then runs `apps/api/scripts/demo_snapshot.py`. That script drives every source sequence through the real in-process API and writes `apps/web/src/demo/snapshot.json` and `apps/web/src/demo/documents/`. The generator:
+
+- refuses any other database;
+- verifies PDF digests and evidence and state references;
+- rejects local paths, hosts, keys, and any email address that does not appear in the source PDFs.
+
+Identifiers and timestamps change between runs.
+
+Live extraction is recorded once, explicitly, and is never part of `make demo-snapshot`:
+
+```sh
+cd apps/api
+set -a; . ../../.env; set +a
+uv run --locked python scripts/demo_snapshot.py record --allow-live --max-calls N
+```
+
+The `record` command reads new sources from `.local/demo-source/`. It refuses to overwrite a recording, makes no retries, and leaves a `.pending` marker if a call is interrupted, so an unaccounted call cannot happen silently.
+
+### Static hosting
+
+The build is static. Assets, PDFs, and router paths respect Vite's `--base`. Direct navigation and refresh on a nested route need the host to serve `index.html` for unknown paths under the base (an SPA fallback); without it, deep links return the host's 404. The snapshot is about 20 MB uncompressed (about 1.1 MB gzipped), so serve it with compression. No hosting configuration is included.
+
 ## Development
 
 | Command | Purpose |
@@ -89,6 +146,7 @@ The extraction provider is optional and is not initialized during application st
 | `make db-up` / `make db-down` / `make db-status` | Start, stop, or inspect local PostgreSQL |
 | `make db-migrate` | Apply reviewed Alembic migrations |
 | `make db-test-prepare` / `make db-test` | Create the isolated local test database and run PostgreSQL integration tests |
+| `make demo-snapshot` | Regenerate the interactive demo snapshot in isolated demo databases |
 | `make build` | Build the web app |
 | `make check` | Run all validation checks |
 
