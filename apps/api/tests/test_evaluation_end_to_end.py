@@ -28,6 +28,7 @@ from app.evaluation.tenderdiff_adapter import (
     run_tenderdiff_case,
     tenderdiff_outputs,
 )
+from app.extraction.instructions import PROMPT_VERSION, prompt_fingerprint
 from app.extraction.provider import (
     ExtractionProviderError,
     ExtractionRequest,
@@ -126,6 +127,11 @@ def test_live_run_records_provider_kinds_without_constructing_openai_clients(tmp
         "baseline": "custom-baseline",
         "tenderdiff_extraction": "custom-extraction",
     }
+    tenderdiff_method = artifact["methods"]["tenderdiff"]
+    assert tenderdiff_method["extraction_prompt_version"] == PROMPT_VERSION
+    assert tenderdiff_method["extraction_prompt_fingerprints"]["native_pdf"] == prompt_fingerprint(
+        "native_pdf"
+    )
     limitations = " ".join(artifact["limitations"])
     assert "normalized-scalar-equality-v1" in limitations
     assert "source_matched_text_requires_human_judgment" in limitations

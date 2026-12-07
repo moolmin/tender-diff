@@ -9,7 +9,7 @@ import pytest
 from app.documents.config import DocumentStorageSettings
 from app.documents.storage import LocalBlobStorage
 from app.domain.models import DocumentKind, SourceDocument
-from app.extraction.instructions import PROMPT_VERSION
+from app.extraction.instructions import PROMPT_VERSION, prompt, prompt_fingerprint
 from app.extraction.models import (
     AmendmentDocumentExtraction,
     AmendmentProposal,
@@ -123,6 +123,7 @@ def test_extracts_registered_document_with_kind_specific_contract_and_provenance
     result = make_service(monkeypatch, storage, provider).extract(source.id)
 
     assert isinstance(provider.request.input, PdfExtractionInput)
+    assert provider.request.instructions == prompt("native_pdf")
     assert provider.request.input.content == content
     assert result.source_document == source
     assert result.output.document_kind == kind.value
@@ -130,7 +131,9 @@ def test_extracts_registered_document_with_kind_specific_contract_and_provenance
     assert result.metadata.source_sha256 == hashlib.sha256(content).hexdigest()
     assert result.metadata.strategy == "native_pdf"
     assert result.metadata.prompt_version == PROMPT_VERSION
-    assert len(result.metadata.prompt_fingerprint) == 64
+    assert result.metadata.prompt_fingerprint == prompt_fingerprint("native_pdf")
+    assert result.run.configuration["prompt_version"] == "procurement-extraction-v3"
+    assert result.run.configuration["prompt_fingerprint"] == prompt_fingerprint("native_pdf")
     assert len(result.metadata.contract_fingerprint) == 64
     assert len(result.metadata.provider_schema_fingerprint) == 64
     assert result.metadata.provider_metadata.provider == "fake"

@@ -16,6 +16,7 @@ from app.extraction.experiment import (
     run_experiment,
     serialize_parsed_document,
 )
+from app.extraction.instructions import CONTRACT_FINGERPRINT
 from app.extraction.models import OriginalDocumentExtraction
 from app.extraction.provider import (
     ExtractionMetadata,
@@ -113,7 +114,7 @@ def test_versioned_shared_prompt_spells_out_contract_state_rules() -> None:
     native = prompt("native_pdf")
     parsed = prompt("parsed_document")
     shared = native.split("\n\n", 1)[0]
-    assert PROMPT_VERSION == "procurement-extraction-v2"
+    assert PROMPT_VERSION == "procurement-extraction-v3"
     assert parsed.startswith(shared)
     assert "explicitly_absent only when it states" in shared
     assert "extracted_value" in shared and "null" in shared
@@ -121,6 +122,33 @@ def test_versioned_shared_prompt_spells_out_contract_state_rules() -> None:
     assert "previous_value is optional" in shared
     assert "proposals and amendment instructions only" in shared
     assert len(PROVIDER_SCHEMA_FINGERPRINT) == 64
+
+
+def test_prompt_versions_preserve_v2_and_contract_fingerprints() -> None:
+    assert prompt_fingerprint("native_pdf", version="procurement-extraction-v2") == (
+        "fd80f7349c491166b55c0461c8f4eba54aaba22fbb4536e397e21f928813d590"
+    )
+    assert prompt_fingerprint("parsed_document", version="procurement-extraction-v2") == (
+        "29933a2a30efb9dfd436884e72b75af42c06e4fc88cb0635429f3ec852dc70ba"
+    )
+    assert CONTRACT_FINGERPRINT == (
+        "13f8bc9feaf5f1e97830b6b9b1264af75db5f31ddcc41479f7bcdee11850232f"
+    )
+    for strategy in ("native_pdf", "parsed_document"):
+        assert prompt_fingerprint(strategy) != prompt_fingerprint(
+            strategy, version="procurement-extraction-v2"
+        )
+
+
+@pytest.mark.parametrize("strategy", ["native_pdf", "parsed_document"])
+def test_v3_prompt_requires_contiguous_grounded_quotes(strategy: str) -> None:
+    shared = prompt(strategy).split("\n\n", 1)[0]
+    assert "contiguous, verbatim excerpt" in shared
+    assert "Never paraphrase" in shared and "ellipses" in shared
+    assert "separate table cells, columns" in shared
+    assert "separate evidence item for each source location" in shared
+    assert "leave quote and target_quote null" in shared
+    assert "insufficient_context or ambiguous" in shared
 
 
 def test_offline_runner_records_paired_outputs_and_metrics_without_live_calls(

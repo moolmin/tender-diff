@@ -38,7 +38,7 @@ from app.evaluation.tenderdiff_adapter import (
     tenderdiff_outputs,
 )
 from app.extraction.experiment import repository_metadata
-from app.extraction.instructions import CONTRACT_FINGERPRINT, prompt_fingerprint
+from app.extraction.instructions import CONTRACT_FINGERPRINT, PROMPT_VERSION, prompt_fingerprint
 from app.extraction.provider import (
     LLMSettings,
     OpenAIExtractionProvider,
@@ -390,6 +390,7 @@ def run_end_to_end(
                 "schema_fingerprint": baseline_schema_fingerprint(),
             },
             "tenderdiff": {
+                "extraction_prompt_version": PROMPT_VERSION,
                 "extraction_prompt_fingerprints": {
                     strategy: prompt_fingerprint(strategy) for strategy in ("native_pdf",)
                 },

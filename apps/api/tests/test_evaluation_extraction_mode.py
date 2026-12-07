@@ -9,6 +9,7 @@ from app.evaluation import __main__ as evaluation_cli
 from app.evaluation.cost import estimate_cost
 from app.evaluation.datasets import load_sequence_dataset
 from app.evaluation.extraction_mode import project_document, run_extraction_mode
+from app.extraction.instructions import PROMPT_VERSION, prompt_fingerprint
 from app.extraction.provider import FakeExtractionProvider
 
 DATA = Path(__file__).parents[1] / "evaluation" / "synthetic-sequences-v1"
@@ -39,6 +40,10 @@ def test_projection_and_scripted_scores_for_both_strategies():
     }
     assert scores["native_pdf"]["f1"] == 1.0
     assert scores["parsed_document"]["f1"] == 1.0
+    assert result["strategies"]["native_pdf"]["prompt_version"] == PROMPT_VERSION
+    assert result["strategies"]["native_pdf"]["prompt_fingerprint"] == prompt_fingerprint(
+        "native_pdf"
+    )
     assert result["paired"]["documents"]
 
 
@@ -350,6 +355,8 @@ def test_held_out_dry_run_reports_dirty_tree_without_blocking_execution(
     evaluation_cli.main()
     plan = json.loads(capsys.readouterr().out)
     assert plan["live_prerequisites"]["clean_tree"] is False
+    assert plan["prompt_version"] == PROMPT_VERSION
+    assert plan["prompt_fingerprints"]["native_pdf"] == prompt_fingerprint("native_pdf")
 
     monkeypatch.setattr(sys, "argv", ["evaluation", *common])
     with pytest.raises(SystemExit) as error:

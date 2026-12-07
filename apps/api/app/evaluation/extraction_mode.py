@@ -21,7 +21,7 @@ from app.evaluation.scoring import SCORING_VERSION, score_extraction
 from app.evaluation.scoring import aggregate as aggregate_scores
 from app.extraction.evaluation import EvaluationCase, EvaluationDataset
 from app.extraction.experiment import ExperimentError, repository_metadata, run_experiment
-from app.extraction.instructions import CONTRACT_FINGERPRINT, prompt_fingerprint
+from app.extraction.instructions import CONTRACT_FINGERPRINT, PROMPT_VERSION, prompt_fingerprint
 from app.extraction.models import ExtractionOutput
 from app.extraction.provider import (
     ExtractionProvider,
@@ -400,6 +400,7 @@ def run_extraction_mode(
         ],
         "strategies": {
             strategy: {
+                "prompt_version": PROMPT_VERSION,
                 "prompt_fingerprint": prompt_fingerprint(strategy),
                 "contract_fingerprint": CONTRACT_FINGERPRINT,
                 "provider_schema_fingerprint": provider_schema_fingerprint(),
