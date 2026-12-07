@@ -39,7 +39,8 @@ import type {
   ParsedDocumentArtifact,
   Proposal,
 } from '@/features/documents/types';
-import { DecisionForm, ReviewSections } from '@/features/review/ReviewSections';
+import { DecisionForm } from '@/features/review/DecisionForm';
+import { ReviewSections } from '@/features/review/ReviewSections';
 import { BulkAcceptDialog } from '@/features/review/BulkAcceptDialog';
 import { DecisionHistory } from '@/features/review/DecisionHistory';
 import {

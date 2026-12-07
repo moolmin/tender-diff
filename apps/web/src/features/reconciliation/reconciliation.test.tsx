@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-quer
 import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { DecisionForm } from '@/features/review/ReviewSections';
+import { DecisionForm } from '@/features/review/DecisionForm';
 import { reviewKeys } from '@/features/review/api';
 import { verificationKeys } from '@/features/verification/api';
 import { analysisKeys } from '@/features/analysis/api';
