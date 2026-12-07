@@ -136,7 +136,7 @@ def test_extracts_registered_document_with_kind_specific_contract_and_provenance
     assert result.metadata.strategy == "native_pdf"
     assert result.metadata.prompt_version == PROMPT_VERSION
     assert result.metadata.prompt_fingerprint == prompt_fingerprint("native_pdf")
-    assert result.run.configuration["prompt_version"] == "procurement-extraction-v3"
+    assert result.run.configuration["prompt_version"] == "procurement-extraction-v4"
     assert result.run.configuration["prompt_fingerprint"] == prompt_fingerprint("native_pdf")
     assert len(result.metadata.contract_fingerprint) == 64
     assert len(result.metadata.provider_schema_fingerprint) == 64
