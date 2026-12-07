@@ -2,7 +2,6 @@ import { useMutation, useQueries, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useRef, useState } from 'react';
 import { ApiError } from '@/lib/api/client';
 import { Button } from '@/components/ui/button';
-import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
 import type {
   DocumentResponse,
   ExtractionArtifact,
@@ -10,7 +9,6 @@ import type {
 } from '@/features/documents/types';
 import type { VerificationExecution } from '@/features/verification/types';
 import {
-  decideConflict,
   establishBaseline,
   getEffectiveDecision,
   getReviewDecisions,
@@ -21,8 +19,11 @@ import {
   useTenderState,
 } from './api';
 import type { BaselineConflict, BaselineRequest } from './types';
-import { ConflictStatus } from './presentation';
-import { candidateName, candidateValue, snapshotPaths } from './utils';
+import { BaselineConfirmDialog } from './BaselineConfirmDialog';
+import { BaselineConflictReview } from './BaselineConflictReview';
+import { ReviewContext } from './ReviewContext';
+import { useConflictDecisions } from './useConflictDecisions';
+import { artifactMatches, candidateName } from './utils';
 
 function useBaselineDecisionQueries(tenderId: string, executions: VerificationExecution[]) {
   return useQueries({
@@ -81,17 +82,7 @@ export function ReviewSections({
     conflicts: BaselineConflict[];
   }>();
   const [baselineNotice, setBaselineNotice] = useState('');
-  const [conflictDrafts, setConflictDrafts] = useState<
-    Record<string, { action: string; input?: string; rationale: string }>
-  >({});
-  const [conflictPayloads, setConflictPayloads] = useState<Record<string, unknown>>({});
-  const [conflictPending, setConflictPending] = useState<string[]>([]);
-  const [conflictMessages, setConflictMessages] = useState<Record<string, string>>({});
-  const [conflictMessageKinds, setConflictMessageKinds] = useState<
-    Record<string, 'success' | 'error'>
-  >({});
-  const [conflictActions, setConflictActions] = useState<Record<string, string>>({});
-  const conflictLocks = useRef(new Set<string>());
+  const conflictDecisions = useConflictDecisions(tenderId);
   const lock = useRef(false);
   const state = useTenderState(tenderId, { retry: false, enabled: !!document && !!run });
   const conflicts = useConflicts(tenderId, { enabled: !!document && !!run });
@@ -118,6 +109,10 @@ export function ReviewSections({
   });
   useEffect(() => {
     if (selected.some((id) => supersededDecisionIds.includes(id))) {
+      // Pre-existing pattern: the React Compiler skipped this component before the conflict
+      // state moved into a hook, so the rule only surfaces now. Deriving this state in render
+      // is a behavior change outside this refactor.
+      // eslint-disable-next-line react-hooks/set-state-in-effect
       setSelected((current) => current.filter((id) => !supersededDecisionIds.includes(id)));
       setBaselineNotice('Superseded acceptances were removed from the baseline selection.');
     }
@@ -201,10 +196,6 @@ export function ReviewSections({
       )
       .map((item) => ({ execution, item })),
   );
-  const artifactMatches = (item: VerificationExecution, selectedRun?: ExtractionRunResponse) =>
-    !!selectedRun &&
-    item.verification.inputs.extraction_run_id === selectedRun.id &&
-    item.verification.inputs.extraction_artifact_sha256 === selectedRun.artifact_sha256;
   const request = (): BaselineRequest | undefined => {
     if (!document || !run || !run.artifact_sha256 || selectedDecisions.length === 0) return;
     return {
@@ -231,72 +222,6 @@ export function ReviewSections({
     state.isSuccess === false &&
     !state.isFetching &&
     !hasMoreExecutions;
-  const saveConflict = async (conflictId: string) => {
-    if (conflictLocks.current.has(conflictId)) return;
-    const current = conflictDrafts[conflictId];
-    if (!current?.action || !current.rationale.trim()) return;
-    conflictLocks.current.add(conflictId);
-    setConflictPending((old) => [...old, conflictId]);
-    setConflictMessages((old) => ({ ...old, [conflictId]: '' }));
-    let payload = conflictPayloads[conflictId];
-    if (!payload) {
-      payload = {
-        review: {
-          conflict_id: conflictId,
-          action: current.action,
-          ...(current.action === 'accept' ? { selected_input_id: current.input } : {}),
-          rationale: current.rationale.trim(),
-          reviewer: 'local_unattributed',
-          decided_at: new Date().toISOString(),
-        },
-      };
-      setConflictPayloads((old) => ({ ...old, [conflictId]: payload }));
-    }
-    try {
-      const result = (await decideConflict(tenderId, conflictId, payload)) as { status?: string };
-      const action = (payload as { review: { action: string } }).review.action;
-      setConflictActions((old) => ({ ...old, [conflictId]: action }));
-      setConflictPayloads((old) => {
-        const next = { ...old };
-        delete next[conflictId];
-        return next;
-      });
-      setConflictMessages((old) => ({
-        ...old,
-        [conflictId]:
-          result.status === 'already_recorded'
-            ? 'Conflict decision already recorded.'
-            : 'Conflict decision recorded.',
-      }));
-      setConflictMessageKinds((old) => ({ ...old, [conflictId]: 'success' }));
-      await Promise.all([
-        client.invalidateQueries({ queryKey: reviewKeys.conflicts(tenderId) }),
-        client.invalidateQueries({ queryKey: reviewKeys.issues(tenderId) }),
-      ]);
-    } catch (cause) {
-      const unknown =
-        cause instanceof ApiError &&
-        (['network_error', 'invalid_response'].includes(cause.code) ||
-          (cause.status >= 500 && cause.code === 'http_error'));
-      setConflictMessages((old) => ({
-        ...old,
-        [conflictId]: unknown
-          ? 'The conflict decision outcome is unknown. Conflicts and issues are being refreshed.'
-          : cause instanceof ApiError
-            ? cause.message
-            : 'Conflict decision could not be recorded.',
-      }));
-      setConflictMessageKinds((old) => ({ ...old, [conflictId]: 'error' }));
-      if (unknown)
-        await Promise.all([
-          client.refetchQueries({ queryKey: reviewKeys.conflicts(tenderId) }),
-          client.refetchQueries({ queryKey: reviewKeys.issues(tenderId) }),
-        ]);
-    } finally {
-      conflictLocks.current.delete(conflictId);
-      setConflictPending((old) => old.filter((id) => id !== conflictId));
-    }
-  };
   const baselineConflicts = (conflicts.data ?? []).filter(
     (item) =>
       item.kind === 'baseline' &&
@@ -440,310 +365,42 @@ export function ReviewSections({
         )}
       </section>
       {pending && (
-        <section className="space-y-4 rounded-lg border bg-card p-4">
-          <h2 className="font-semibold">Baseline conflicts</h2>
-          {pending.conflicts.map((conflict) => {
-            const record = (conflicts.data ?? []).find((item) => item.id === conflict.identity);
-            const storedReview = (
-              conflictPayloads[conflict.identity] as
-                | { review?: { action?: string; selected_input_id?: string; rationale?: string } }
-                | undefined
-            )?.review;
-            const locked = !!storedReview;
-            const draft = storedReview
-              ? {
-                  action: storedReview.action ?? '',
-                  input: storedReview.selected_input_id,
-                  rationale: storedReview.rationale ?? '',
-                }
-              : (conflictDrafts[conflict.identity] ?? { action: '', rationale: '' });
-            return (
-              <article key={conflict.identity} className="space-y-3 border-t pt-3">
-                <h3>{conflict.field_key}</h3>
-                <p>
-                  <ConflictStatus status={record?.status ?? 'unknown'} />. Resolved does not mean
-                  accepted.
-                </p>
-                {['reject', 'defer'].includes(conflictActions[conflict.identity] ?? '') && (
-                  <p>
-                    {conflictActions[conflict.identity] === 'reject' ? 'Rejected' : 'Deferred'} in
-                    this session — this request cannot establish a baseline with it.
-                  </p>
-                )}
-                {conflict.inputs.map((input) => {
-                  const sourceExecution = executions.find(
-                    (item) => item.id === input.verification_id,
-                  );
-                  const clueMatches =
-                    !!artifact && !!sourceExecution && artifactMatches(sourceExecution, run);
-                  const candidatePath = `${input.candidate.collection}[${input.candidate.candidate_index}].evidence[${input.candidate.evidence_index ?? 'no evidence index'}]`;
-                  return (
-                    <div key={input.input_id} className="rounded-md bg-muted/40 p-3">
-                      <p>{candidatePath}</p>
-                      <p>Verification ID: {input.verification_id}</p>
-                      <p>Decision ID: {input.decision_id}</p>
-                      {clueMatches && candidateName(artifact!, input.candidate) && (
-                        <p>{candidateName(artifact!, input.candidate)}</p>
-                      )}
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        onClick={(event) => onInspect?.(input.verification_id, event)}
-                      >
-                        Inspect evidence
-                      </Button>
-                      {clueMatches && (
-                        <p>
-                          Extracted candidate value (unverified):{' '}
-                          {candidateValue(artifact!, input.candidate)}
-                        </p>
-                      )}
-                    </div>
-                  );
-                })}
-                <fieldset
-                  className="space-y-2"
-                  disabled={locked || conflictPending.includes(conflict.identity)}
-                >
-                  <legend>Conflict decision</legend>
-                  {['accept', 'reject', 'defer'].map((action) => (
-                    <label key={action} className="mr-3">
-                      <input
-                        type="radio"
-                        name={`conflict-${conflict.identity}`}
-                        checked={draft.action === action}
-                        onChange={() =>
-                          setConflictDrafts((old) => ({
-                            ...old,
-                            [conflict.identity]: { ...draft, action },
-                          }))
-                        }
-                      />{' '}
-                      {action}
-                    </label>
-                  ))}
-                  {draft.action === 'accept' &&
-                    conflict.inputs.map((input) => {
-                      const sourceExecution = executions.find(
-                        (item) => item.id === input.verification_id,
-                      );
-                      const clueMatches =
-                        !!artifact && !!sourceExecution && artifactMatches(sourceExecution, run);
-                      const name = clueMatches
-                        ? candidateName(artifact!, input.candidate)
-                        : undefined;
-                      const value = clueMatches
-                        ? candidateValue(artifact!, input.candidate)
-                        : undefined;
-                      const candidatePath = `${input.candidate.collection}[${input.candidate.candidate_index}].evidence[${input.candidate.evidence_index ?? 'no evidence index'}]`;
-                      return (
-                        <label key={input.input_id} className="block rounded-md border bg-card p-2">
-                          <input
-                            type="radio"
-                            name={`winner-${conflict.identity}`}
-                            checked={draft.input === input.input_id}
-                            aria-label={`Accept ${candidatePath}; verification ${input.verification_id}${name ? `; ${name}` : ''}${value !== undefined ? `; Extracted candidate value (unverified): ${value}` : ''}`}
-                            onChange={() =>
-                              setConflictDrafts((old) => ({
-                                ...old,
-                                [conflict.identity]: { ...draft, input: input.input_id },
-                              }))
-                            }
-                          />{' '}
-                          Accept {candidatePath} · Verification ID: {input.verification_id}
-                          {name && <> · {name}</>}
-                          {value !== undefined && (
-                            <> · Extracted candidate value (unverified): {value}</>
-                          )}{' '}
-                          <span className="text-muted-foreground">Input ID: {input.input_id}</span>
-                        </label>
-                      );
-                    })}
-                </fieldset>
-                <label>
-                  Rationale
-                  <textarea
-                    className="block min-h-16 w-full rounded-md border bg-card p-2"
-                    value={draft.rationale}
-                    disabled={locked || conflictPending.includes(conflict.identity)}
-                    onChange={(event) =>
-                      setConflictDrafts((old) => ({
-                        ...old,
-                        [conflict.identity]: { ...draft, rationale: event.target.value },
-                      }))
-                    }
-                  />
-                </label>
-                <Button
-                  disabled={
-                    conflictPending.includes(conflict.identity) ||
-                    !draft.action ||
-                    !draft.rationale.trim() ||
-                    (draft.action === 'accept' && !draft.input)
-                  }
-                  onClick={() => void saveConflict(conflict.identity)}
-                >
-                  {conflictPayloads[conflict.identity]
-                    ? 'Retry conflict decision'
-                    : 'Record conflict decision'}
-                </Button>
-                {locked && !conflictPending.includes(conflict.identity) && (
-                  <Button
-                    variant="outline"
-                    onClick={() => {
-                      setConflictPayloads((old) => {
-                        const next = { ...old };
-                        delete next[conflict.identity];
-                        return next;
-                      });
-                      setConflictMessages((old) => ({ ...old, [conflict.identity]: '' }));
-                    }}
-                  >
-                    Discard and edit
-                  </Button>
-                )}
-                {conflictMessages[conflict.identity] && (
-                  <p
-                    role={
-                      conflictMessageKinds[conflict.identity] === 'success' ? 'status' : 'alert'
-                    }
-                  >
-                    {conflictMessages[conflict.identity]}
-                  </p>
-                )}
-              </article>
-            );
-          })}
-          <Button
-            disabled={baselineMutation.isPending}
-            onClick={(event) => {
-              confirmationOpener.current = event.currentTarget;
-              setConfirmOpen(true);
-            }}
-          >
-            Retry baseline with reviewed conflicts
-          </Button>
-          <p className="text-sm">
-            Retry establishes the baseline only if every listed conflict has an accepted input. If
-            one was rejected or deferred, the server refuses the retry; change the baseline
-            selection to proceed.
-          </p>
-        </section>
+        <BaselineConflictReview
+          pending={pending}
+          conflicts={conflicts}
+          executions={executions}
+          artifact={artifact}
+          run={run}
+          decisions={conflictDecisions}
+          retryDisabled={baselineMutation.isPending}
+          onRetry={(event) => {
+            confirmationOpener.current = event.currentTarget;
+            setConfirmOpen(true);
+          }}
+          onInspect={onInspect}
+        />
       )}
-      {/* Secondary context: columns under one rule, so only actionable units stay boxed. */}
-      <div className="grid grid-cols-1 gap-x-10 gap-y-6 border-t pt-6 lg:grid-cols-3">
-        <section className="min-w-0 space-y-2">
-          <h2 className="font-semibold">Other baseline conflicts</h2>
-          {baselineConflicts.length ? (
-            <ul className="space-y-2 text-sm">
-              {baselineConflicts.map((item) => (
-                <li key={item.id} className="wrap-break-word">
-                  {String(item.snapshot.field_key ?? '')} · <ConflictStatus status={item.status} />{' '}
-                  · {snapshotPaths(item)}
-                </li>
-              ))}
-            </ul>
-          ) : (
-            <p className="text-sm text-muted-foreground">No other baseline conflicts recorded.</p>
-          )}
-        </section>
-        <section className="min-w-0 space-y-2">
-          <h2 className="font-semibold">Unresolved review issues</h2>
-          {issues.isError ? (
-            <p role="alert" className="text-sm">
-              Review issues could not be loaded.
-            </p>
-          ) : (issues.data ?? []).length === 0 ? (
-            <p className="text-sm text-muted-foreground">No unresolved review issues recorded</p>
-          ) : (
-            <ul className="divide-y divide-border-subtle text-sm">
-              {issues.data!.map((item) => (
-                <li key={item.id} className="space-y-0.5 py-2.5 first:pt-0">
-                  <p className="font-mono text-xs text-muted-foreground">{item.kind}</p>
-                  <p>{item.description}</p>
-                  <p className="text-xs break-all text-muted-foreground">
-                    Source documents: {item.source_document_ids.join(', ')}
-                  </p>
-                  <p className="text-xs text-muted-foreground">
-                    Evidence IDs: {item.evidence_ids.length}
-                  </p>
-                </li>
-              ))}
-            </ul>
-          )}
-        </section>
-        <section className="min-w-0 space-y-2">
-          <h2 className="font-semibold">Document coverage</h2>
-          {coverage.isError ? (
-            <p role="alert" className="text-sm">
-              Coverage could not be loaded.
-            </p>
-          ) : (
-            <ul className="space-y-1.5 text-sm">
-              {(coverage.data ?? []).map((item) => (
-                <li
-                  key={item.source_document_id}
-                  className="wrap-break-word text-foreground-secondary"
-                >
-                  Coverage unknown · {item.source_document_id} · {item.reason}
-                </li>
-              ))}
-            </ul>
-          )}
-        </section>
-      </div>
-      <Dialog
-        open={confirmOpen}
+      <ReviewContext baselineConflicts={baselineConflicts} issues={issues} coverage={coverage} />
+      <BaselineConfirmDialog
+        confirmOpen={confirmOpen}
+        pending={pending}
+        selectedDecisions={selectedDecisions}
+        confirmDisabled={baselineMutation.isPending || (!pending && !request())}
         onOpenChange={(open) => {
           if (open) setConfirmOpen(true);
           else closeConfirmation();
         }}
-      >
-        <DialogContent>
-          <DialogTitle>Confirm baseline establishment</DialogTitle>
-          <DialogDescription>
-            A baseline can be established only once for this tender; this cannot be undone or
-            repeated. Only the listed accepted decisions are included. Unselected candidates remain
-            unresolved. Original candidates accepted later cannot enter tender state through
-            baseline. Conflicting values are returned for review instead of being chosen.
-          </DialogDescription>
-          <ul className="my-3 max-h-40 overflow-auto">
-            {pending
-              ? pending.request.acceptances.map((item) => (
-                  <li key={item.decision_id}>
-                    {item.verification.candidate.collection}[
-                    {item.verification.candidate.candidate_index}] · {item.verification_id} ·{' '}
-                    {item.decision_id}
-                  </li>
-                ))
-              : selectedDecisions.map(({ execution, item }) => (
-                  <li key={item.id}>
-                    {execution.verification.inputs.candidate.collection}[
-                    {execution.verification.inputs.candidate.candidate_index}] · {execution.id} ·{' '}
-                    {item.id}
-                  </li>
-                ))}
-          </ul>
-          <Button variant="outline" onClick={closeConfirmation}>
-            Cancel
-          </Button>
-          <Button
-            className="ml-2"
-            disabled={baselineMutation.isPending || (!pending && !request())}
-            onClick={() => {
-              const built = pending?.conflicts.length ? pending.request : request();
-              if (built) {
-                baselineMutation.mutate({
-                  request: built,
-                  conflictIds: pending?.conflicts.map((item) => item.identity),
-                });
-              }
-            }}
-          >
-            Confirm baseline
-          </Button>
-        </DialogContent>
-      </Dialog>
+        onCancel={closeConfirmation}
+        onConfirm={() => {
+          const built = pending?.conflicts.length ? pending.request : request();
+          if (built) {
+            baselineMutation.mutate({
+              request: built,
+              conflictIds: pending?.conflicts.map((item) => item.identity),
+            });
+          }
+        }}
+      />
     </div>
   );
 }

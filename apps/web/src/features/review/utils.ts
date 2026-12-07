@@ -1,4 +1,4 @@
-import type { ExtractionArtifact } from '@/features/documents/types';
+import type { ExtractionArtifact, ExtractionRunResponse } from '@/features/documents/types';
 import type { VerificationExecution } from '@/features/verification/types';
 import type { ConflictRecord } from './types';
 
@@ -51,3 +51,8 @@ export function snapshotPaths(item: ConflictRecord) {
         .join(', ')
     : '';
 }
+
+export const artifactMatches = (item: VerificationExecution, selectedRun?: ExtractionRunResponse) =>
+  !!selectedRun &&
+  item.verification.inputs.extraction_run_id === selectedRun.id &&
+  item.verification.inputs.extraction_artifact_sha256 === selectedRun.artifact_sha256;
