@@ -37,13 +37,16 @@ def setup_case(
     document_kind="original",
     extracted_value="10 units",
     page_text=None,
+    category=ProcurementCategory.MANDATORY_REQUIREMENT,
+    evidence_quote=None,
 ):
+    evidence_quote = extracted_value if evidence_quote is None else evidence_quote
     candidate = InformationCandidate(
-        category=ProcurementCategory.MANDATORY_REQUIREMENT,
+        category=category,
         name="minimum quantity",
         status=candidate_status,
         extracted_value=extracted_value if candidate_status == CandidateStatus.EXTRACTED else None,
-        evidence=({"quote": extracted_value},),
+        evidence=({"quote": evidence_quote},),
         issue=(
             "unclear"
             if candidate_status
@@ -91,7 +94,7 @@ def setup_case(
         evidence=candidate.evidence[0].model_dump(mode="json"),
         page=ParsedPage(
             page_number=1,
-            text=extracted_value if page_text is None else page_text,
+            text=evidence_quote if page_text is None else page_text,
             status=ParsingStatus.SUCCESS,
         ),
         normalization_version="procurement-values-v1",
@@ -125,6 +128,31 @@ def test_value_only_scalar_quote_adjacent_to_punctuation_stays_deterministically
     assert verification.semantic.status == SemanticStatus.SUPPORTED
     assert outcome.status == AcceptancePolicyStatus.ELIGIBLE_FOR_HUMAN_DECISION
     assert outcome.reason == "supported_unique_evidence"
+
+
+def test_sentence_quote_for_normalized_date_requires_review():
+    resolved, verification = setup_case(
+        category=ProcurementCategory.DATE,
+        extracted_value="2027-04-30",
+        evidence_quote="Submission deadline: 2027-04-30.",
+        page_text="Submission deadline: 2027-04-30.",
+    )
+    outcome = evaluate_acceptance_policy(resolved, verification)
+    assert resolved.normalization["value"]["status"] == "normalized"
+    assert verification.source_match.status == SourceMatchStatus.UNIQUE
+    assert verification.source_match.method == "exact"
+    assert verification.semantic.status == SemanticStatus.UNSUPPORTED
+    assert verification.semantic.diagnostic == "quote_value_not_safely_normalized"
+    assert outcome.status == AcceptancePolicyStatus.REVIEW_REQUIRED
+    assert outcome.reason == "verification_not_decisive"
+    with pytest.raises(ValidationError):
+        HumanReviewDecision(
+            decision=HumanDecisionKind.ACCEPT,
+            rationale="The source sentence contains the date.",
+            decided_at=datetime.now(UTC),
+            policy=outcome,
+            verification=verification,
+        )
 
 
 def test_free_text_unique_evidence_is_eligible_only_for_explicit_human_judgment():

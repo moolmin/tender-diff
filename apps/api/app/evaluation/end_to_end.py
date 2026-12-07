@@ -305,13 +305,20 @@ def run_end_to_end(
     }
     limitations = [
         "V9: amendments target requirements only; metadata facts cannot be amended.",
-        "V10: Original-candidate eligibility requires value-only evidence quotes; amendment "
-        "proposals are outside semantic verification scope, so policy-reviewer-v2 may "
-        "accept nothing.",
-        "policy-reviewer-v2 is a simulated evaluation policy, not a product feature. Under "
-        "human-review-readiness-v1, v1 and v2 accept the same class; the oracle reviewer may "
-        "accept textual-eligible ground-truth-aligned items as a labelled upper bound.",
-        "Oracle reviewer results are oracle-assisted and are not system performance.",
+        "V10: Only normalized-scalar-equality-v1 on value-only quotes can be deterministically "
+        "supported; sentence-length quotes for normalized scalars remain review_required. "
+        "Amendment proposals remain outside semantic verification scope.",
+        "human-review-readiness-v2 allows eligible_for_human_decision via "
+        "supported_unique_evidence or source_matched_text_requires_human_judgment; the latter "
+        "establishes unique source presence only, not correctness, and requires explicit human "
+        "judgment. No genuine human decisions are recorded; tenderdiff_human_reviewer is "
+        "unavailable.",
+        "policy-reviewer-v2 is a simulated evaluation policy, not a human reviewer or product "
+        "feature; it accepts only supported_unique_evidence originals and defers candidates "
+        "requiring human judgment, so it may accept nothing on sentence-quote data.",
+        "The oracle reviewer may accept textual-eligible ground-truth-aligned items as an "
+        "oracle-assisted upper bound, not system performance; results are not comparable "
+        "across policy versions unless those versions are recorded.",
         "Issue matching depends on annotation keys; true negatives are undefined.",
         "Scripted fake runs validate plumbing and are not model results." if not live else "",
     ]

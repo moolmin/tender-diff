@@ -86,6 +86,19 @@ def test_tenderdiff_adapter_uses_sandbox_api_and_captures_snapshots(
     )
     assert artifact["status"] == "completed", artifact.get("failure_detail")
     assert not any(key.startswith("failure_") for key in artifact)
+    assert any("source presence does not prove correctness" in note for note in artifact["notes"])
+    assert any("policy-reviewer-v2 is simulated" in note for note in artifact["notes"])
+    assert any("human-review-readiness-v2" in note for note in artifact["notes"])
+    assert any(
+        "accepts only supported_unique_evidence originals" in note for note in artifact["notes"]
+    )
+    assert any(
+        "Amendment proposals remain outside semantic verification scope" in note
+        for note in artifact["notes"]
+    )
+    assert not any(
+        "Eligibility requires value-only evidence quotes" in note for note in artifact["notes"]
+    )
     assert list(tmp_path.rglob("blobs/*/*/*"))
     assert artifact["history"] == artifact["snapshots"]
     history_responses = [
@@ -351,5 +364,7 @@ def test_offline_end_to_end_runs_development_cases(migrated_schema, tmp_path, mo
     assert len(artifact["records"]) == len(selected) * 3
     assert "aggregates" in artifact
     assert artifact["provider_kind"] == "scripted_fake"
-    assert any("value-only evidence quotes" in note for note in artifact["limitations"])
+    limitations = " ".join(artifact["limitations"])
+    assert "normalized-scalar-equality-v1" in limitations
+    assert "source_matched_text_requires_human_judgment" in limitations
     assert any(row["execution"].get("extraction_reused") for row in artifact["records"])

@@ -330,7 +330,11 @@ def run_tenderdiff_case(
         "snapshots": [],
         "analysis": [],
         "notes": [
-            "Eligibility requires value-only evidence quotes; proposals are outside "
+            "Deterministic support is limited to normalized-scalar-equality-v1 on value-only "
+            "quotes. Under human-review-readiness-v2, uniquely matched text may be eligible only "
+            "for explicit human judgment; source presence does not prove correctness. "
+            "policy-reviewer-v2 is simulated and accepts only supported_unique_evidence "
+            "originals; no human decisions are recorded. Amendment proposals remain outside "
             "semantic verification scope."
         ],
     }

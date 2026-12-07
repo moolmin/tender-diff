@@ -126,6 +126,16 @@ def test_live_run_records_provider_kinds_without_constructing_openai_clients(tmp
         "baseline": "custom-baseline",
         "tenderdiff_extraction": "custom-extraction",
     }
+    limitations = " ".join(artifact["limitations"])
+    assert "normalized-scalar-equality-v1" in limitations
+    assert "source_matched_text_requires_human_judgment" in limitations
+    assert "source presence only, not correctness" in limitations
+    assert "policy-reviewer-v2 is a simulated evaluation policy" in limitations
+    assert "accepts only supported_unique_evidence originals" in limitations
+    assert "no genuine human decisions are recorded" in limitations.lower()
+    assert "oracle reviewer" in limitations
+    assert "not comparable across policy versions" in limitations
+    assert "Eligibility requires value-only evidence quotes" not in limitations
 
 
 def test_adapter_api_error_preserves_status_and_code():
