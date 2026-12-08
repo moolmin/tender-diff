@@ -68,32 +68,55 @@ function renderApp(path = '/tenders') {
 }
 
 afterEach(() => {
+  window.localStorage.clear();
   vi.unstubAllGlobals();
   vi.unstubAllEnvs();
 });
 
 describe('tender list (F1)', () => {
-  it('shows the demo identity, data-derived entry link, and read-only creation control', async () => {
+  it('shows the demo identity, introduction, and read-only creation control', async () => {
     vi.stubEnv('VITE_APP_MODE', 'demo');
-    const { primaryDemoTender } = await import('@/demo/replay');
     renderApp('/tenders');
-    expect(await screen.findByText('Demo workspace')).toBeInTheDocument();
-    const source = screen.getByRole('link', { name: 'Source code on GitHub' });
+    expect(
+      await screen.findByRole('button', { name: /Public demo.*Experimental workspace/ }),
+    ).toBeInTheDocument();
+    expect(screen.queryByText('Powered by TenderDiff')).toBeNull();
+    const source = screen.getByRole('link', { name: /^GitHub/ });
     expect(source).toHaveAttribute('href', 'https://github.com/moolmin/tender-diff');
     expect(source).toHaveAttribute('target', '_blank');
-    expect(await screen.findByRole('heading', { name: 'Explore TenderDiff' })).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: `Open ${primaryDemoTender!.title}` })).toHaveAttribute(
-      'href',
-      `/tenders/${primaryDemoTender!.tender_id}`,
-    );
+    const intro = await screen.findByRole('region', { name: 'Explore TenderDiff' });
+    expect(intro).toHaveTextContent('scripted review decisions rather than human review');
+    expect(intro).toHaveTextContent('Live processing is disabled in this demo.');
+    // The introduction comes before the page heading and no longer links to one tender.
+    expect(
+      intro.compareDocumentPosition(screen.getByRole('heading', { level: 1, name: 'Tenders' })) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(within(intro).queryByRole('link')).toBeNull();
     expect(screen.getByRole('button', { name: 'New tender' })).toBeDisabled();
     cleanup();
     vi.stubEnv('VITE_APP_MODE', 'live');
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json([])));
     renderApp('/tenders');
     expect(await screen.findByRole('button', { name: 'New tender' })).toBeEnabled();
-    expect(screen.queryByText('Demo workspace')).not.toBeInTheDocument();
-    expect(screen.queryByRole('link', { name: 'Source code on GitHub' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Public demo/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: 'Explore TenderDiff' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: /^GitHub/ })).not.toBeInTheDocument();
+  });
+
+  it('keeps the demo introduction dismissed across reloads and reopens it from the sidebar', async () => {
+    vi.stubEnv('VITE_APP_MODE', 'demo');
+    const user = userEvent.setup();
+    renderApp('/tenders');
+    await user.click(await screen.findByRole('button', { name: 'Dismiss introduction' }));
+    expect(screen.queryByRole('region', { name: 'Explore TenderDiff' })).toBeNull();
+    expect(screen.getByRole('heading', { level: 1, name: 'Tenders' })).toHaveFocus();
+    cleanup();
+
+    const { router } = renderApp('/evaluations');
+    await user.click(await screen.findByRole('button', { name: /Public demo.*show introduction/ }));
+    await waitFor(() => expect(router.state.location.pathname).toBe('/tenders'));
+    expect(await screen.findByRole('region', { name: 'Explore TenderDiff' })).toBeInTheDocument();
   });
 
   it('shows a missing demo tender message instead of a generic error', async () => {

@@ -20,7 +20,7 @@ import {
 } from '@/components/ui/select';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
-import { CopyButton, EmptyState, Identifier, Note } from '@/components/workspace';
+import { CopyButton, EmptyState, Identifier } from '@/components/workspace';
 import { formatDate } from '@/lib/format';
 import { ApiError } from '@/lib/api/client';
 import { cn } from '@/lib/utils';
@@ -178,12 +178,6 @@ export function EvaluationsModePage({ mode }: { mode: Mode }) {
           )
         }
       />
-      {isDemoMode() && (
-        <Note className="-mt-4 mb-4">
-          Empirical evaluation pending. Existing scripted synthetic runs validate the evaluation
-          machinery and establish no comparative advantage.
-        </Note>
-      )}
       {exportError && (
         <p role="alert" className="-mt-4 mb-4 text-sm text-destructive">
           Run export failed. Try again.

@@ -1,8 +1,6 @@
 import { createFileRoute } from '@tanstack/react-router';
-import { useEffect, useState } from 'react';
 import { Files } from 'lucide-react';
-import { Link } from '@tanstack/react-router';
-import { Button, buttonVariants } from '@/components/ui/button';
+import { Button } from '@/components/ui/button';
 import { PageContainer } from '@/components/layout/PageContainer';
 import { PageHeader } from '@/components/layout/PageHeader';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -18,7 +16,7 @@ import type { TenderStage } from '@/features/tenders/types';
 import { useTenders } from '@/features/tenders/api';
 import { ApiError } from '@/lib/api/client';
 import { useDocumentTitle } from '@/hooks/useDocumentTitle';
-import { isDemoMode } from '@/components/demo/DemoRestricted';
+import { DemoIntroBanner } from '@/components/demo/DemoIntroBanner';
 
 // `status` is a comma-separated stage list, e.g. `open_issues,baseline_pending`.
 type TendersSearch = { q?: string; sort?: TenderSort; status?: string };
@@ -38,15 +36,6 @@ function validateSearch(search: Record<string, unknown>): TendersSearch {
 
 function TendersPage() {
   useDocumentTitle('Tenders');
-  const [primaryDemoTender, setPrimaryDemoTender] = useState<
-    { id: string; title: string } | undefined
-  >();
-  useEffect(() => {
-    if (isDemoMode())
-      void import('@/demo/replay').then(({ primaryDemoTender: tender }) => {
-        if (tender) setPrimaryDemoTender({ id: tender.tender_id, title: tender.title });
-      });
-  }, []);
   const tenders = useTenders();
   const { q = '', sort = 'newest', status } = Route.useSearch();
   const statuses = parseStatuses(status);
@@ -60,39 +49,12 @@ function TendersPage() {
   const hasMoreTenders = tenders.hasNextPage;
   return (
     <PageContainer>
+      <DemoIntroBanner />
       <PageHeader
         title="Tenders"
         description="Manage procurement opportunities, track amendments, and review evidence-backed changes."
         actions={<CreateTenderDialog />}
       />
-      {isDemoMode() && (
-        <section
-          aria-labelledby="demo-intro-heading"
-          className="mb-5 space-y-2 rounded-md border border-dashed bg-muted/30 p-4"
-        >
-          <h2 id="demo-intro-heading" className="font-semibold">
-            Explore TenderDiff
-          </h2>
-          <p className="max-w-3xl text-sm text-muted-foreground">
-            This interactive demo uses precomputed results from the TenderDiff pipeline. You can
-            explore procurement documents, evidence, amendments, and change analysis without running
-            live document processing.
-          </p>
-          {primaryDemoTender && (
-            <Link
-              to="/tenders/$tenderId"
-              params={{ tenderId: primaryDemoTender.id }}
-              className={buttonVariants({ variant: 'outline', size: 'sm' })}
-            >
-              Open {primaryDemoTender.title}
-            </Link>
-          )}
-          <p className="text-xs text-muted-foreground">
-            Public municipal RFPs with their addenda. Extraction was recorded from a live model;
-            review decisions were scripted, not made by a human reviewer.
-          </p>
-        </section>
-      )}
       {tenders.isPending ? (
         <div aria-label="Loading tenders">
           <Skeleton className="mb-4 h-8 w-full sm:w-80" />
