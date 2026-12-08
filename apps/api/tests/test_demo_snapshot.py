@@ -120,10 +120,11 @@ def test_new_source_manifests_match_user_inputs_and_preserve_unknown_dates():
         assert source["solicitation_number"] == solicitation
         assert source["issuer"] == "Town of Lunenburg"
         assert source["primary"] is False
+        assert source["local_source_dir"] == local_dir
         assert len(source["documents"]) == expected_count
         for document in source["documents"]:
-            local = demo_snapshot.LOCAL_SOURCES / local_dir / document["filename"]
-            assert hashlib.sha256(local.read_bytes()).hexdigest() == document["sha256"]
+            pdf = path.parent / document["filename"]
+            assert hashlib.sha256(pdf.read_bytes()).hexdigest() == document["sha256"]
         if solicitation == "TOL2026005":
             assert source["documents"][0]["published_at"] == "2026-01-26"
             assert all(doc["published_at"] is None for doc in source["documents"][1:])
