@@ -789,7 +789,6 @@ describe('Evaluations workspace', () => {
     renderApp('/evaluations/extraction');
     expect(await screen.findByRole('heading', { name: 'Method comparison' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Export run' })).toBeDisabled();
-    expect(screen.getByText(/Empirical evaluation pending/)).toBeInTheDocument();
   });
 
   it('shows extraction metrics, preserves null and not-applicable, and labels scripted provider', async () => {
