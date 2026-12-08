@@ -4,7 +4,7 @@
 
 TenderDiff transforms an original procurement package and its sequential amendments into a traceable current tender state. It extracts structured procurement information, identifies changes, connects claims to source evidence, and derives items for human review and action. It is a continuing tender record, not a two-document diff, PDF chatbot, or document summarizer.
 
-The repository currently includes a web workspace shell and trusted-local APIs for document ingestion, parsing, procurement extraction, evidence verification, and amendment reconciliation, with deterministic value normalization and current-state reconstruction. Extraction results remain unverified candidates until source evidence is independently matched and assessed and an explicit review decision is recorded. The frontend is being connected to these workflows during Phase 8. This document defines the intended product behavior beyond the capabilities currently exposed through the interface.
+The repository includes a web tender workspace and trusted-local APIs for document ingestion, parsing, procurement extraction, evidence verification, amendment reconciliation, current-state reconstruction, change analysis, and evaluation run inspection. Extraction results remain unverified candidates until source evidence is independently matched and assessed and an explicit review decision is recorded. The planned public deployment is a read-only replay of recorded pipeline results, with scripted or AI-assisted rather than human-validated review decisions. This document also defines intended product behavior beyond capabilities currently validated in real-world use.
 
 ## 2. Problem statement
 
@@ -69,7 +69,7 @@ TenderDiff is intended to reduce manual cross-document tracking by combining a r
   - **Current state** — authoritative current requirements with evidence access.
   - **Changes** — the revision timeline and applied changes with prior and resulting values; proposed changes remain visibly distinct.
   - **Analysis** — findings for an explicit snapshot range, evidence-backed summaries, and derived action items, labelled as derived outputs.
-- **Experiments (planned for Phase 9)** — internal evaluation workspace for Extraction Strategy and End-to-End Comparison, separate from routine tender review. The current Evaluations route is a placeholder.
+- **Evaluations** — an inspection workspace for recorded Extraction Strategy and End-to-End Comparison runs, separate from routine tender review. The evaluation CLI creates runs; human-annotated real-world comparison remains incomplete.
 
 There is no cross-tender overview until an aggregate contract exists; the Tenders list is the global entry point. Source evidence opens in a contextual inspector from a requirement, change, finding, action item, or review item, and retains the user's place in the workspace. Do not add a separate evidence destination. The approved Phase 8 architecture is in [the Phase 8 plan](plans/phase-8.md).
 
