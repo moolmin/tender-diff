@@ -234,12 +234,13 @@ A reliability follow-up to the policy revision, prompted by a read-only audit of
 
 ### Public Interactive Demo
 
-A read-only demo of the existing workspace that runs from static frontend assets with no backend, database, model provider, or credentials. It replays API responses recorded from the real pipeline. The tenders are public municipal RFP sequences supplied and approved for publication by the repository owner; no redistribution license was verified. Extraction outputs were recorded once from a live model and replayed. Original-document acceptances are scripted, accepting only candidates the backend makes eligible, and the maintainer's AI agent classified the amendment Q&A proposals from a committed decision table. None of these decisions is human review. The Evaluations section replays the offline synthetic runs (`synthetic-sequences-v1`, scripted fake providers); empirical evaluation remains pending. Public hosting is out of scope.
+A read-only demo of the existing workspace that runs from static frontend assets with no backend, database, model provider, or credentials. It replays API responses recorded from the real pipeline. The tenders are public municipal RFP sequences supplied and approved for publication by the repository owner; no redistribution license was verified. Extraction outputs were recorded once from a live model and replayed. Original-document acceptances are scripted, accepting only candidates the backend makes eligible, and the maintainer's AI agent classified the amendment Q&A proposals from a committed decision table. None of these decisions is human review. The Evaluations section replays the offline synthetic runs (`synthetic-sequences-v1`, scripted fake providers); empirical evaluation remains pending. Public hosting publishes this demo only; it does not expose the API.
 
 - [x] Generate a reproducible, provenance-labelled demo snapshot by driving real public RFP sequences through the in-process API against an isolated database (`make demo-snapshot`), with recorded live extraction, disclosed scripted and agent-classified decisions, offline synthetic evaluation runs, and safety and referential-integrity checks
 - [x] Add an explicit read-only demo mode that replays the snapshot without backend requests, rejects mutations, and supports non-root static hosting
 - [x] Identify the demo workspace in the product and explain restricted operations
 - [x] Validate the demo build in a browser and document demo workflows
+- [ ] Deploy the read-only demo to GitHub Pages from `main`
 
 ### Phase 10 — Release
 

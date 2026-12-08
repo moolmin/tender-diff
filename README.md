@@ -132,7 +132,9 @@ The `record` command reads new sources from `.local/demo-source/`. It refuses to
 
 ### Static hosting
 
-The build is static. Assets, PDFs, and router paths respect Vite's `--base`. Direct navigation and refresh on a nested route need the host to serve `index.html` for unknown paths under the base (an SPA fallback); without it, deep links return the host's 404. The snapshot is about 20 MB uncompressed (about 1.1 MB gzipped), so serve it with compression. No hosting configuration is included.
+The build is static. Assets, PDFs, and router paths respect Vite's `--base`. Direct navigation and refresh on a nested route need the host to serve `index.html` for unknown paths under the base (an SPA fallback); without it, deep links return the host's 404. The snapshot is about 20 MB uncompressed (about 1.1 MB gzipped), so serve it with compression.
+
+The repository deploys the read-only demo to GitHub Pages after the `CI` workflow passes for the current `main` commit, using `.github/workflows/deploy-pages.yml`. The workflow builds with the repository sub-path, adds the SPA fallback, and publishes `apps/web/dist`. To enable it, set **Settings → Pages → Build and deployment → Source** to **GitHub Actions**. After the first successful run, the site is available at `https://moolmin.github.io/tender-diff/`. This is a static demo; it does not deploy or connect the API. A new push to `main` publishes a new version only after CI passes.
 
 ## Development
 
