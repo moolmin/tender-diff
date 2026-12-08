@@ -2,6 +2,7 @@ import type { InfiniteData, UseInfiniteQueryResult } from '@tanstack/react-query
 import type { MouseEvent } from 'react';
 import { CircleHelp, CircleX, FileSearch } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { DemoRestrictedButton } from '@/components/demo/DemoRestricted';
 import {
   Select,
   SelectContent,
@@ -12,6 +13,7 @@ import {
 import type { ExtractionArtifact } from '@/features/documents/types';
 import { BulkAcceptDialog } from '@/features/review/BulkAcceptDialog';
 import { formatDateTime } from '@/lib/format';
+import { apiErrorMessage } from '@/lib/api/client';
 import { sameInputs } from './api';
 import {
   asPresentation,
@@ -85,7 +87,7 @@ export function CurrentResults({
             </p>
           )}
         </div>
-        <Button
+        <DemoRestrictedButton
           size="sm"
           disabled={
             !totals ||
@@ -102,7 +104,7 @@ export function CurrentResults({
           {progress
             ? `Verifying ${progress.done + 1} of ${progress.total}…`
             : `Verify ${totals?.reverification_eligible ?? 0} ${totals?.reverification_eligible === 1 ? 'clue' : 'clues'} without a current result`}
-        </Button>
+        </DemoRestrictedButton>
         <BulkAcceptDialog
           tenderId={tenderId}
           rows={resultRows}
@@ -172,7 +174,7 @@ export function CurrentResults({
       {results.isPending && <p role="status">Loading current verification results…</p>}
       {results.isError && (
         <div role="alert">
-          Current results could not be loaded.{' '}
+          {apiErrorMessage(results.error, 'Current results could not be loaded.')}{' '}
           <Button onClick={() => void results.refetch()}>Retry</Button>
         </div>
       )}
@@ -342,14 +344,14 @@ export function CurrentResults({
                           </Button>
                         )}
                         {row.reverification_eligible && (
-                          <Button
+                          <DemoRestrictedButton
                             size="sm"
                             variant="ghost"
                             disabled={busy || verifying}
                             onClick={() => onVerifyRow(row.inputs)}
                           >
                             Verify
-                          </Button>
+                          </DemoRestrictedButton>
                         )}
                       </div>
                     </td>

@@ -1,5 +1,6 @@
 import { useInfiniteQuery, useIsMutating } from '@tanstack/react-query';
 import { apiFetch, apiFetchWithStatus, nextPageOffset, tenderPath } from '@/lib/api/client';
+import { demoDocumentUrl } from '@/lib/demo-document-url';
 import type {
   DocumentResponse,
   ExtractionArtifact,
@@ -17,6 +18,7 @@ export const documentKeys = {
 };
 
 export function documentContentUrl(documentId: string, page?: number) {
+  if (import.meta.env.VITE_APP_MODE === 'demo') return demoDocumentUrl(documentId, page);
   return `/api/documents/${encodeURIComponent(documentId)}/content${page === undefined ? '' : `#page=${page}`}`;
 }
 

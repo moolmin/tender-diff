@@ -4,6 +4,7 @@ import { FileSearch } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Identifier } from '@/components/workspace';
 import { formatDateTime } from '@/lib/format';
+import { apiErrorMessage } from '@/lib/api/client';
 import type { Clue, VerificationExecution } from './types';
 import {
   asPresentation,
@@ -20,6 +21,7 @@ export function VerificationHistory({
   historyRows,
   clueFor,
   resultsPagingFailed,
+  resultsPagingError,
   onRetryResults,
   onInspect,
 }: {
@@ -27,6 +29,7 @@ export function VerificationHistory({
   historyRows: VerificationExecution[];
   clueFor: (item: VerificationExecution) => Clue | undefined;
   resultsPagingFailed: boolean;
+  resultsPagingError: unknown;
   onRetryResults: () => void;
   onInspect: (executionId: string, event: MouseEvent<HTMLElement>) => void;
 }) {
@@ -43,7 +46,7 @@ export function VerificationHistory({
       {history.isPending && <p role="status">Loading execution history…</p>}
       {history.isError && (
         <div role="alert">
-          History could not be loaded.{' '}
+          {apiErrorMessage(history.error, 'History could not be loaded.')}{' '}
           <Button onClick={() => void history.refetch()}>Retry history</Button>
         </div>
       )}
@@ -170,7 +173,7 @@ export function VerificationHistory({
       )}
       {history.isFetchNextPageError && (
         <div role="alert">
-          More execution history could not be loaded.{' '}
+          {apiErrorMessage(history.error, 'More execution history could not be loaded.')}{' '}
           <Button variant="outline" onClick={() => void loadMore()}>
             Retry loading more
           </Button>
@@ -178,7 +181,7 @@ export function VerificationHistory({
       )}
       {resultsPagingFailed && (
         <div role="alert">
-          More current results could not be loaded.{' '}
+          {apiErrorMessage(resultsPagingError, 'More current results could not be loaded.')}{' '}
           <Button variant="outline" onClick={onRetryResults}>
             Retry loading more
           </Button>

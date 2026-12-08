@@ -34,7 +34,7 @@ from app.extraction.models import (
     ProcurementCategory,
 )
 from app.extraction.normalization import NORMALIZATION_VERSION
-from app.reconciliation.reconstruction import DocumentCoverage
+from app.reconciliation.reconstruction import DocumentCoverage, next_fact_id
 
 _CATEGORY_REASONS = {
     ProcurementCategory.DATE: (
@@ -232,12 +232,19 @@ def build_canonical_findings(context: AnalysisContext) -> tuple[CanonicalFinding
     evidence_by_id = {item.id: item for item in context.evidence}
     findings_by_event: list[tuple[int, CanonicalFinding]] = []
     for event_index, change in enumerate(context.applied_events):
-        before_id = memberships.get(change.from_state_id, {}).get(change.requirement_id)
-        after_id = memberships.get(change.to_state_id, {}).get(change.requirement_id)
-        before_revision = revisions.get(before_id) if before_id else None
-        after_revision = revisions.get(after_id) if after_id else None
-        before_metadata = before_revision.metadata if before_revision else None
-        after_metadata = after_revision.metadata if after_revision else None
+        lineage_id = _fact_lineage_id(context, change)
+        if lineage_id is not None:
+            # Accepted facts carry no approved metadata, so fact findings stay undetermined.
+            before_id = change.accepted_fact_id
+            after_id = next_fact_id(change.to_state_id, before_id)
+            before_metadata = after_metadata = None
+        else:
+            before_id = memberships.get(change.from_state_id, {}).get(change.requirement_id)
+            after_id = memberships.get(change.to_state_id, {}).get(change.requirement_id)
+            before_revision = revisions.get(before_id) if before_id else None
+            after_revision = revisions.get(after_id) if after_id else None
+            before_metadata = before_revision.metadata if before_revision else None
+            after_metadata = after_revision.metadata if after_revision else None
         if change.kind == OperationKind.UPDATE:
             from app.analysis.comparison import compare_values
 
@@ -274,6 +281,7 @@ def build_canonical_findings(context: AnalysisContext) -> tuple[CanonicalFinding
                     operation_id=change.operation_id,
                     source_document_id=change.source_document_id,
                     requirement_id=change.requirement_id,
+                    fact_lineage_id=lineage_id,
                     from_state_id=change.from_state_id,
                     to_state_id=change.to_state_id,
                     operation=change.kind,
@@ -295,7 +303,8 @@ def build_canonical_findings(context: AnalysisContext) -> tuple[CanonicalFinding
                 later
                 for later_index, later in findings_by_event
                 if later_index > index
-                and later.requirement_id == finding.requirement_id
+                and (later.requirement_id, later.fact_lineage_id)
+                == (finding.requirement_id, finding.fact_lineage_id)
                 and later.materiality
                 in {MaterialityOutcome.MATERIAL, MaterialityOutcome.UNDETERMINED}
             ),
@@ -320,6 +329,27 @@ def build_applied_revision_events(context: AnalysisContext) -> tuple[AppliedRevi
     revisions = {item.id: item for item in context.reconstruction.prior_revisions}
     events = []
     for change in context.applied_events:
+        lineage_id = _fact_lineage_id(context, change)
+        if lineage_id is not None:
+            events.append(
+                AppliedRevisionEvent(
+                    change_id=change.id,
+                    operation_id=change.operation_id,
+                    source_document_id=change.source_document_id,
+                    requirement_id=None,
+                    fact_lineage_id=lineage_id,
+                    from_state_id=change.from_state_id,
+                    to_state_id=change.to_state_id,
+                    operation=change.kind,
+                    previous_revision_id=change.accepted_fact_id,
+                    revision_id=next_fact_id(change.to_state_id, change.accepted_fact_id),
+                    evidence_ids=change.evidence_ids,
+                    comparison_reason=compare_values(
+                        change.previous_value, change.new_value
+                    ).reason,
+                )
+            )
+            continue
         revision_id = memberships.get((change.to_state_id, change.requirement_id))
         if revision_id is None:
             continue  # A removal has an applied change but no successor revision.
@@ -351,6 +381,15 @@ def build_applied_revision_events(context: AnalysisContext) -> tuple[AppliedRevi
             )
         )
     return tuple(events)
+
+
+def _fact_lineage_id(context: AnalysisContext, change: ChangeRecord) -> UUID | None:
+    if change.accepted_fact_id is None:
+        return None
+    lineage_id = context.fact_lineage.get(change.accepted_fact_id)
+    if lineage_id is None:
+        raise AnalysisContextError("broken_history:fact_lineage_missing")
+    return lineage_id
 
 
 def aggregate_coverage(coverage: tuple[DocumentCoverage, ...]) -> AnalysisCoverage:

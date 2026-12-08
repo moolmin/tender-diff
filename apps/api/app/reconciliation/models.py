@@ -23,6 +23,7 @@ from app.domain.models import (
     RemoveRequirement,
     SourceDocument,
     TenderState,
+    UpdateAcceptedFact,
     UpdateRequirement,
 )
 from app.verification.models import VerificationInputs
@@ -144,12 +145,20 @@ class AcceptedAmendmentOperation(DomainModel):
 
 
 class TargetExpectation(DomainModel):
-    requirement_id: UUID
+    requirement_id: UUID | None = None
     current_value_sha256: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
     revision_id: UUID | None = None
+    # Accepted fact rows have no revisions, so a fact target always pins its current value.
+    accepted_fact_id: UUID | None = Field(default=None, exclude_if=lambda value: value is None)
 
     @model_validator(mode="after")
     def known_revision_or_value(self) -> "TargetExpectation":
+        if (self.requirement_id is None) == (self.accepted_fact_id is None):
+            raise ValueError("Target expectation names exactly one requirement or accepted fact")
+        if self.accepted_fact_id is not None and (
+            self.current_value_sha256 is None or self.revision_id is not None
+        ):
+            raise ValueError("Fact target expectation requires its current value only")
         if self.current_value_sha256 is None and self.revision_id is None:
             raise ValueError("Target expectation requires a current value or revision identity")
         return self
@@ -335,6 +344,16 @@ class ReconciliationInputs(DomainModel):
                     )
                 if operation.requirement.id in {item.id for item in self.prior_state.requirements}:
                     raise ValueError("Add requirement identity must be absent from the prior state")
+            elif isinstance(operation, UpdateAcceptedFact):
+                if (
+                    precondition.target is None
+                    or precondition.target.accepted_fact_id != operation.target_fact_id
+                ):
+                    raise ValueError("Fact targets require a matching expected fact and value")
+                if operation.target_fact_id not in {
+                    item.id for item in self.prior_state.accepted_facts
+                }:
+                    raise ValueError("Resolved fact target must exist in the prior state")
             elif isinstance(operation, (UpdateRequirement, RemoveRequirement)):
                 if operation.target_requirement_id is not None and (
                     precondition.target is None
@@ -447,6 +466,7 @@ class ConflictReference(DomainModel):
     operation_version: Literal["1", "2", "3"] = "1"
     operation_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
     target_requirement_id: UUID | None = None
+    target_fact_id: UUID | None = Field(default=None, exclude_if=lambda value: value is None)
     conflict_code: str = Field(min_length=1)
     competing_inputs: tuple[ConflictInputReference, ...] = Field(min_length=1)
 

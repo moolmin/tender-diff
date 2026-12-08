@@ -3,10 +3,18 @@
 from datetime import date, datetime
 from decimal import Decimal
 from enum import StrEnum
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 from uuid import UUID, uuid4
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Discriminator,
+    Field,
+    Tag,
+    field_validator,
+    model_validator,
+)
 
 from app.parsing.config import configuration_fingerprint
 from app.parsing.models import ParserMetadata, ParsingStatus
@@ -204,9 +212,34 @@ class RemoveRequirement(AmendmentOperationBase):
     target_requirement_id: UUID | None
 
 
+class UpdateAcceptedFact(AmendmentOperationBase):
+    """Replace the value of one reviewer-selected accepted fact row of the prior state."""
+
+    kind: Literal[OperationKind.UPDATE]
+    target_fact_id: UUID
+    new_value: ProcurementValue
+
+
+def _operation_tag(value: Any) -> str | None:
+    # Fact updates share kind "update" with requirement updates; the explicit fact target
+    # selects the model so existing payloads keep their unchanged shape and class.
+    if isinstance(value, dict):
+        if "target_fact_id" in value:
+            return "update_fact"
+        kind = value.get("kind")
+    elif isinstance(value, UpdateAcceptedFact):
+        return "update_fact"
+    else:
+        kind = getattr(value, "kind", None)
+    return None if kind is None else str(kind)
+
+
 AmendmentOperation = Annotated[
-    AddRequirement | UpdateRequirement | RemoveRequirement,
-    Field(discriminator="kind"),
+    Annotated[AddRequirement, Tag("add")]
+    | Annotated[UpdateRequirement, Tag("update")]
+    | Annotated[RemoveRequirement, Tag("remove")]
+    | Annotated[UpdateAcceptedFact, Tag("update_fact")],
+    Discriminator(_operation_tag),
 ]
 
 
@@ -278,7 +311,9 @@ class ChangeRecord(DomainModel):
     tender_id: UUID
     source_document_id: UUID
     operation_id: UUID
-    requirement_id: UUID
+    # Exactly one target: a stable requirement identity, or the from-state accepted fact row.
+    requirement_id: UUID | None
+    accepted_fact_id: UUID | None = Field(default=None, exclude_if=lambda value: value is None)
     kind: OperationKind
     previous_value: ProcurementValue | None = None
     new_value: ProcurementValue | None = None
@@ -290,6 +325,10 @@ class ChangeRecord(DomainModel):
     def validate_values(self) -> "ChangeRecord":
         if self.from_state_id == self.to_state_id:
             raise ValueError("A change must connect distinct tender states")
+        if (self.requirement_id is None) == (self.accepted_fact_id is None):
+            raise ValueError("A change targets exactly one requirement or accepted fact")
+        if self.accepted_fact_id is not None and self.kind != OperationKind.UPDATE:
+            raise ValueError("Accepted fact changes are updates only")
         if self.kind == OperationKind.ADD and (
             self.previous_value is not None or self.new_value is None
         ):
@@ -338,6 +377,7 @@ __all__ = [
     "Tender",
     "TenderState",
     "TextValue",
+    "UpdateAcceptedFact",
     "UpdateRequirement",
     "VerificationResult",
 ]

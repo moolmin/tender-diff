@@ -1,0 +1,45 @@
+{
+  "title": "Salt and Plow Truck",
+  "issuer": "Town of Lunenburg",
+  "solicitation_number": "TOL2025006",
+  "official_urls": [
+    "https://townoflunenburg.ca/purchasing.html"
+  ],
+  "attribution": "Publicly accessible procurement documents; no redistribution license verified; published at the repository owner's discretion; no affiliation with or endorsement by the issuer",
+  "notes": [
+    "The original publication date and all addendum issue dates are unverified; explicit addendum numbers establish sequencing.",
+    "Addendum 2 is available through a tokenized official URL that may expire.",
+    "The three PDFs cover the original RFP and two numbered addenda; no redistribution license was verified."
+  ],
+  "documents": [
+    {
+      "key": "original",
+      "filename": "original.pdf",
+      "kind": "original",
+      "amendment_order": null,
+      "published_at": null,
+      "official_url": "https://townoflunenburg.ca/finance/purchasing-1/1831-tol2025006-new-salt-and-plow-truck-rfp/file.html",
+      "sha256": "5aa0fbbd75ab3ff914db80a06a0c6725fb3c48c3b61a0a8fc6830d7131cb5936"
+    },
+    {
+      "key": "amendment-1",
+      "filename": "amendment-1.pdf",
+      "kind": "amendment",
+      "amendment_order": 1,
+      "published_at": null,
+      "official_url": "https://townoflunenburg.ca/finance/purchasing-1/1848-tol2025006-addendum-1/file.html",
+      "sha256": "65889955db446924b3608a831a62ce532a6b976d4463308dbb6bca1c6cc60fe4"
+    },
+    {
+      "key": "amendment-2",
+      "filename": "amendment-2.pdf",
+      "kind": "amendment",
+      "amendment_order": 2,
+      "published_at": null,
+      "official_url": "https://townoflunenburg.ca/doclink/tol2025006-addendum-2/eyJ0eXAiOiJKV1QiLCJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ0b2wyMDI1MDA2LWFkZGVuZHVtLTIiLCJpYXQiOjE3NDQ3MjAyMTYsImV4cCI6MTc0NDgwNjYxNn0.hjIpJpfP_gqJsyhOmy-2zfx2pAI9-jcsonRktE3mu6w",
+      "sha256": "b8a954fd20cf89696aa3f54dfa62ee6be6c45435d4af8592f9363518cf5b8021"
+    }
+  ],
+  "primary": false,
+  "local_source_dir": "4"
+}

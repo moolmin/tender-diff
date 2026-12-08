@@ -146,15 +146,17 @@ export function EvidenceSheet({
                 ))}
               </ul>
             )}
-            {locations.length > 0
-              ? locations.map((item, index) => (
+            {locations.length > 0 ? (
+              locations.map((item, index) => {
+                const contentUrl = documentContentUrl(
+                  item.source_document_id,
+                  item.location.page ?? undefined,
+                );
+                return contentUrl ? (
                   <a
                     key={`${item.source_document_id}-${index}`}
                     className="inline-flex min-h-11 items-center gap-2 underline"
-                    href={documentContentUrl(
-                      item.source_document_id,
-                      item.location.page ?? undefined,
-                    )}
+                    href={contentUrl}
                     target="_blank"
                     rel="noreferrer"
                     aria-label={`Open source PDF${item.location.page === null ? '' : ` at page ${item.location.page}`} (opens in a new tab)`}
@@ -163,19 +165,24 @@ export function EvidenceSheet({
                     Open source PDF
                     {item.location.page === null ? '' : ` at page ${item.location.page}`}
                   </a>
-                ))
-              : sourceId && (
-                  <a
-                    className="inline-flex min-h-11 items-center gap-2 underline"
-                    href={documentContentUrl(sourceId)}
-                    target="_blank"
-                    rel="noreferrer"
-                    aria-label="Open source PDF (opens in a new tab)"
-                  >
-                    <FileSearch aria-hidden="true" className="size-4" />
-                    Open source PDF
-                  </a>
-                )}
+                ) : (
+                  <span key={`${item.source_document_id}-${index}`}>Source PDF unavailable</span>
+                );
+              })
+            ) : sourceId && documentContentUrl(sourceId) ? (
+              <a
+                className="inline-flex min-h-11 items-center gap-2 underline"
+                href={documentContentUrl(sourceId)}
+                target="_blank"
+                rel="noreferrer"
+                aria-label="Open source PDF (opens in a new tab)"
+              >
+                <FileSearch aria-hidden="true" className="size-4" />
+                Open source PDF
+              </a>
+            ) : sourceId ? (
+              <span>Source PDF unavailable</span>
+            ) : null}
             <h3 className="font-medium">Recorded review decisions</h3>
             {decisionsError ? (
               <div role="alert">

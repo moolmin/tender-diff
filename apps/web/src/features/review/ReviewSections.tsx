@@ -24,6 +24,8 @@ import { BaselineConflictReview } from './BaselineConflictReview';
 import { ReviewContext } from './ReviewContext';
 import { useConflictDecisions } from './useConflictDecisions';
 import { artifactMatches, candidateName } from './utils';
+import { DemoRestrictedButton, isDemoMode } from '@/components/demo/DemoRestricted';
+import { apiErrorMessage } from '@/lib/api/client';
 
 function useBaselineDecisionQueries(tenderId: string, executions: VerificationExecution[]) {
   return useQueries({
@@ -241,7 +243,7 @@ export function ReviewSections({
         {document && run && state.isPending && <p role="status">Loading tender state…</p>}
         {document && run && state.isError && !baselineKnownMissing && (
           <div role="alert">
-            Tender state could not be loaded.{' '}
+            {apiErrorMessage(state.error, 'Tender state could not be loaded.')}{' '}
             <Button variant="outline" onClick={() => void state.refetch()}>
               Retry state
             </Button>
@@ -294,7 +296,7 @@ export function ReviewSections({
                             aria-label={`Select ${decision.id}`}
                             type="checkbox"
                             checked={selected.includes(decision.id)}
-                            disabled={duplicate || superseded}
+                            disabled={isDemoMode() || duplicate || superseded}
                             onChange={(event) => {
                               setPending(undefined);
                               setSelected((old) =>
@@ -348,7 +350,7 @@ export function ReviewSections({
                 effective at submission.
               </p>
             )}
-            <Button
+            <DemoRestrictedButton
               id="baseline-confirm-trigger"
               disabled={!request() || !decisionQueries.every((query) => query.isSuccess)}
               onClick={(event) => {
@@ -357,7 +359,7 @@ export function ReviewSections({
               }}
             >
               Establish baseline
-            </Button>
+            </DemoRestrictedButton>
           </>
         )}
         {baselineNotice && (

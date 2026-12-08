@@ -28,7 +28,7 @@ import { cn } from '@/lib/utils';
 import type { State } from '@/features/review/types';
 import type { Analysis } from './types';
 import { analysisKeys, analyze } from './api';
-import { ChangesView } from './ChangesView';
+import { ChangesView, changeTarget } from './ChangesView';
 import { AnalysisView } from './AnalysisView';
 
 export function ComparisonWorkspace({
@@ -371,12 +371,12 @@ function evidenceGroups(
   if (!item) return null;
   const fromState = snapshots.find((state) => state.id === item.from_state_id);
   const toState = snapshots.find((state) => state.id === item.to_state_id);
-  const from = fromState?.requirements.find((row) => row.id === item.requirement_id);
-  const to = toState?.requirements.find((row) => row.id === item.requirement_id);
+  const from = changeTarget(fromState, item);
+  const to = changeTarget(toState, item);
   const valueGroup = (
     side: 'earlier' | 'later',
     state: State | undefined,
-    requirement: State['requirements'][number] | undefined,
+    requirement: { evidence_ids: string[] } | undefined,
   ) => {
     const label = `${side === 'earlier' ? 'Earlier' : 'Later'} value evidence`;
     if (side === 'earlier' && item.operation === 'add')

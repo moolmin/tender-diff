@@ -16,6 +16,7 @@ import type { TenderStage } from '@/features/tenders/types';
 import { useTenders } from '@/features/tenders/api';
 import { ApiError } from '@/lib/api/client';
 import { useDocumentTitle } from '@/hooks/useDocumentTitle';
+import { DemoIntroBanner } from '@/components/demo/DemoIntroBanner';
 
 // `status` is a comma-separated stage list, e.g. `open_issues,baseline_pending`.
 type TendersSearch = { q?: string; sort?: TenderSort; status?: string };
@@ -48,6 +49,7 @@ function TendersPage() {
   const hasMoreTenders = tenders.hasNextPage;
   return (
     <PageContainer>
+      <DemoIntroBanner />
       <PageHeader
         title="Tenders"
         description="Manage procurement opportunities, track amendments, and review evidence-backed changes."

@@ -1,4 +1,4 @@
-import { Button } from '@/components/ui/button';
+import { DemoRestrictedButton, isDemoMode } from '@/components/demo/DemoRestricted';
 import { Label } from '@/components/ui/label';
 import {
   Select,
@@ -35,9 +35,14 @@ export function TargetDiscovery({
 }) {
   return (
     <div className="space-y-2">
-      <Button type="button" variant="outline" disabled={discoverDisabled} onClick={onDiscover}>
+      <DemoRestrictedButton
+        type="button"
+        variant="outline"
+        disabled={discoverDisabled}
+        onClick={onDiscover}
+      >
         Find server-matched targets
-      </Button>
+      </DemoRestrictedButton>
       {discoveryFailed && <p role="alert">{applyError}</p>}
       {discovery && (
         <fieldset className="space-y-2">
@@ -53,7 +58,7 @@ export function TargetDiscovery({
                     type="radio"
                     name={`target-${executionId}`}
                     checked={selectedTarget === id}
-                    disabled={inputsDisabled}
+                    disabled={inputsDisabled || isDemoMode()}
                     onChange={() => onSelectTarget(id)}
                   />
                   <span>

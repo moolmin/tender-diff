@@ -1138,4 +1138,159 @@ describe('analysis and changes workspace', () => {
     expect(link.getAttribute('href')).toContain(`from=${s1}`);
     expect(link.getAttribute('href')).toContain(`to=${s2}`);
   });
+
+  describe('W1 accepted-fact updates', () => {
+    const lineage = 'f0000000-0000-4000-8000-000000000001';
+    const rows = [
+      lineage,
+      'f0000000-0000-4000-8000-000000000002',
+      'f0000000-0000-4000-8000-000000000003',
+    ];
+    const spans = [
+      'e0000000-0000-4000-8000-000000000001',
+      'e0000000-0000-4000-8000-000000000002',
+      'e0000000-0000-4000-8000-000000000003',
+    ];
+    const values = [
+      '2:00:00 p.m. local time, April 3 2025',
+      'Tuesday April 22, 2025, at 2:00:00pm.',
+      'Tuesday May 6, 2025, at 2:00:00pm',
+    ];
+    const quotes = [
+      'must be received by email prior to 2:00:00 p.m. local time, April 3 2025.',
+      'submission deadline will be extended to Tuesday April 22, 2025, at 2:00:00pm.',
+      'submission deadline will be extended to Tuesday May 6, 2025, at 2:00:00pm.',
+    ];
+    const factStates = states.map((item, index) => ({
+      ...item,
+      accepted_facts: [
+        {
+          id: rows[index],
+          tender_id: tender,
+          field_name: 'Proposal closing',
+          value: { kind: 'text', value: values[index] },
+          evidence_ids: [spans[index]],
+        },
+      ],
+    }));
+    const changeIds = [
+      'c0000000-0000-4000-8000-000000000001',
+      'c0000000-0000-4000-8000-000000000002',
+    ];
+    const factEvents = [0, 1].map((index) => ({
+      ...event,
+      change_id: changeIds[index],
+      operation_id: changeIds[index],
+      requirement_id: null,
+      fact_lineage_id: lineage,
+      from_state_id: factStates[index].id,
+      to_state_id: factStates[index + 1].id,
+      previous_revision_id: rows[index],
+      revision_id: rows[index + 1],
+      evidence_ids: [spans[index + 1]],
+    }));
+    const factFindings = [0, 1].map((index) => ({
+      ...finding,
+      finding_id: changeIds[index],
+      operation_id: changeIds[index],
+      requirement_id: null,
+      fact_lineage_id: lineage,
+      category: null,
+      from_state_id: factStates[index].id,
+      to_state_id: factStates[index + 1].id,
+      evidence_ids: [spans[index + 1]],
+      revision_ids: [rows[index], rows[index + 1]],
+      superseded_by_finding_id: index === 0 ? changeIds[1] : null,
+    }));
+    const factAnalysis = (from: string, to: string) =>
+      analysis(from, to, {
+        applied_revision_events: factEvents,
+        findings: factFindings,
+        summary: {
+          ...analysis().summary,
+          reference: { summary_id: change, findings: { finding_ids: changeIds } },
+          finding_count: 2,
+          undetermined_count: 2,
+          descriptions: [],
+        },
+        actions: [],
+      });
+
+    it('accepts a fact subject and rejects events with neither or both subjects', async () => {
+      const respond = (body: unknown) =>
+        vi.stubGlobal(
+          'fetch',
+          vi.fn(async () => Response.json(body)),
+        );
+      respond(factAnalysis(s1, s3));
+      await expect(analyze(tender, s1, s3, [])).resolves.toMatchObject({
+        applied_revision_events: [{ fact_lineage_id: lineage, requirement_id: null }, {}],
+      });
+      for (const subject of [
+        { requirement_id: null, fact_lineage_id: undefined },
+        { requirement_id: req, fact_lineage_id: lineage },
+      ]) {
+        respond({
+          ...factAnalysis(s1, s3),
+          applied_revision_events: [{ ...factEvents[0], ...subject }],
+        });
+        await expect(analyze(tender, s1, s3, [])).rejects.toMatchObject({
+          code: 'invalid_response',
+        });
+        respond({ ...factAnalysis(s1, s3), findings: [{ ...factFindings[1], ...subject }] });
+        await expect(analyze(tender, s1, s3, [])).rejects.toMatchObject({
+          code: 'invalid_response',
+        });
+      }
+    });
+
+    it('shows a fact card per transition with earlier and later values and excerpts', async () => {
+      setup(changes(`?from=${s1}&to=${s3}`), (url, init) => {
+        if (url.endsWith('/history')) return Response.json(factStates);
+        if (url.endsWith('/state')) return Response.json(factStates[2]);
+        if (url.endsWith('/analysis')) {
+          const body = JSON.parse(String(init?.body));
+          return Response.json(factAnalysis(body.baseline_state_id, body.target_state_id));
+        }
+        if (url.includes('/evidence/excerpts?')) {
+          const requested = new URL(url, 'http://localhost').searchParams.getAll('ids');
+          return Response.json({
+            items: spans
+              .map((id, index) => ({
+                ...excerptItem,
+                evidence: { ...excerptItem.evidence, id, quote: quotes[index] },
+                excerpt: {
+                  ...excerptItem.excerpt,
+                  text: quotes[index],
+                  quote_start: 0,
+                  quote_end: quotes[index].length,
+                  truncated_after: false,
+                },
+              }))
+              .filter((item) => requested.includes(item.evidence.id)),
+            missing_ids: [],
+          });
+        }
+        return defaults(url, init);
+      });
+      const cards = await screen.findAllByRole('heading', { name: 'Proposal closing', level: 5 });
+      expect(cards).toHaveLength(2);
+      const [first, second] = cards.map((heading) => heading.closest('article')!);
+      expect(within(first).getByText(valueText(`${values[0]} (text)`))).toBeInTheDocument();
+      expect(within(first).getByText(valueText(`${values[1]} (text)`))).toBeInTheDocument();
+      expect(within(second).getByText(valueText(`${values[1]} (text)`))).toBeInTheDocument();
+      expect(within(second).getByText(valueText(`${values[2]} (text)`))).toBeInTheDocument();
+      expect(
+        await within(first).findByRole('group', { name: 'Earlier · v1 source excerpts' }),
+      ).toHaveTextContent(quotes[0]);
+      expect(
+        within(first).getByRole('group', { name: 'Later · v2 source excerpts' }),
+      ).toHaveTextContent(quotes[1]);
+      expect(
+        within(second).getByRole('group', { name: 'Later · v3 source excerpts' }),
+      ).toHaveTextContent(quotes[2]);
+      expect(screen.getByRole('heading', { name: 'v1 → v2' })).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: 'v2 → v3' })).toBeInTheDocument();
+    });
+  });
 });

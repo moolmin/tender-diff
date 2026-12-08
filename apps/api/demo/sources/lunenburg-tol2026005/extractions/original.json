@@ -1,0 +1,780 @@
+{
+  "output": {
+    "document_kind": "original",
+    "metadata": [
+      {
+        "category": "tender_metadata",
+        "evidence": [
+          {
+            "page_number": 3,
+            "quote": "The Town of Lunenburg shall be referred to as the “Town” throughout this document.",
+            "section_hint": "1.0 General Terms and Conditions",
+            "table_context": null
+          }
+        ],
+        "extracted_value": "Town of Lunenburg",
+        "issue": null,
+        "name": "Issuing organization",
+        "status": "extracted"
+      },
+      {
+        "category": "tender_metadata",
+        "evidence": [
+          {
+            "page_number": 1,
+            "quote": "RFP #TOL2026005",
+            "section_hint": "Cover",
+            "table_context": null
+          }
+        ],
+        "extracted_value": "TOL2026005",
+        "issue": null,
+        "name": "RFP number",
+        "status": "extracted"
+      },
+      {
+        "category": "tender_metadata",
+        "evidence": [
+          {
+            "page_number": 1,
+            "quote": "Interpretive Panel Fabrication",
+            "section_hint": "Cover",
+            "table_context": null
+          }
+        ],
+        "extracted_value": "Interpretive Panel Fabrication",
+        "issue": null,
+        "name": "RFP title",
+        "status": "extracted"
+      },
+      {
+        "category": "date",
+        "evidence": [
+          {
+            "page_number": 4,
+            "quote": "One (1) PDF copy of your proposal must be received by email prior to 2:00 p.m. local time, Monday February 9, 2026.",
+            "section_hint": "1.6 Opening",
+            "table_context": null
+          }
+        ],
+        "extracted_value": "2:00 p.m. local time, Monday February 9, 2026",
+        "issue": null,
+        "name": "Proposal closing date and time",
+        "status": "extracted"
+      },
+      {
+        "category": "date",
+        "evidence": [
+          {
+            "page_number": 4,
+            "quote": "Deadline for all inquiries is February 3, 2026, at 2:00pm.",
+            "section_hint": "1.5 Municipal Contact for RFP",
+            "table_context": null
+          }
+        ],
+        "extracted_value": "February 3, 2026, at 2:00pm",
+        "issue": null,
+        "name": "Inquiry deadline",
+        "status": "extracted"
+      },
+      {
+        "category": "date",
+        "evidence": [
+          {
+            "page_number": 7,
+            "quote": "from the RFP release date to February 3 at 2:00pm",
+            "section_hint": "1.9 Requests for Information",
+            "table_context": null
+          }
+        ],
+        "extracted_value": null,
+        "issue": null,
+        "name": "RFP release date",
+        "status": "not_found"
+      },
+      {
+        "category": "tender_metadata",
+        "evidence": [
+          {
+            "page_number": 4,
+            "quote": "Curtis Bell",
+            "section_hint": "1.5 Municipal Contact for RFP; Name",
+            "table_context": null
+          },
+          {
+            "page_number": 4,
+            "quote": "Procurement Officer",
+            "section_hint": "1.5 Municipal Contact for RFP; Title",
+            "table_context": null
+          },
+          {
+            "page_number": 4,
+            "quote": "purchasing@townoflunenburg.ca",
+            "section_hint": "1.5 Municipal Contact for RFP; Email Address",
+            "table_context": null
+          }
+        ],
+        "extracted_value": "Curtis Bell, Procurement Officer; purchasing@townoflunenburg.ca",
+        "issue": null,
+        "name": "Procurement contact",
+        "status": "extracted"
+      },
+      {
+        "category": "tender_metadata",
+        "evidence": [
+          {
+            "page_number": 3,
+            "quote": "The Town is seeking proposals from qualified proponents for the fabrication of replacement interpretive panels, as further specified in this Request for Proposals (RFP).",
+            "section_hint": "1.1 Purpose",
+            "table_context": null
+          },
+          {
+            "page_number": 3,
+            "quote": "This RFP relates only to fabrication services. Interpretive content development and graphic design will be completed under a separate procurement process.",
+            "section_hint": "1.1 Purpose",
+            "table_context": null
+          }
+        ],
+        "extracted_value": "Fabrication of replacement interpretive panels. Interpretive content development and graphic design will be completed under a separate procurement process.",
+        "issue": null,
+        "name": "Project scope",
+        "status": "extracted"
+      }
+    ],
+    "requirements": [
+      {
+        "category": "submission_instruction",
+        "evidence": [
+          {
+            "page_number": 3,
+            "quote": "Proponents must submit one (1) PDF copy via email to purchasing@townoflunenburg.ca.",
+            "section_hint": "1.2 Proposal Submissions",
+            "table_context": null
+          },
+          {
+            "page_number": 4,
+            "quote": "One (1) PDF copy of your proposal must be received by email prior to 2:00 p.m. local time, Monday February 9, 2026.",
+            "section_hint": "1.6 Opening",
+            "table_context": null
+          }
+        ],
+        "extracted_value": "One (1) PDF copy must be received by email at purchasing@townoflunenburg.ca before the closing time.",
+        "issue": null,
+        "name": "Submission method and copy",
+        "status": "extracted"
+      },
+      {
+        "category": "submission_instruction",
+        "evidence": [
+          {
+            "page_number": 3,
+            "quote": "The proposal is to be submitted, clearly marked with “Interpretive Panel Fabrication RFP” and proposal document number TOL2026005, to Curtis Bell, Procurement Officer at 119 Cumberland Street, Lunenburg, NS, B0J 2C0 before the closing time on the closing date (2:00pm).",
+            "section_hint": "1.2 Proposal Submissions",
+            "table_context": null
+          }
+        ],
+        "extracted_value": "Clearly marked with “Interpretive Panel Fabrication RFP” and proposal document number TOL2026005, addressed to Curtis Bell, Procurement Officer at 119 Cumberland Street, Lunenburg, NS, B0J 2C0.",
+        "issue": null,
+        "name": "Proposal marking and addressee",
+        "status": "extracted"
+      },
+      {
+        "category": "submission_instruction",
+        "evidence": [
+          {
+            "page_number": 3,
+            "quote": "Erasure, overwriting or strike-outs must be initialed by the person signing on behalf of the Proponent.",
+            "section_hint": "1.2 Proposal Submissions",
+            "table_context": null
+          }
+        ],
+        "extracted_value": "Erasure, overwriting or strike-outs must be initialed by the person signing on behalf of the Proponent.",
+        "issue": null,
+        "name": "Changes to proposal text",
+        "status": "extracted"
+      },
+      {
+        "category": "financial_requirement",
+        "evidence": [
+          {
+            "page_number": 3,
+            "quote": "Proposal prices must remain open and available for acceptance by the Town for 90 days after the Closing Time.",
+            "section_hint": "1.2 Proposal Submissions",
+            "table_context": null
+          }
+        ],
+        "extracted_value": "Proposal prices must remain open and available for acceptance for 90 days after the Closing Time.",
+        "issue": null,
+        "name": "Offer validity",
+        "status": "extracted"
+      },
+      {
+        "category": "submission_instruction",
+        "evidence": [
+          {
+            "page_number": 7,
+            "quote": "All inquiries and requests for clarification (“Requests for Information”) must be directed to the RFP Contacts and received in writing during the Request for Information Period, from the RFP release date to February 3 at 2:00pm.",
+            "section_hint": "1.9 Requests for Information",
+            "table_context": null
+          },
+          {
+            "page_number": 4,
+            "quote": "Please check the Town website townoflunenburg.ca/purchasing.html to determine if any addendums have been issued prior to the submission deadline.",
+            "section_hint": "1.5 Municipal Contact for RFP",
+            "table_context": null
+          }
+        ],
+        "extracted_value": "Direct inquiries and requests for clarification to the RFP Contacts in writing during the Request for Information Period. Check the Town website for addenda before submission.",
+        "issue": null,
+        "name": "Inquiries and addenda",
+        "status": "extracted"
+      },
+      {
+        "category": "submission_document",
+        "evidence": [
+          {
+            "page_number": 10,
+            "quote": "The attached Proposal Form (3.0) must be completed and submitted with all proposals for consideration.",
+            "section_hint": "1.12 Proposal Form and Content",
+            "table_context": null
+          }
+        ],
+        "extracted_value": "The attached Proposal Form (3.0) must be completed and submitted with all proposals for consideration.",
+        "issue": null,
+        "name": "Proposal form",
+        "status": "extracted"
+      },
+      {
+        "category": "submission_instruction",
+        "evidence": [
+          {
+            "page_number": 10,
+            "quote": "The Proposal content should be organized in the same sequence as the Proposal contents set out below.",
+            "section_hint": "1.12 Proposal Form and Content",
+            "table_context": null
+          },
+          {
+            "page_number": 10,
+            "quote": "The entire content of the Proponent’s Proposal must be submitted in a “fixed form” in that the content of websites or other external documents referred to in the Proponent’s Proposal but not attached will not be considered to form part of its Proposal.",
+            "section_hint": "1.12 Proposal Form and Content",
+            "table_context": null
+          }
+        ],
+        "extracted_value": "Proposal content should follow the sequence in section 1.12. The entire content must be submitted in a fixed form; external documents or websites referred to but not attached will not form part of the proposal.",
+        "issue": null,
+        "name": "Proposal content format",
+        "status": "extracted"
+      },
+      {
+        "category": "submission_document",
+        "evidence": [
+          {
+            "page_number": 10,
+            "quote": "An organizational chart of the proposed project team;",
+            "section_hint": "1.12 Proposal Form and Content",
+            "table_context": null
+          },
+          {
+            "page_number": 10,
+            "quote": "Must demonstrate team member(s) knowledge of accessibility such as the completion of the RHFAC training, or similar, and/or a combination of experience;",
+            "section_hint": "1.12 Proposal Form and Content",
+            "table_context": null
+          },
+          {
+            "page_number": 15,
+            "quote": "Organizational Staffing Chart",
+            "section_hint": "3.0 Proposal Form; additional information",
+            "table_context": null
+          }
+        ],
+        "extracted_value": "Provide an organizational staffing chart and demonstrate team member knowledge of accessibility, such as RHFAC training or similar, and/or a combination of experience.",
+        "issue": null,
+        "name": "Project team and accessibility knowledge",
+        "status": "extracted"
+      },
+      {
+        "category": "submission_document",
+        "evidence": [
+          {
+            "page_number": 10,
+            "quote": "Information about the Proponent’s related municipal experience (including specific projects);",
+            "section_hint": "1.12 Proposal Form and Content",
+            "table_context": null
+          },
+          {
+            "page_number": 10,
+            "quote": "Information about the Proponent’s experience in providing services comparable to those requested in this RFP within the last 5-10 years; Including a minimum of two relevant project references. Proponents must provide the corporate contact information including name, title, organization, address, phone/cell and email.",
+            "section_hint": "1.12 Proposal Form and Content",
+            "table_context": null
+          }
+        ],
+        "extracted_value": "Provide related municipal experience, including specific projects; comparable services experience within the last 5-10 years; and a minimum of two relevant project references with corporate contact name, title, organization, address, phone/cell and email.",
+        "issue": null,
+        "name": "Experience and references",
+        "status": "extracted"
+      },
+      {
+        "category": "submission_document",
+        "evidence": [
+          {
+            "page_number": 10,
+            "quote": "For the Proponent and each of the Sub-contractors, provide resumes for each of the key personnel listed (including those proposed to have direct responsibility to principal management of the Proponent), which includes commentary on their ability, expertise and suitability for the Services and ability to work collaboratively in providing the Services.",
+            "section_hint": "1.12 Proposal Form and Content",
+            "table_context": null
+          },
+          {
+            "page_number": 10,
+            "quote": "Resumes shall include, at a minimum, the following:",
+            "section_hint": "1.12 Proposal Form and Content; resume list",
+            "table_context": null
+          },
+          {
+            "page_number": 15,
+            "quote": "Resumes of Key Personnel",
+            "section_hint": "3.0 Proposal Form; additional information",
+            "table_context": null
+          }
+        ],
+        "extracted_value": "Provide resumes for key personnel of the Proponent and each Sub-contractor, including commentary on ability, expertise, suitability and collaborative ability. Include name and credentials, training and experience, position in firm, and area of practice.",
+        "issue": null,
+        "name": "Key personnel resumes",
+        "status": "extracted"
+      },
+      {
+        "category": "submission_document",
+        "evidence": [
+          {
+            "page_number": 11,
+            "quote": "The use of Sub-contractors is acceptable, provided the Sub-contractors report directly to the Proponent and the Proponent agrees to be held responsible for the actions and performance of the Sub-contractors and their respective officers, employees or agents.",
+            "section_hint": "1.12 Proposal Form and Content",
+            "table_context": null
+          },
+          {
+            "page_number": 11,
+            "quote": "Sub-contractors, if to be used, must be identified in a Proponent’s Proposal and cannot be changed without the approval of the Town.",
+            "section_hint": "1.12 Proposal Form and Content",
+            "table_context": null
+          }
+        ],
+        "extracted_value": "Sub-contractors, if used, must be identified in the proposal and cannot be changed without Town approval. They report directly to the Proponent, who is responsible for their actions and performance.",
+        "issue": null,
+        "name": "Sub-contractors",
+        "status": "extracted"
+      },
+      {
+        "category": "submission_document",
+        "evidence": [
+          {
+            "page_number": 11,
+            "quote": "Proponents should provide a detailed project work plan which outlines the deliverables to be provided, timelines, and the Proponent’s methodology for proceeding with the various stages of the Services.",
+            "section_hint": "1.12 Proposal Form and Content",
+            "table_context": null
+          },
+          {
+            "page_number": 15,
+            "quote": "Detailed Work Plan (including design and engineering deliverables)",
+            "section_hint": "3.0 Proposal Form; additional information",
+            "table_context": null
+          },
+          {
+            "page_number": 15,
+            "quote": "Project Timeline, including start and end time required to complete the work and/or deliver goods.",
+            "section_hint": "3.0 Proposal Form; additional information",
+            "table_context": null
+          }
+        ],
+        "extracted_value": "Provide a detailed work plan, including design and engineering deliverables, and a project timeline including the start and end time required to complete the work and/or deliver goods.",
+        "issue": null,
+        "name": "Work plan and project timeline",
+        "status": "extracted"
+      },
+      {
+        "category": "submission_document",
+        "evidence": [
+          {
+            "page_number": 15,
+            "quote": "Description of Project Management Methodology",
+            "section_hint": "3.0 Proposal Form; additional information",
+            "table_context": null
+          },
+          {
+            "page_number": 15,
+            "quote": "Risk and Mitigation Plan",
+            "section_hint": "3.0 Proposal Form; additional information",
+            "table_context": null
+          },
+          {
+            "page_number": 11,
+            "quote": "Proponents should describe their project management methodology, including:",
+            "section_hint": "1.12 Proposal Form and Content; cost control, schedule control, monitoring and quality control",
+            "table_context": null
+          }
+        ],
+        "extracted_value": "Provide a description of project management methodology and a risk and mitigation plan.",
+        "issue": null,
+        "name": "Project management and risk",
+        "status": "extracted"
+      },
+      {
+        "category": "financial_requirement",
+        "evidence": [
+          {
+            "page_number": 11,
+            "quote": "Provide a total detailed estimated cost including fees, expenses, and disbursements.",
+            "section_hint": "1.12 Proposal Form and Content",
+            "table_context": null
+          },
+          {
+            "page_number": 11,
+            "quote": "Provide a schedule of fees for professional services, plus disbursements, including an estimate of the amount of time each member will devote to a particular task, and an estimate cost of each budget item.",
+            "section_hint": "1.12 Proposal Form and Content",
+            "table_context": null
+          },
+          {
+            "page_number": 15,
+            "quote": "Do not include HST in the Amount of Proposal. All of the below pricing is to be in Canadian Dollars.",
+            "section_hint": "3.0 Proposal Form; pricing fields",
+            "table_context": null
+          },
+          {
+            "page_number": 15,
+            "quote": "Per-Panel Pricing",
+            "section_hint": "3.0 Proposal Form",
+            "table_context": null
+          }
+        ],
+        "extracted_value": "Provide a total detailed estimated cost, fees, expenses and disbursements, a fee schedule, estimated staff time and cost of each budget item. The proposal form requests amount of proposal, per-panel pricing, HST and total; do not include HST in the Amount of Proposal. Pricing is in Canadian Dollars.",
+        "issue": null,
+        "name": "Pricing submission",
+        "status": "extracted"
+      },
+      {
+        "category": "submission_instruction",
+        "evidence": [
+          {
+            "page_number": 11,
+            "quote": "Services that do not directly meet the Services requested, but which the Proponent feels will benefit the Town’s strategic or operational objectives, should be submitted under a separate section labeled “Additional Services” and priced separately in the Proponent’s cost submission;",
+            "section_hint": "1.12 Proposal Form and Content",
+            "table_context": null
+          }
+        ],
+        "extracted_value": "Additional services that do not directly meet the requested services should be submitted under a separate section labeled “Additional Services” and priced separately.",
+        "issue": null,
+        "name": "Additional services pricing",
+        "status": "extracted"
+      },
+      {
+        "category": "insurance_requirement",
+        "evidence": [
+          {
+            "page_number": 12,
+            "quote": "The successful Proponent shall at its own expense obtain and maintain until the completion of the contract and provide the Town with a Certificate of Insurance providing proof of:",
+            "section_hint": "1.14 Insurance Requirements",
+            "table_context": null
+          },
+          {
+            "page_number": 12,
+            "quote": "Professional Liability insurance covering the work and services described in this Agreement for an amount not less than $2.0 Million per occurrence;",
+            "section_hint": "1.14 Insurance Requirements",
+            "table_context": null
+          },
+          {
+            "page_number": 12,
+            "quote": "Comprehensive General Liability insurance for an amount not less than $2.0 Million per occurrence;",
+            "section_hint": "1.14 Insurance Requirements",
+            "table_context": null
+          },
+          {
+            "page_number": 12,
+            "quote": "Automobile Liability insurance for an amount not less than $2.0 Million covering all vehicles used in any manner in connection with the performance of the work described in this RFP.",
+            "section_hint": "1.14 Insurance Requirements",
+            "table_context": null
+          },
+          {
+            "page_number": 15,
+            "quote": "Certificates of insurance as detailed in Section 1.14",
+            "section_hint": "3.0 Proposal Form; additional information",
+            "table_context": null
+          }
+        ],
+        "extracted_value": "The successful Proponent must maintain insurance at its own expense until completion and provide a certificate: professional liability of at least $2.0 Million per occurrence; comprehensive general liability of at least $2.0 Million per occurrence; and automobile liability of at least $2.0 Million for vehicles used in the work. The proposal form also asks proponents to attach certificates of insurance.",
+        "issue": null,
+        "name": "Insurance coverage and certificate",
+        "status": "extracted"
+      },
+      {
+        "category": "eligibility",
+        "evidence": [
+          {
+            "page_number": 12,
+            "quote": "The successful Proponent must be registered and remain in good standing with NS WCB throughout the term of a contract issued pursuant to this RFP.",
+            "section_hint": "1.16 Nova Scotia Worker’s Compensation",
+            "table_context": null
+          },
+          {
+            "page_number": 15,
+            "quote": "Letter of good standing from NS WCB per Section 1.16",
+            "section_hint": "3.0 Proposal Form; additional information",
+            "table_context": null
+          }
+        ],
+        "extracted_value": "The successful Proponent must be registered and remain in good standing with NS WCB throughout the contract. The proposal form requests a letter of good standing.",
+        "issue": null,
+        "name": "Nova Scotia Workers' Compensation",
+        "status": "extracted"
+      },
+      {
+        "category": "other_requirement",
+        "evidence": [
+          {
+            "page_number": 14,
+            "quote": "Fabrication of up to nineteen (19) interpretive panels. The Town reserves the right to reduce the number of panels to align with budget and project priorities.",
+            "section_hint": "2.2 Scope of Work",
+            "table_context": null
+          },
+          {
+            "page_number": 14,
+            "quote": "The Town intends to replace the panel faces only. Existing bases, posts, and bracketry will remain in place.",
+            "section_hint": "2.1 Background and Overview",
+            "table_context": null
+          }
+        ],
+        "extracted_value": "Fabricate up to nineteen (19) interpretive panels; the Town may reduce the number. Replace panel faces only, retaining existing bases, posts and bracketry.",
+        "issue": null,
+        "name": "Panel quantity and existing infrastructure",
+        "status": "extracted"
+      },
+      {
+        "category": "mandatory_requirement",
+        "evidence": [
+          {
+            "page_number": 14,
+            "quote": "Producing panels in strict accordance with final designs supplied by the Town",
+            "section_hint": "2.2 Scope of Work",
+            "table_context": null
+          },
+          {
+            "page_number": 14,
+            "quote": "Ensuring compatibility with existing mounting systems",
+            "section_hint": "2.2 Scope of Work",
+            "table_context": null
+          },
+          {
+            "page_number": 14,
+            "quote": "Providing shop drawings for review and confirmation",
+            "section_hint": "2.2 Scope of Work",
+            "table_context": null
+          },
+          {
+            "page_number": 14,
+            "quote": "Delivering completed panels to the Town (installation optional, if specified)",
+            "section_hint": "2.2 Scope of Work",
+            "table_context": null
+          },
+          {
+            "page_number": 14,
+            "quote": "Warranty documentation & Maintenance and care instructions",
+            "section_hint": "2.2 Scope of Work",
+            "table_context": null
+          }
+        ],
+        "extracted_value": "Produce panels in strict accordance with final Town designs, ensure compatibility with existing mounting systems, provide shop drawings for review and confirmation, deliver completed panels, and provide warranty documentation and maintenance and care instructions. Installation is optional, if specified.",
+        "issue": null,
+        "name": "Fabrication and deliverables",
+        "status": "extracted"
+      },
+      {
+        "category": "mandatory_requirement",
+        "evidence": [
+          {
+            "page_number": 14,
+            "quote": "Panels must be suitable for outdoor installation and meet or exceed industry standards for durability, including:",
+            "section_hint": "2.2 Scope of Work; durability list",
+            "table_context": null
+          },
+          {
+            "page_number": 14,
+            "quote": "Materials and finishes must be appropriate to a heritage and UNESCO World Heritage context.",
+            "section_hint": "2.2 Scope of Work",
+            "table_context": null
+          }
+        ],
+        "extracted_value": "Panels must be suitable for outdoor installation and meet or exceed industry standards for durability, including UV and weather resistance, high-resolution image reproduction, long-term colour stability, readability and legibility in all lighting conditions, and graffiti-resistant finishes where appropriate. Materials and finishes must be appropriate to a heritage and UNESCO World Heritage context.",
+        "issue": null,
+        "name": "Panel durability and finish",
+        "status": "extracted"
+      },
+      {
+        "category": "mandatory_requirement",
+        "evidence": [
+          {
+            "page_number": 14,
+            "quote": "Fabrication must accurately reproduce accessibility-related design elements provided in the final designs, including font size, contrast, bilingual text, and inclusion of Indigenous language where applicable.",
+            "section_hint": "2.2 Scope of Work",
+            "table_context": null
+          }
+        ],
+        "extracted_value": "Fabrication must accurately reproduce accessibility-related elements in final designs, including font size, contrast, bilingual text and Indigenous language where applicable.",
+        "issue": null,
+        "name": "Accessibility-related design elements",
+        "status": "extracted"
+      },
+      {
+        "category": "evaluation_criterion",
+        "evidence": [
+          {
+            "page_number": 7,
+            "quote": "Knowledge, experience, and technical competence of the Proponent.",
+            "section_hint": "1.7 Selection Process",
+            "table_context": "Evaluation Criteria table; proponent row"
+          },
+          {
+            "page_number": 7,
+            "quote": "15%",
+            "section_hint": "1.7 Selection Process",
+            "table_context": "Percentage cell for proponent knowledge, experience and technical competence"
+          }
+        ],
+        "extracted_value": "Knowledge, experience, and technical competence of the Proponent: 15%.",
+        "issue": null,
+        "name": "Proponent knowledge, experience and technical competence",
+        "status": "extracted"
+      },
+      {
+        "category": "evaluation_criterion",
+        "evidence": [
+          {
+            "page_number": 7,
+            "quote": "Knowledge, experience, and technical competence of the proposed project team members as well as their ability to complete all RFP components.",
+            "section_hint": "1.7 Selection Process",
+            "table_context": "Evaluation Criteria table; project team row"
+          },
+          {
+            "page_number": 7,
+            "quote": "25%",
+            "section_hint": "1.7 Selection Process",
+            "table_context": "Percentage cell for project team row"
+          }
+        ],
+        "extracted_value": "Knowledge, experience, and technical competence of the proposed project team members and ability to complete all RFP components: 25%.",
+        "issue": null,
+        "name": "Project team competence",
+        "status": "extracted"
+      },
+      {
+        "category": "evaluation_criterion",
+        "evidence": [
+          {
+            "page_number": 7,
+            "quote": "Demonstrated understanding of project, work plan, and methodology",
+            "section_hint": "1.7 Selection Process",
+            "table_context": "Evaluation Criteria table; project understanding row"
+          },
+          {
+            "page_number": 7,
+            "quote": "25%",
+            "section_hint": "1.7 Selection Process",
+            "table_context": "Percentage cell for project understanding row"
+          }
+        ],
+        "extracted_value": "Demonstrated understanding of project, work plan, and methodology: 25%.",
+        "issue": null,
+        "name": "Project understanding, work plan and methodology",
+        "status": "extracted"
+      },
+      {
+        "category": "evaluation_criterion",
+        "evidence": [
+          {
+            "page_number": 7,
+            "quote": "Price – value for money",
+            "section_hint": "1.7 Selection Process",
+            "table_context": "Evaluation Criteria table; price row"
+          },
+          {
+            "page_number": 7,
+            "quote": "25%",
+            "section_hint": "1.7 Selection Process",
+            "table_context": "Percentage cell for price row"
+          }
+        ],
+        "extracted_value": "Price – value for money: 25%.",
+        "issue": null,
+        "name": "Price",
+        "status": "extracted"
+      },
+      {
+        "category": "evaluation_criterion",
+        "evidence": [
+          {
+            "page_number": 7,
+            "quote": "Project timeline",
+            "section_hint": "1.7 Selection Process",
+            "table_context": "Evaluation Criteria table; project timeline row"
+          },
+          {
+            "page_number": 7,
+            "quote": "10%",
+            "section_hint": "1.7 Selection Process",
+            "table_context": "Percentage cell for project timeline row"
+          }
+        ],
+        "extracted_value": "Project timeline: 10%.",
+        "issue": null,
+        "name": "Project timeline",
+        "status": "extracted"
+      },
+      {
+        "category": "evaluation_criterion",
+        "evidence": [
+          {
+            "page_number": 5,
+            "quote": "The evaluation process involves three stages:",
+            "section_hint": "1.7 Selection Process; stages 1–3",
+            "table_context": null
+          },
+          {
+            "page_number": 7,
+            "quote": "The below evaluation criteria table should be used as a reference only. The Town may in its sole and absolute discretion use or alter the below criteria or use some other evaluation criteria in its entirety.",
+            "section_hint": "1.7 Selection Process",
+            "table_context": null
+          }
+        ],
+        "extracted_value": "Evaluation has three stages: mandatory submission requirements, evaluation and ranking, and assessment of past performance. The criteria table is for reference only and the Town may alter or replace the criteria.",
+        "issue": null,
+        "name": "Evaluation process and discretion",
+        "status": "extracted"
+      },
+      {
+        "category": "bonding_requirement",
+        "evidence": [],
+        "extracted_value": null,
+        "issue": null,
+        "name": "Bonding requirement",
+        "status": "not_found"
+      }
+    ]
+  },
+  "prompt_version": "procurement-extraction-v4",
+  "provider_metadata": {
+    "actual_model": "gpt-6.1-terra",
+    "cached_input_tokens": 0,
+    "duration_seconds": 84.58890816598432,
+    "input_size_bytes": 364026,
+    "input_tokens": 11983,
+    "max_input_size_bytes": 26214400,
+    "max_output_tokens": 16384,
+    "outcome": "completed",
+    "output_tokens": 7183,
+    "provider": "openai",
+    "reasoning_tokens": 121,
+    "request_id": null,
+    "request_timeout_seconds": 120.0,
+    "requested_model": "gpt-6.1-terra",
+    "response_id": null,
+    "retry_limit": 0,
+    "total_tokens": 19166
+  },
+  "recorded_at": "2026-12-08T02:15:44.473210+00:00",
+  "source_sha256": "be8faab1b598efb62b6ef0a74ed5c63c0d2ac71c5a9f594b3aaadf4c161fbf4c"
+}

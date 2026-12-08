@@ -1,0 +1,96 @@
+{
+  "output": {
+    "document_kind": "amendment",
+    "instructions": [],
+    "proposals": [
+      {
+        "category": "other_requirement",
+        "evidence": [
+          {
+            "page_number": 1,
+            "quote": "Please see photos attached. The majority of panels are attached to a two-post base that combined acts as a large backing bracket. It appears the bolts are fixed to the panel . There are a couple of single post bases, which are fixed through the back of the panel with screws.",
+            "section_hint": "Answer to question 1",
+            "table_context": null
+          }
+        ],
+        "intent": "clarify",
+        "issue": "The answer provides clarification but does not identify a change to an existing tender clause.",
+        "previous_value": null,
+        "proposed_value": "Please see photos attached. The majority of panels are attached to a two-post base that combined acts as a large backing bracket. It appears the bolts are fixed to the panel . There are a couple of single post bases, which are fixed through the back of the panel with screws.",
+        "section_hint": "Addendum #2, question 1",
+        "target_description": "Existing bases, posts, and bracketry used to install the panels",
+        "target_quote": null
+      },
+      {
+        "category": "submission_instruction",
+        "evidence": [
+          {
+            "page_number": 1,
+            "quote": "As a company located outside the Province of Nova Scotia, are we required to submit a paper copy by mail in addition to an email submission, or can the proposal be submitted electronically only by email to the contact person listed in the RFP?",
+            "section_hint": "Question 2",
+            "table_context": null
+          },
+          {
+            "page_number": 1,
+            "quote": "Electronic only is okay.",
+            "section_hint": "Answer to question 2",
+            "table_context": null
+          }
+        ],
+        "intent": "clarify",
+        "issue": "The answer clarifies the submission method but does not identify a change to an existing tender clause.",
+        "previous_value": null,
+        "proposed_value": "Electronic only is okay.",
+        "section_hint": "Addendum #2, question 2",
+        "target_description": "Whether a company outside Nova Scotia may submit a proposal electronically only",
+        "target_quote": null
+      },
+      {
+        "category": "other_requirement",
+        "evidence": [
+          {
+            "page_number": 1,
+            "quote": "Once the RFP is awarded, will the final vector files (PDF/vector format) be provided to replace the visual mockups currently included in the RFQ?",
+            "section_hint": "Question 3",
+            "table_context": null
+          },
+          {
+            "page_number": 1,
+            "quote": "All existing files will be provided once the RFP is awarded.",
+            "section_hint": "Answer to question 3",
+            "table_context": null
+          }
+        ],
+        "intent": "clarify",
+        "issue": "The answer refers to all existing files but does not explicitly confirm their format or identify a change to an existing tender clause.",
+        "previous_value": null,
+        "proposed_value": "All existing files will be provided once the RFP is awarded.",
+        "section_hint": "Addendum #2, question 3",
+        "target_description": "Provision of existing files after the RFP is awarded",
+        "target_quote": null
+      }
+    ]
+  },
+  "prompt_version": "procurement-extraction-v4",
+  "provider_metadata": {
+    "actual_model": "gpt-6.1-terra",
+    "cached_input_tokens": 1377,
+    "duration_seconds": 15.245020250033122,
+    "input_size_bytes": 84994,
+    "input_tokens": 1647,
+    "max_input_size_bytes": 26214400,
+    "max_output_tokens": 16384,
+    "outcome": "completed",
+    "output_tokens": 1156,
+    "provider": "openai",
+    "reasoning_tokens": 384,
+    "request_id": null,
+    "request_timeout_seconds": 120.0,
+    "requested_model": "gpt-6.1-terra",
+    "response_id": null,
+    "retry_limit": 0,
+    "total_tokens": 2803
+  },
+  "recorded_at": "2026-12-08T00:24:16.740140+00:00",
+  "source_sha256": "65d3871ed375d04933eae310628f75168fb529a9305379719425241018e2ceec"
+}

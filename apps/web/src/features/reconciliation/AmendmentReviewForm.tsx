@@ -4,6 +4,7 @@ import { Button } from '@/components/ui/button';
 import { recordDecision } from '@/features/review/api';
 import { verificationKeys } from '@/features/verification/api';
 import { ApiError } from '@/lib/api/client';
+import { DemoRestrictedButton, isDemoMode } from '@/components/demo/DemoRestricted';
 import { reconciliationKeys } from './api';
 import type { AmendmentApplication } from './types';
 
@@ -96,6 +97,14 @@ export function AmendmentReviewForm({
           Already applied in state v{application.applications?.[0]?.resulting_state.version};
           further decisions are not offered because they cannot change the applied state.
         </p>
+      ) : isDemoMode() ? (
+        <div className="space-y-2">
+          <p className="text-sm text-muted-foreground">
+            Recorded decisions remain available above; new review decisions are unavailable in the
+            demo.
+          </p>
+          <DemoRestrictedButton size="sm">Record decision</DemoRestrictedButton>
+        </div>
       ) : (
         <form
           className="space-y-3"

@@ -3,6 +3,7 @@ import { Link } from '@tanstack/react-router';
 import { useState } from 'react';
 import { ExternalLink } from 'lucide-react';
 import { ApiError } from '@/lib/api/client';
+import { DemoRestrictedButton, isDemoMode } from '@/components/demo/DemoRestricted';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -220,6 +221,7 @@ export function DocumentDetail({
   const canViewArtifact =
     selectedExtraction?.outcome === 'success' && selectedExtraction.artifact_available;
   const chosenArtifact = artifact.data;
+  const contentUrl = documentContentUrl(document.id);
   return (
     <section
       className="space-y-8 border-t pt-8"
@@ -241,22 +243,26 @@ export function DocumentDetail({
               </p>
             </div>
           </div>
-          <a
-            href={documentContentUrl(document.id)}
-            target="_blank"
-            rel="noopener noreferrer"
-            aria-label="Open source PDF (opens in a new tab)"
-            className={cn(
-              'inline-flex h-9 items-center gap-2 rounded-md border bg-card px-3 text-sm font-medium shadow-control max-sm:min-h-11',
-              'hover:bg-surface-hover focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none',
-            )}
-          >
-            <ExternalLink aria-hidden="true" className="size-4" />
-            Open source PDF <span className="sr-only">opens in a new tab</span>
-          </a>
+          {contentUrl ? (
+            <a
+              href={contentUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              aria-label="Open source PDF (opens in a new tab)"
+              className={cn(
+                'inline-flex h-9 items-center gap-2 rounded-md border bg-card px-3 text-sm font-medium shadow-control max-sm:min-h-11',
+                'hover:bg-surface-hover focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none',
+              )}
+            >
+              <ExternalLink aria-hidden="true" className="size-4" />
+              Open source PDF <span className="sr-only">opens in a new tab</span>
+            </a>
+          ) : (
+            <span className="text-sm text-muted-foreground">Source PDF unavailable</span>
+          )}
         </div>
         <div className="flex flex-wrap items-center gap-3">
-          <Button
+          <DemoRestrictedButton
             disabled={busy || processDocument.isPending || extractionDisabled}
             onClick={() => {
               setNotice('');
@@ -265,7 +271,7 @@ export function DocumentDetail({
             }}
           >
             {processStep || 'Process document'}
-          </Button>
+          </DemoRestrictedButton>
           <p className="text-xs text-muted-foreground">
             Parses, extracts, and verifies every clue, skipping steps already done.
           </p>
@@ -294,64 +300,76 @@ export function DocumentDetail({
           missing file, or capacity busy), that tab shows the API error; retry later from here.
         </Note>
       </div>
-      {document.kind === 'amendment' && document.amendment_order === null && (
-        <div className="max-w-md rounded-lg border bg-card p-4">
-          <h3 className="font-semibold">Confirm amendment order</h3>
-          <p className="mt-1 text-sm text-muted-foreground">
-            An assigned order is permanent and cannot be changed through TenderDiff.
-          </p>
-          <Label className="mt-3 block" htmlFor="confirm-order">
-            Amendment order
-          </Label>
-          <Input
-            id="confirm-order"
-            type="number"
-            min="1"
-            step="1"
-            value={order}
-            disabled={confirmingOrder}
-            onChange={(event) => setOrder(event.target.value)}
-          />
-          {confirmingOrder ? (
-            <div className="mt-3 rounded-md bg-muted p-3 text-sm">
-              <p>
-                Confirm order {confirmedOrder}. This order is permanent and cannot be changed
-                through TenderDiff.
-              </p>
+      {document.kind === 'amendment' &&
+        document.amendment_order === null &&
+        (isDemoMode() ? (
+          <div className="max-w-md rounded-lg border bg-card p-4">
+            <h3 className="font-semibold">Confirm amendment order</h3>
+            <p className="mt-1 text-sm text-muted-foreground">
+              This amendment’s recorded order is not confirmed.
+            </p>
+            <DemoRestrictedButton className="mt-3" variant="outline">
+              Confirm amendment order
+            </DemoRestrictedButton>
+          </div>
+        ) : (
+          <div className="max-w-md rounded-lg border bg-card p-4">
+            <h3 className="font-semibold">Confirm amendment order</h3>
+            <p className="mt-1 text-sm text-muted-foreground">
+              An assigned order is permanent and cannot be changed through TenderDiff.
+            </p>
+            <Label className="mt-3 block" htmlFor="confirm-order">
+              Amendment order
+            </Label>
+            <Input
+              id="confirm-order"
+              type="number"
+              min="1"
+              step="1"
+              value={order}
+              disabled={confirmingOrder}
+              onChange={(event) => setOrder(event.target.value)}
+            />
+            {confirmingOrder ? (
+              <div className="mt-3 rounded-md bg-muted p-3 text-sm">
+                <p>
+                  Confirm order {confirmedOrder}. This order is permanent and cannot be changed
+                  through TenderDiff.
+                </p>
+                <Button
+                  className="mt-3"
+                  disabled={busy || confirmOrder.isPending}
+                  onClick={() => confirmedOrder !== null && confirmOrder.mutate(confirmedOrder)}
+                >
+                  Confirm permanent order
+                </Button>
+                <Button
+                  className="mt-3 ml-2"
+                  variant="outline"
+                  disabled={confirmOrder.isPending}
+                  onClick={() => {
+                    setConfirmingOrder(false);
+                    setConfirmedOrder(null);
+                  }}
+                >
+                  Cancel
+                </Button>
+              </div>
+            ) : (
               <Button
                 className="mt-3"
-                disabled={busy || confirmOrder.isPending}
-                onClick={() => confirmedOrder !== null && confirmOrder.mutate(confirmedOrder)}
-              >
-                Confirm permanent order
-              </Button>
-              <Button
-                className="mt-3 ml-2"
                 variant="outline"
-                disabled={confirmOrder.isPending}
+                disabled={busy || !/^\d+$/.test(order) || Number(order) < 1}
                 onClick={() => {
-                  setConfirmingOrder(false);
-                  setConfirmedOrder(null);
+                  setConfirmedOrder(Number(order));
+                  setConfirmingOrder(true);
                 }}
               >
-                Cancel
+                Continue
               </Button>
-            </div>
-          ) : (
-            <Button
-              className="mt-3"
-              variant="outline"
-              disabled={busy || !/^\d+$/.test(order) || Number(order) < 1}
-              onClick={() => {
-                setConfirmedOrder(Number(order));
-                setConfirmingOrder(true);
-              }}
-            >
-              Continue
-            </Button>
-          )}
-        </div>
-      )}
+            )}
+          </div>
+        ))}
       {busy && (
         <p className="text-xs text-muted-foreground">
           Another document operation is running. Processing actions are paused.
@@ -370,14 +388,14 @@ export function DocumentDetail({
               Parsing is optional and does not block extraction.
             </p>
           </div>
-          <Button
+          <DemoRestrictedButton
             variant="outline"
             size="sm"
             disabled={busy || parse.isPending}
             onClick={() => parse.mutate()}
           >
             {parse.isPending ? 'Parsing…' : 'Run parsing'}
-          </Button>
+          </DemoRestrictedButton>
         </div>
         <ParseHistory query={parseRuns} />
       </section>
@@ -389,14 +407,14 @@ export function DocumentDetail({
               Extracted content remains an unverified candidate.
             </p>
           </div>
-          <Button
+          <DemoRestrictedButton
             variant="outline"
             size="sm"
             disabled={busy || extract.isPending || extractionDisabled}
             onClick={() => extract.mutate()}
           >
             {extract.isPending ? 'Extracting…' : 'Run extraction'}
-          </Button>
+          </DemoRestrictedButton>
         </div>
         {extractionDisabled && (
           <p className="mt-3 rounded-lg border border-dashed p-3 text-sm text-muted-foreground">

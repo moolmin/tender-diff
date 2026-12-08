@@ -2097,7 +2097,7 @@ def test_procurement_schema_migration_constraints_and_history(migrated_schema) -
     alembic = Config("alembic.ini")
 
     with engine.connect() as connection:
-        assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "c8d4f1a2b670"
+        assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "d3b7e9a1c254"
     command.check(alembic)
 
     with engine.connect() as connection:
@@ -2731,7 +2731,7 @@ def test_procurement_schema_migration_constraints_and_history(migrated_schema) -
         assert connection.scalar(text("SELECT count(*) FROM tenders")) == tender_count
     command.upgrade(alembic, "head")
     with engine.connect() as connection:
-        assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "c8d4f1a2b670"
+        assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "d3b7e9a1c254"
         assert connection.scalar(text("SELECT count(*) FROM tenders")) == tender_count
     command.check(alembic)
 
@@ -2765,7 +2765,7 @@ def test_procurement_schema_migration_constraints_and_history(migrated_schema) -
         assert connection.scalar(text("SELECT version_num FROM alembic_version")) is None
     command.upgrade(alembic, "head")
     with engine.connect() as connection:
-        assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "c8d4f1a2b670"
+        assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "d3b7e9a1c254"
     command.check(alembic)
 
 

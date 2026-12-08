@@ -59,7 +59,7 @@ erDiagram
 | `amendment_operation_evidence` | Evidence for proposed operations, separate from whether they were applied. |
 | `verification_executions` | Immutable verification and acceptance-policy snapshots bound to exact source, extraction, candidate, and optional parse inputs, with PostgreSQL-assigned recording order. |
 | `verification_review_decisions` | Append-only explicit accept/reject/defer decisions tied to one exact verification execution. |
-| `change_records` | Applied transition, linked operation, requirement, source, from/to states, and previous/new values. |
+| `change_records` | Applied transition, linked operation, requirement or accepted fact row, source, from/to states, and previous/new values. |
 | `change_evidence` | Evidence supporting an applied change. |
 | `tender_state_changes` | Explicit change IDs included in the resulting snapshot; its composite key requires the change's `to_state_id` to match. |
 | `review_issues` | Open/resolved ambiguity, conflict, unresolved target, missing evidence, or other review item. |
@@ -77,7 +77,7 @@ Evidence locations use nullable scalar columns instead of a JSON blob. An eviden
 
 `requirements.id` is stable across the tender. Each changed accepted value gets a new `requirement_revisions` row with its introducing state, responsible source document, and evidence links. `tender_state_requirements` explicitly selects the revision visible in each state. A later state can point to the same revision for an unaffected requirement; it does not need to copy or rewrite the old evidence lineage. An explicit removal is a `change_records.kind = 'remove'` transition and the requirement is absent from the resulting state's membership. Mere omission from an amendment does not itself remove the requirement.
 
-Operations are proposals. Their proposed name/value are stored independently from `change_records` and accepted requirement revisions, so a proposal remains reviewable before application. Add operations require both name and value; updates require a value while allowing an unresolved target; removals have neither proposed name nor value. A change record is a persisted applied transition and must refer to an operation with matching tender, source, requirement, and kind. The state-change association also requires the resulting state to equal `change_records.to_state_id`. Snapshots and history are represented as rows, not an event-sourcing log. No current-state pointer is stored; latest state is read by tender and descending version.
+Operations are proposals. Their proposed name/value are stored independently from `change_records` and accepted requirement revisions, so a proposal remains reviewable before application. Add operations require both name and value; updates require a value while allowing an unresolved target; removals have neither proposed name nor value. A change record is a persisted applied transition and must refer to an operation with matching tender, source, requirement, and kind. An update can instead target an accepted fact row (`accepted_fact_id` on the operation and change, never with a requirement): a check requires exactly one target per change, so one of the two composite operation foreign keys is always fully populated and enforced, and a further foreign key requires the fact row to exist in the change's from-state. The migration is additive; its downgrade refuses to run while fact updates exist. The state-change association also requires the resulting state to equal `change_records.to_state_id`. Snapshots and history are represented as rows, not an event-sourcing log. No current-state pointer is stored; latest state is read by tender and descending version.
 
 ## Repository and transaction boundary
 
@@ -139,7 +139,7 @@ For amendment application, the durable `amendment_acceptances.decision_snapshot`
 - `(tender_id, requirement_id)` on revisions and state membership supports requirement history across snapshots.
 - `(tender_id, source_document_id)` on requirement revisions lists revisions introduced from an amendment source.
 - `(tender_id, requirement_id)` on proposed operations supports the operation history for a target requirement.
-- `(tender_id, source_document_id)` and `(tender_id, requirement_id)` on changes support amendment timelines and change history.
+- `(tender_id, source_document_id)`, `(tender_id, requirement_id)`, and `(tender_id, accepted_fact_id)` on changes support amendment timelines and change history.
 - Reverse indexes on evidence association tables support finding every candidate, accepted fact, revision, operation, change, and review issue that cites a selected evidence span. The review-issue source-document association is indexed in the reverse direction for document-level review lookup.
 - `(change_id, tender_id)` on state-change membership supports lookup from a change, while `(tender_id, operation_id)` indexes only review issues attached to a known operation.
 - A partial `(tender_id)` index over `resolved_at IS NULL` supports the open review queue without indexing resolved issues.

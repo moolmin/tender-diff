@@ -1,0 +1,54 @@
+{
+  "title": "Tree Delivery and Planting",
+  "issuer": "Town of Lunenburg",
+  "solicitation_number": "TOL2025017",
+  "official_urls": [
+    "https://www.townoflunenburg.ca/purchasing.html",
+    "https://canadabuys.canada.ca/en/tender-opportunities/tender-notice/nstol2025017",
+    "https://procurement-portal.novascotia.ca/tenders/TOL2025017"
+  ],
+  "attribution": "Publicly accessible procurement documents; no redistribution license verified; published at the repository owner's discretion; no affiliation with or endorsement by the issuer",
+  "notes": [
+    "Addendum dates are unverified; their explicit numbers establish the order."
+  ],
+  "documents": [
+    {
+      "key": "original",
+      "filename": "original.pdf",
+      "kind": "original",
+      "amendment_order": null,
+      "published_at": "2025-09-16",
+      "official_url": "https://www.townoflunenburg.ca/finance/purchasing-1/1980-tol2025017-tree-delivery-and-planting-rfp/file.html",
+      "sha256": "feb997e982d9fe43411c97e894f00f3ecde3be66c3452579b05bff5f438d2b37"
+    },
+    {
+      "key": "amendment-1",
+      "filename": "amendment-1.pdf",
+      "kind": "amendment",
+      "amendment_order": 1,
+      "published_at": null,
+      "official_url": "https://www.townoflunenburg.ca/finance/purchasing-1/1982-tol2025017-tol-tree-delivery-and-planting-addendum-1/file.html",
+      "sha256": "531f53f635ebe449ff703b392f8d8f0c369baafb331243347f630ef26dbeba1b"
+    },
+    {
+      "key": "amendment-2",
+      "filename": "amendment-2.pdf",
+      "kind": "amendment",
+      "amendment_order": 2,
+      "published_at": null,
+      "official_url": "https://www.townoflunenburg.ca/finance/purchasing-1/1991-tol2025017-tol-tree-delivery-and-planting-addendum-2/file.html",
+      "sha256": "44c59ed40b3e4e43f2cd59450ce6803ec4d5a6977b8690509cb4ba696a9eb259"
+    },
+    {
+      "key": "amendment-3",
+      "filename": "amendment-3.pdf",
+      "kind": "amendment",
+      "amendment_order": 3,
+      "published_at": null,
+      "official_url": "https://www.townoflunenburg.ca/finance/purchasing-1/1994-tol2025017-tol-tree-delivery-and-planting-addendum-3-1/file.html",
+      "sha256": "f86f6c444d52e10e95c1f34cf528b46795043c0dcc979dca4616a0e7d6c2915f"
+    }
+  ],
+  "primary": false,
+  "local_source_dir": "1"
+}

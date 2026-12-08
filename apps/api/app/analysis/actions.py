@@ -136,8 +136,11 @@ def _validated_superseded_findings(findings: tuple[CanonicalFinding, ...]) -> se
             raise ValueError("Superseding finding reference must resolve within supplied findings")
         if successor.finding_id == finding.finding_id:
             raise ValueError("A finding cannot supersede itself")
-        if successor.requirement_id != finding.requirement_id:
-            raise ValueError("Superseding finding must concern the same requirement")
+        if (successor.requirement_id, successor.fact_lineage_id) != (
+            finding.requirement_id,
+            finding.fact_lineage_id,
+        ):
+            raise ValueError("Superseding finding must concern the same requirement or fact")
         if successor.materiality not in eligible:
             raise ValueError("Superseding finding must be material or undetermined")
         successor_by_id[finding.finding_id] = successor_id

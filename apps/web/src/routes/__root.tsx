@@ -11,7 +11,7 @@ function RootLayout() {
       <SidebarInset className="min-h-svh min-w-0 bg-background">
         <div className="flex h-12 items-center gap-1 px-2 md:hidden">
           <SidebarTrigger aria-label="Open navigation" />
-          <img src="/brand/mark.svg" alt="" className="size-6" />
+          <img src={`${import.meta.env.BASE_URL}brand/mark.svg`} alt="" className="size-6" />
           <span className="text-sm font-semibold tracking-tight">TenderDiff</span>
         </div>
         <div className="min-w-0 flex-1 px-4 pt-4 pb-8 sm:px-8 md:pt-10">

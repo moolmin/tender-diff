@@ -7,6 +7,9 @@ import { DecisionHistory } from './DecisionHistory';
 import { ReviewSections } from './ReviewSections';
 import type { VerificationExecution } from '@/features/verification/types';
 import { verificationKeys } from '@/features/verification/api';
+import * as reviewApi from '@/features/review/api';
+import { ApiError } from '@/lib/api/client';
+import { TooltipProvider } from '@/components/ui/tooltip';
 import type { ExtractionArtifact, ExtractionRunResponse } from '@/features/documents/types';
 
 const tender = '11111111-1111-4111-8111-111111111111';
@@ -126,7 +129,11 @@ function harness(ui: React.ReactNode) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: 1, retryDelay: 0 } },
   });
-  return render(<QueryClientProvider client={client}>{ui}</QueryClientProvider>);
+  return render(
+    <TooltipProvider>
+      <QueryClientProvider client={client}>{ui}</QueryClientProvider>
+    </TooltipProvider>,
+  );
 }
 function DecisionObserver({ id }: { id: string }) {
   const query = useQuery({
@@ -148,9 +155,59 @@ function withObserver(item: VerificationExecution) {
     </>
   );
 }
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
+  vi.restoreAllMocks();
+});
 
 describe('original review and baseline acceptance scenarios', () => {
+  it('shows baseline establishment disabled in demo on the Review screen', async () => {
+    vi.stubEnv('VITE_APP_MODE', 'demo');
+    vi.spyOn(reviewApi, 'useTenderState').mockReturnValue({
+      data: undefined,
+      error: new ApiError(404, 'baseline_missing', 'missing'),
+      isError: true,
+      isSuccess: false,
+      isFetching: false,
+      isPending: false,
+      refetch: vi.fn(),
+    } as never);
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    client.setQueryData(reviewApi.reviewKeys.decisions(tender, execId), [selectedDecision]);
+    client.setQueryData(reviewApi.reviewKeys.effectiveDecision(tender, execId), {
+      status: 'effective',
+      decision: selectedDecision,
+    });
+    render(
+      <TooltipProvider>
+        <QueryClientProvider client={client}>
+          <ReviewSections
+            tenderId={tender}
+            document={selectedDoc}
+            run={run}
+            executions={[execution()]}
+          />
+        </QueryClientProvider>
+      </TooltipProvider>,
+    );
+    await userEvent.setup().click(await screen.findByLabelText('Select decision-1'));
+    expect(screen.getByRole('button', { name: 'Establish baseline' })).toBeDisabled();
+  });
+
+  it('hides decision inputs in demo while keeping recorded decision history visible', () => {
+    vi.stubEnv('VITE_APP_MODE', 'demo');
+    harness(
+      <>
+        <DecisionForm tenderId={tender} execution={execution()} />
+        <DecisionHistory decisions={[selectedDecision]} loading={false} error="" />
+      </>,
+    );
+    expect(screen.queryByRole('radio', { name: 'accept' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Record decision' })).toBeDisabled();
+    expect(screen.getByText(/accepted/)).toBeInTheDocument();
+  });
+
   it('A6 disables an accepted decision superseded by the effective-decision endpoint', async () => {
     vi.stubGlobal(
       'fetch',

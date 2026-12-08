@@ -779,10 +779,18 @@ function renderApp(
 }
 afterEach(() => {
   vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
   vi.restoreAllMocks();
 });
 
 describe('Evaluations workspace', () => {
+  it('shows export disabled on the demo evaluation screen', async () => {
+    vi.stubEnv('VITE_APP_MODE', 'demo');
+    renderApp('/evaluations/extraction');
+    expect(await screen.findByRole('heading', { name: 'Method comparison' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Export run' })).toBeDisabled();
+  });
+
   it('shows extraction metrics, preserves null and not-applicable, and labels scripted provider', async () => {
     renderApp('/evaluations/extraction');
     expect(await screen.findByRole('heading', { name: 'Method comparison' })).toBeInTheDocument();

@@ -19,6 +19,7 @@ from app.domain.models import (
     ReviewIssue,
     SourceDocument,
     TenderState,
+    UpdateAcceptedFact,
     UpdateRequirement,
 )
 from app.parsing.models import OCRAssessmentStatus, ParsingStatus
@@ -239,6 +240,8 @@ def reconstruct_state(inputs: ReconstructionInputs) -> ReconstructionResult:
                 "duplicate_operation_in_snapshot", tuple(c.operation_id for c in batch)
             )
         changed_requirements: set[UUID] = set()
+        fact_updates: dict[UUID, UpdateAcceptedFact] = {}
+        prior_facts = {item.id: item for item in accepted_facts}
         for change in batch:
             accepted = operations.get(change.operation_id)
             if accepted is None:
@@ -266,6 +269,8 @@ def reconstruct_state(inputs: ReconstructionInputs) -> ReconstructionResult:
                 change.tender_id != inputs.tender_id
                 or change.kind != op.kind
                 or change.requirement_id != _target_id(op)
+                or change.accepted_fact_id
+                != (op.target_fact_id if isinstance(op, UpdateAcceptedFact) else None)
             ):
                 raise ReconstructionIntegrityError(
                     "change_operation_mismatch", (change.id, op.id, change.requirement_id)
@@ -275,6 +280,21 @@ def reconstruct_state(inputs: ReconstructionInputs) -> ReconstructionResult:
                     "change_evidence_mismatch", (change.id, op.id, *change.evidence_ids)
                 )
             _require_evidence(change.evidence_ids, evidence, inputs.tender_id, source.id)
+            if isinstance(op, UpdateAcceptedFact):
+                prior_fact = prior_facts.get(op.target_fact_id)
+                if (
+                    prior_fact is None
+                    or op.target_fact_id in fact_updates
+                    or change.previous_value != prior_fact.value
+                    or change.new_value != op.new_value
+                ):
+                    raise ReconstructionIntegrityError(
+                        "invalid_fact_update_replay", (op.id, op.target_fact_id)
+                    )
+                fact_updates[op.target_fact_id] = op
+                ordered_changes.append(change)
+                all_applied_ids.append(op.id)
+                continue
             requirement_id = _target_id(op)
             changed_requirements.add(requirement_id)
             old = active.get(requirement_id)
@@ -360,7 +380,7 @@ def reconstruct_state(inputs: ReconstructionInputs) -> ReconstructionResult:
             )
         if tuple(sorted(active.values(), key=lambda item: item.id)) != state.requirements:
             raise ReconstructionIntegrityError("snapshot_replay_mismatch", (state.id, *active))
-        accepted_facts = _next_facts(accepted_facts, state.id, inputs.tender_id)
+        accepted_facts = _next_facts(accepted_facts, state.id, inputs.tender_id, fact_updates)
         if state.accepted_facts != accepted_facts:
             raise ReconstructionIntegrityError("accepted_facts_replay_mismatch", (state.id,))
         _validate_facts(state.accepted_facts, evidence, sources, inputs.tender_id, state.id)
@@ -520,25 +540,52 @@ def validate_review_issues(
 
 
 def _target_id(op):
+    if isinstance(op, UpdateAcceptedFact):
+        return None
     return op.requirement.id if isinstance(op, AddRequirement) else op.target_requirement_id
 
 
-def _next_facts(facts: tuple[AcceptedFact, ...], state_id: UUID, tender_id: UUID):
+def _next_facts(
+    facts: tuple[AcceptedFact, ...],
+    state_id: UUID,
+    tender_id: UUID,
+    updates: dict[UUID, UpdateAcceptedFact] | None = None,
+):
+    updates = updates or {}
     return tuple(
         sorted(
             (
                 AcceptedFact(
-                    id=_application_id("fact", str(state_id), str(fact.id)),
+                    id=next_fact_id(state_id, fact.id),
                     tender_id=tender_id,
                     field_name=fact.field_name,
-                    value=fact.value,
-                    evidence_ids=fact.evidence_ids,
+                    value=updates[fact.id].new_value if fact.id in updates else fact.value,
+                    evidence_ids=(
+                        updates[fact.id].evidence_ids if fact.id in updates else fact.evidence_ids
+                    ),
                 )
                 for fact in facts
             ),
             key=lambda item: item.id,
         )
     )
+
+
+def fact_lineage(snapshots: tuple[TenderState, ...]) -> dict[UUID, UUID]:
+    """Map every accepted-fact row of a validated chain to its baseline fact row.
+
+    Fact rows are re-identified in every snapshot; the derivation is the replay rule above.
+    """
+    lineage = {item.id: item.id for item in snapshots[0].accepted_facts} if snapshots else {}
+    for previous, state in zip(snapshots, snapshots[1:], strict=False):
+        for fact in previous.accepted_facts:
+            lineage[next_fact_id(state.id, fact.id)] = lineage[fact.id]
+    return lineage
+
+
+def next_fact_id(state_id: UUID, fact_id: UUID) -> UUID:
+    """The identity a fact row takes when copied into the next snapshot."""
+    return _application_id("fact", str(state_id), str(fact_id))
 
 
 def _application_id(*parts: str) -> UUID:

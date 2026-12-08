@@ -13,6 +13,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { useCreateTender } from '../api';
 import { ApiError } from '@/lib/api/client';
+import { DemoRestrictedButton, isDemoMode } from '@/components/demo/DemoRestricted';
 
 export function CreateTenderDialog() {
   const [open, setOpen] = useState(false);
@@ -69,12 +70,19 @@ export function CreateTenderDialog() {
         else if (!inFlight.current && !create.isPending) closeDialog();
       }}
     >
-      <DialogTrigger asChild>
-        <Button size="sm" disabled={create.isPending}>
+      {isDemoMode() ? (
+        <DemoRestrictedButton size="sm">
           <Plus aria-hidden="true" className="size-4" />
           New tender
-        </Button>
-      </DialogTrigger>
+        </DemoRestrictedButton>
+      ) : (
+        <DialogTrigger asChild>
+          <Button size="sm" disabled={create.isPending}>
+            <Plus aria-hidden="true" className="size-4" />
+            New tender
+          </Button>
+        </DialogTrigger>
+      )}
       <DialogContent className="max-w-md overflow-hidden p-0">
         <div className="border-b px-5 py-4">
           <DialogTitle className="text-base font-semibold">Create tender</DialogTitle>

@@ -17,15 +17,35 @@ import { getEvidenceExcerpts, type EvidenceExcerpt } from '@/features/state/api'
 import { cn } from '@/lib/utils';
 import type { Analysis } from './types';
 
-type Row = {
+type Row = ChangeSubject & {
   change_id: string;
-  requirement_id: string;
   from_state_id: string;
   to_state_id: string;
   operation: string;
   evidence_ids: string[];
   comparison_reason: string | null;
 };
+
+type ChangeSubject = {
+  requirement_id: string | null;
+  fact_lineage_id?: string;
+  previous_revision_id?: string | null;
+  revision_id?: string;
+  revision_ids?: string[];
+};
+
+/**
+ * The requirement, or the accepted-fact row, a change concerns within one snapshot. Fact rows
+ * are re-identified per snapshot, so the item's per-state row IDs select the row.
+ */
+export function changeTarget(state: State | undefined, item: ChangeSubject) {
+  if (!state) return undefined;
+  if (item.requirement_id !== null)
+    return state.requirements.find((r) => r.id === item.requirement_id);
+  const ids = [item.previous_revision_id, item.revision_id, ...(item.revision_ids ?? [])];
+  const fact = state.accepted_facts.find((f) => ids.includes(f.id));
+  return fact && { name: fact.field_name, value: fact.value, evidence_ids: fact.evidence_ids };
+}
 
 export function ChangesView({
   tenderId,
@@ -48,13 +68,10 @@ export function ChangesView({
     ...removals.map((f) => ({ ...f, change_id: f.finding_id, evidence_ids: f.evidence_ids })),
   ];
   const snapshot = (id: string) => snapshots.find((s) => s.id === id);
-  const requirement = (stateId: string, id: string) =>
-    snapshot(stateId)?.requirements.find((r) => r.id === id);
+  const target = (stateId: string, row: Row) => changeTarget(snapshot(stateId), row);
   const find = (id: string) => data.findings.find((f) => f.finding_id === id);
   const name = (r: Row) =>
-    requirement(r.to_state_id, r.requirement_id)?.name ??
-    requirement(r.from_state_id, r.requirement_id)?.name ??
-    'Unavailable';
+    target(r.to_state_id, r)?.name ?? target(r.from_state_id, r)?.name ?? 'Unavailable';
 
   const grouped = new Map<string, Row[]>();
   for (const row of rows)
@@ -78,8 +95,8 @@ export function ChangesView({
     ...new Set(
       rows.flatMap((r) => [
         ...(r.operation === 'remove' ? r.evidence_ids : []),
-        ...(requirement(r.from_state_id, r.requirement_id)?.evidence_ids ?? []),
-        ...(requirement(r.to_state_id, r.requirement_id)?.evidence_ids ?? []),
+        ...(target(r.from_state_id, r)?.evidence_ids ?? []),
+        ...(target(r.to_state_id, r)?.evidence_ids ?? []),
       ]),
     ),
   ].sort();
@@ -144,8 +161,8 @@ export function ChangesView({
                 </h4>
                 {groupRows.map((e) => {
                   const f = find(e.change_id);
-                  const from = requirement(e.from_state_id, e.requirement_id);
-                  const to = requirement(e.to_state_id, e.requirement_id);
+                  const from = target(e.from_state_id, e);
+                  const to = target(e.to_state_id, e);
                   const cls = f
                     ? e.operation === 'add' || e.operation === 'remove'
                       ? 'Not applicable (requirement added/removed)'
@@ -192,14 +209,17 @@ export function ChangesView({
                             </h5>
                             <ChangeOperation operation={e.operation} />
                           </div>
-                          <Identifier value={e.requirement_id} className="mt-0.5 block" />
+                          <Identifier
+                            value={e.requirement_id ?? e.fact_lineage_id ?? ''}
+                            className="mt-0.5 block"
+                          />
                           <p className="mt-1 text-xs text-foreground-secondary">{cls}</p>
                         </div>
                         <Button
                           variant="ghost"
                           size="sm"
                           className="text-foreground-secondary hover:text-foreground"
-                          aria-label={`Inspect evidence for ${to?.name ?? from?.name ?? e.requirement_id} (${e.operation === 'add' ? 'added' : e.operation === 'remove' ? 'removed' : 'updated'}, v${snapshot(e.from_state_id)?.version ?? 'unknown'} → v${snapshot(e.to_state_id)?.version ?? 'unknown'})`}
+                          aria-label={`Inspect evidence for ${to?.name ?? from?.name ?? e.requirement_id ?? e.fact_lineage_id} (${e.operation === 'add' ? 'added' : e.operation === 'remove' ? 'removed' : 'updated'}, v${snapshot(e.from_state_id)?.version ?? 'unknown'} → v${snapshot(e.to_state_id)?.version ?? 'unknown'})`}
                           onClick={(ev) => onInspect(e.change_id, ev.currentTarget)}
                         >
                           <FileSearch aria-hidden="true" className="size-4" />

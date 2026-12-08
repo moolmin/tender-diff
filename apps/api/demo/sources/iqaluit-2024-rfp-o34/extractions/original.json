@@ -1,0 +1,837 @@
+{
+  "output": {
+    "document_kind": "original",
+    "metadata": [
+      {
+        "category": "tender_metadata",
+        "evidence": [
+          {
+            "page_number": 1,
+            "quote": "JANITORIAL SERVICES (2-YEAR)",
+            "section_hint": "Cover",
+            "table_context": null
+          }
+        ],
+        "extracted_value": "JANITORIAL SERVICES (2-YEAR)",
+        "issue": null,
+        "name": "RFP title",
+        "status": "extracted"
+      },
+      {
+        "category": "tender_metadata",
+        "evidence": [
+          {
+            "page_number": 1,
+            "quote": "2024-RFP-O34",
+            "section_hint": "Cover",
+            "table_context": null
+          }
+        ],
+        "extracted_value": "2024-RFP-O34",
+        "issue": null,
+        "name": "RFP number",
+        "status": "extracted"
+      },
+      {
+        "category": "tender_metadata",
+        "evidence": [
+          {
+            "page_number": 2,
+            "quote": "The City of Iqaluit, Nunavut",
+            "section_hint": "1.3 Definitions",
+            "table_context": null
+          }
+        ],
+        "extracted_value": "The City of Iqaluit, Nunavut",
+        "issue": null,
+        "name": "Issuing organization",
+        "status": "extracted"
+      },
+      {
+        "category": "date",
+        "evidence": [
+          {
+            "page_number": 1,
+            "quote": "PROPOSAL CALL: April 17, 2024",
+            "section_hint": "Cover",
+            "table_context": null
+          }
+        ],
+        "extracted_value": "April 17, 2024",
+        "issue": null,
+        "name": "Proposal call",
+        "status": "extracted"
+      },
+      {
+        "category": "date",
+        "evidence": [
+          {
+            "page_number": 1,
+            "quote": "PROPOSALS DUE: May 08 2024 – 3:00PM EST",
+            "section_hint": "Cover",
+            "table_context": null
+          },
+          {
+            "page_number": 3,
+            "quote": "emails are to be received before 3:00 pm EST on May 08, 2024",
+            "section_hint": "2.1 Submission",
+            "table_context": null
+          }
+        ],
+        "extracted_value": "May 08 2024 – 3:00PM EST",
+        "issue": null,
+        "name": "Proposal deadline",
+        "status": "extracted"
+      },
+      {
+        "category": "date",
+        "evidence": [
+          {
+            "page_number": 3,
+            "quote": "The deadline for submitting inquiries is May 02, 2024 at 3:00 p.m. local Iqaluit time.",
+            "section_hint": "2.2 Inquiries and Amendments",
+            "table_context": null
+          },
+          {
+            "page_number": 12,
+            "quote": "May 02 2024 at 3:00 PM EST",
+            "section_hint": "6 RFP Schedule",
+            "table_context": "Deadline for submitting inquiries, date cell"
+          }
+        ],
+        "extracted_value": null,
+        "issue": "The deadline is described as local Iqaluit time in section 2.2 and as EST in the schedule; the intended time zone is unclear.",
+        "name": "Inquiry deadline",
+        "status": "ambiguous"
+      },
+      {
+        "category": "date",
+        "evidence": [
+          {
+            "page_number": 12,
+            "quote": "May 22 2024",
+            "section_hint": "6 RFP Schedule",
+            "table_context": "Award date, date cell"
+          }
+        ],
+        "extracted_value": "May 22 2024",
+        "issue": null,
+        "name": "Scheduled award date",
+        "status": "extracted"
+      },
+      {
+        "category": "date",
+        "evidence": [
+          {
+            "page_number": 2,
+            "quote": "for a two-year period (24 months) starting May 30 2022.",
+            "section_hint": "1.1 Introduction",
+            "table_context": null
+          },
+          {
+            "page_number": 1,
+            "quote": "PROPOSAL CALL: April 17, 2024",
+            "section_hint": "Cover",
+            "table_context": null
+          },
+          {
+            "page_number": 13,
+            "quote": "This Contract shall commence on the ##st of #####, #### and terminates on the ##st of #####, ####",
+            "section_hint": "Services Agreement, 2.1 Term",
+            "table_context": null
+          }
+        ],
+        "extracted_value": null,
+        "issue": "The stated 2022 start precedes the 2024 proposal call, and the agreement leaves the dates blank.",
+        "name": "Contract start date",
+        "status": "ambiguous"
+      },
+      {
+        "category": "tender_metadata",
+        "evidence": [
+          {
+            "page_number": 2,
+            "quote": "two-year period (24 months)",
+            "section_hint": "1.1 Introduction",
+            "table_context": null
+          }
+        ],
+        "extracted_value": "two-year period (24 months)",
+        "issue": null,
+        "name": "Contract duration",
+        "status": "extracted"
+      },
+      {
+        "category": "tender_metadata",
+        "evidence": [
+          {
+            "page_number": 3,
+            "quote": "Jim Jones Purchasing Officer City of Iqaluit j.jones@iqaluit.ca",
+            "section_hint": "2.1 Submission",
+            "table_context": null
+          }
+        ],
+        "extracted_value": "Jim Jones, Purchasing Officer, City of Iqaluit, j.jones@iqaluit.ca",
+        "issue": null,
+        "name": "Contact",
+        "status": "extracted"
+      }
+    ],
+    "requirements": [
+      {
+        "category": "eligibility",
+        "evidence": [
+          {
+            "page_number": 3,
+            "quote": "The successful proponent must have a valid City of Iqaluit Business License prior to commencement of the project.",
+            "section_hint": "2.3 Proponents Requirements",
+            "table_context": null
+          }
+        ],
+        "extracted_value": "The successful proponent must have a valid City of Iqaluit Business License prior to commencement of the project.",
+        "issue": null,
+        "name": "Business licence",
+        "status": "extracted"
+      },
+      {
+        "category": "submission_instruction",
+        "evidence": [
+          {
+            "page_number": 3,
+            "quote": "Proponents must submit electronic (PDF) copies of their Proposal(s), emails are to be received before 3:00 pm EST on May 08, 2024 addressed to:",
+            "section_hint": "2.1(a) Submission",
+            "table_context": null
+          },
+          {
+            "page_number": 3,
+            "quote": "Jim Jones Purchasing Officer City of Iqaluit j.jones@iqaluit.ca",
+            "section_hint": "2.1(a) Submission address",
+            "table_context": null
+          }
+        ],
+        "extracted_value": "Proponents must submit electronic (PDF) copies of their Proposal(s), emails are to be received before 3:00 pm EST on May 08, 2024 addressed to Jim Jones, Purchasing Officer, City of Iqaluit, j.jones@iqaluit.ca.",
+        "issue": null,
+        "name": "Electronic submission",
+        "status": "extracted"
+      },
+      {
+        "category": "submission_instruction",
+        "evidence": [
+          {
+            "page_number": 3,
+            "quote": "Emails should be clearly marked in the subject line with “City of Iqaluit– Janitorial Services – Proponent Name.",
+            "section_hint": "2.1(a) Submission",
+            "table_context": null
+          }
+        ],
+        "extracted_value": "Emails should be clearly marked in the subject line with “City of Iqaluit– Janitorial Services – Proponent Name.",
+        "issue": null,
+        "name": "Email subject line",
+        "status": "extracted"
+      },
+      {
+        "category": "submission_instruction",
+        "evidence": [
+          {
+            "page_number": 3,
+            "quote": "Proponents shall submit the work outline submission and the cost submission in separate files.",
+            "section_hint": "2.1(a) Submission",
+            "table_context": null
+          },
+          {
+            "page_number": 3,
+            "quote": "Bidders shall submit a Cost Submission form identifying the corresponding costs.",
+            "section_hint": "2.1(c) Submission",
+            "table_context": null
+          }
+        ],
+        "extracted_value": "Proponents shall submit the work outline submission and the cost submission in separate files. Bidders shall submit a Cost Submission form identifying the corresponding costs.",
+        "issue": null,
+        "name": "Separate submission files and cost form",
+        "status": "extracted"
+      },
+      {
+        "category": "submission_instruction",
+        "evidence": [
+          {
+            "page_number": 3,
+            "quote": "The total size of email submissions should be less than 9MB in size to facilitate delivery and adequate time must be allowed for delivery.",
+            "section_hint": "2.1(b) Submission",
+            "table_context": null
+          },
+          {
+            "page_number": 3,
+            "quote": "It is the Proponent’s responsibility to confirm successful receipt of the email submission prior to the deadline.",
+            "section_hint": "2.1(b) Submission",
+            "table_context": null
+          }
+        ],
+        "extracted_value": "The total size of email submissions should be less than 9MB. It is the Proponent’s responsibility to confirm successful receipt of the email submission prior to the deadline.",
+        "issue": null,
+        "name": "Email size and receipt",
+        "status": "extracted"
+      },
+      {
+        "category": "submission_instruction",
+        "evidence": [
+          {
+            "page_number": 5,
+            "quote": "Proponents must acknowledge receipt of any addenda issued by the City in their proposal.",
+            "section_hint": "2.4.16",
+            "table_context": null
+          },
+          {
+            "page_number": 5,
+            "quote": "Proponents shall disclose in its Proposal any actual of potential conflicts of interest and existing business relationships it may have with the City, its elected or appointed officials or employees.",
+            "section_hint": "2.4.17",
+            "table_context": null
+          }
+        ],
+        "extracted_value": "Proponents must acknowledge receipt of any addenda issued by the City in their proposal and disclose actual or potential conflicts of interest and existing business relationships with the City, its elected or appointed officials or employees.",
+        "issue": null,
+        "name": "Addenda acknowledgement and conflict disclosure",
+        "status": "extracted"
+      },
+      {
+        "category": "submission_instruction",
+        "evidence": [
+          {
+            "page_number": 5,
+            "quote": "The proposals shall remain open for acceptance for a period of not less than sixty (60) days from the closing date of this Request for Proposal.",
+            "section_hint": "2.5 Validity of Offer",
+            "table_context": null
+          }
+        ],
+        "extracted_value": "The proposals shall remain open for acceptance for a period of not less than sixty (60) days from the closing date of this Request for Proposal.",
+        "issue": null,
+        "name": "Proposal validity",
+        "status": "extracted"
+      },
+      {
+        "category": "submission_document",
+        "evidence": [
+          {
+            "page_number": 6,
+            "quote": "The proponent will provide a company profile and describe projects and contracts undertaken that are of a similar scope and nature as the required services as indicated in this RFP.",
+            "section_hint": "3.1 Company Profile and Experience",
+            "table_context": null
+          },
+          {
+            "page_number": 6,
+            "quote": "Three projects/contracts should be provided. Each project description shall be no longer than a half (1/2) page for each description.",
+            "section_hint": "3.1 Company Profile and Experience",
+            "table_context": null
+          },
+          {
+            "page_number": 6,
+            "quote": "(Two page maximum)",
+            "section_hint": "3.1 Company Profile and Experience",
+            "table_context": null
+          }
+        ],
+        "extracted_value": "Provide a company profile and similar projects and contracts, including references. Three projects/contracts should be provided, each description no longer than a half page; two-page maximum.",
+        "issue": null,
+        "name": "Company profile and experience",
+        "status": "extracted"
+      },
+      {
+        "category": "submission_document",
+        "evidence": [
+          {
+            "page_number": 6,
+            "quote": "The proponent shall outline relevant experience and qualifications of its team members, including the supervisors of the janitorial staff who are being proposed to work in the City facilities.",
+            "section_hint": "3.2 Experience and Qualifications of Personnel",
+            "table_context": null
+          },
+          {
+            "page_number": 6,
+            "quote": "(Three pages, maximum)",
+            "section_hint": "3.2 Experience and Qualifications of Personnel",
+            "table_context": null
+          }
+        ],
+        "extracted_value": "Outline relevant experience and qualifications of team members, including supervisors of janitorial staff proposed to work in City facilities; three pages maximum.",
+        "issue": null,
+        "name": "Personnel qualifications",
+        "status": "extracted"
+      },
+      {
+        "category": "submission_document",
+        "evidence": [
+          {
+            "page_number": 6,
+            "quote": "The proponent shall provide description of the equipment, supplies and cleaning products that is proposed for the City of Iqaluit Facilities Janitorial Services.",
+            "section_hint": "3.3 Equipment, Janitorial Supplies and Cleaning Products",
+            "table_context": null
+          },
+          {
+            "page_number": 6,
+            "quote": "(One page maximum)",
+            "section_hint": "3.3 Equipment, Janitorial Supplies and Cleaning Products",
+            "table_context": null
+          }
+        ],
+        "extracted_value": "Provide a description of the proposed equipment, supplies and cleaning products; one page maximum.",
+        "issue": null,
+        "name": "Equipment and supplies description",
+        "status": "extracted"
+      },
+      {
+        "category": "submission_document",
+        "evidence": [
+          {
+            "page_number": 6,
+            "quote": "The proponent shall clearly identify that it can meet the minimum requirements as described in section 5 for availability.",
+            "section_hint": "3.4 Availability",
+            "table_context": null
+          },
+          {
+            "page_number": 6,
+            "quote": "(One page maximum)",
+            "section_hint": "3.4 Availability",
+            "table_context": null
+          }
+        ],
+        "extracted_value": "Clearly identify that the proponent can meet the minimum availability requirements in section 5; one page maximum.",
+        "issue": null,
+        "name": "Availability statement",
+        "status": "extracted"
+      },
+      {
+        "category": "financial_requirement",
+        "evidence": [
+          {
+            "page_number": 6,
+            "quote": "This file must be clearly labelled “COSTING SUBMISSION” and include the project title.",
+            "section_hint": "3.5 Costing",
+            "table_context": null
+          },
+          {
+            "page_number": 6,
+            "quote": "The costing submission should clearly identify a Total Fixed Fee with GST shown separately and an estimated cost for flights, if required, for the duration of the contract.",
+            "section_hint": "3.5 Costing",
+            "table_context": null
+          },
+          {
+            "page_number": 6,
+            "quote": "a) Fixed Fee: Include number of hours per week and hourly rate b) Per unit rate: Include a base rate for city accommodation units janitorial services provided on occasion/as and when.",
+            "section_hint": "3.5 Costing",
+            "table_context": null
+          },
+          {
+            "page_number": 7,
+            "quote": "The proponent shall clearly indicate in its proposal whether the hourly rate will extend to additional hours “as and when”.",
+            "section_hint": "3.5(c) Costing",
+            "table_context": null
+          },
+          {
+            "page_number": 7,
+            "quote": "Per unit rates for consumables: Sanitizers, General Cleaning Products, Garbage bags, foam hand soap, toilet paper, dish soap, etc.",
+            "section_hint": "3.5(d) Costing",
+            "table_context": null
+          }
+        ],
+        "extracted_value": "Submit costing separately, clearly labelled “COSTING SUBMISSION” and including the project title. Identify a Total Fixed Fee with GST shown separately and estimated flight costs, if required. Include hours per week and hourly rate, a base rate for occasional accommodation-unit cleaning, and per-unit consumables rates. Indicate whether the hourly rate extends to optional additional hours.",
+        "issue": null,
+        "name": "Costing submission",
+        "status": "extracted"
+      },
+      {
+        "category": "financial_requirement",
+        "evidence": [
+          {
+            "page_number": 6,
+            "quote": "All disbursements, including flight costs, will be considered to be part of the Total Fixed Fee. No additional invoicing for disbursements shall be accepted. At no time shall the Total Fixed Fee be exceeded without prior written authorization from the City of Iqaluit.",
+            "section_hint": "3.5 Costing",
+            "table_context": null
+          }
+        ],
+        "extracted_value": "All disbursements, including flight costs, are part of the Total Fixed Fee; no additional invoicing for disbursements is accepted. The fee shall not be exceeded without prior written authorization.",
+        "issue": null,
+        "name": "Disbursements and fee ceiling",
+        "status": "extracted"
+      },
+      {
+        "category": "submission_document",
+        "evidence": [
+          {
+            "page_number": 7,
+            "quote": "Inuit Labour: Percentage of Inuit labour associated with the labour of the requested services.",
+            "section_hint": "3.6 Inuit Content",
+            "table_context": null
+          },
+          {
+            "page_number": 7,
+            "quote": "Inuit Firm: Information informing of the percent Inuit ownership of the firm and NNI registry confirmation.",
+            "section_hint": "3.6 Inuit Content",
+            "table_context": null
+          }
+        ],
+        "extracted_value": "Percentage of Inuit labour associated with the requested services; percent Inuit ownership of the firm and NNI registry confirmation.",
+        "issue": null,
+        "name": "Inuit content information",
+        "status": "extracted"
+      },
+      {
+        "category": "evaluation_criterion",
+        "evidence": [
+          {
+            "page_number": 7,
+            "quote": "30",
+            "section_hint": "3.7 Evaluation of Proposals",
+            "table_context": "Table 1, Company Profile and Experience, Weight Factor"
+          }
+        ],
+        "extracted_value": "30",
+        "issue": null,
+        "name": "Company Profile and Experience",
+        "status": "extracted"
+      },
+      {
+        "category": "evaluation_criterion",
+        "evidence": [
+          {
+            "page_number": 7,
+            "quote": "10",
+            "section_hint": "3.7 Evaluation of Proposals",
+            "table_context": "Table 1, Experience and Qualifications of Personnel, Weight Factor"
+          }
+        ],
+        "extracted_value": "10",
+        "issue": null,
+        "name": "Experience and Qualifications of Personnel",
+        "status": "extracted"
+      },
+      {
+        "category": "evaluation_criterion",
+        "evidence": [
+          {
+            "page_number": 7,
+            "quote": "10",
+            "section_hint": "3.7 Evaluation of Proposals",
+            "table_context": "Table 1, Equipment, Janitorial Supplies and Cleaning Products, Weight Factor"
+          }
+        ],
+        "extracted_value": "10",
+        "issue": null,
+        "name": "Equipment, Janitorial Supplies and Cleaning Products",
+        "status": "extracted"
+      },
+      {
+        "category": "evaluation_criterion",
+        "evidence": [
+          {
+            "page_number": 7,
+            "quote": "10",
+            "section_hint": "3.7 Evaluation of Proposals",
+            "table_context": "Table 1, Availability, Weight Factor"
+          }
+        ],
+        "extracted_value": "10",
+        "issue": null,
+        "name": "Availability",
+        "status": "extracted"
+      },
+      {
+        "category": "evaluation_criterion",
+        "evidence": [
+          {
+            "page_number": 7,
+            "quote": "25",
+            "section_hint": "3.7 Evaluation of Proposals",
+            "table_context": "Table 1, Cost of Services, Weight Factor"
+          }
+        ],
+        "extracted_value": "25",
+        "issue": null,
+        "name": "Cost of Services",
+        "status": "extracted"
+      },
+      {
+        "category": "evaluation_criterion",
+        "evidence": [
+          {
+            "page_number": 7,
+            "quote": "10",
+            "section_hint": "3.7 Evaluation of Proposals",
+            "table_context": "Table 1, Inuit Content, Inuit Labour, Weight Factor"
+          },
+          {
+            "page_number": 7,
+            "quote": "5",
+            "section_hint": "3.7 Evaluation of Proposals",
+            "table_context": "Table 1, Inuit Content, Inuit Firms, Weight Factor"
+          }
+        ],
+        "extracted_value": "Inuit Labour: 10; Inuit Firms: 5",
+        "issue": null,
+        "name": "Inuit Content",
+        "status": "extracted"
+      },
+      {
+        "category": "mandatory_requirement",
+        "evidence": [
+          {
+            "page_number": 8,
+            "quote": "City Hall (Building 1085) - four times per week, twenty hours per week and during non- business/non-meeting hours",
+            "section_hint": "5.2 Scope of Services",
+            "table_context": null
+          },
+          {
+            "page_number": 8,
+            "quote": "City Office (Building 901) – four times per week, sixteen hours per week and during non-business hours",
+            "section_hint": "5.2 Scope of Services",
+            "table_context": null
+          },
+          {
+            "page_number": 8,
+            "quote": "Sivumugiaq Street Garage –twice per week on Tuesday and Friday in the morning two hours per week",
+            "section_hint": "5.2 Scope of Services",
+            "table_context": null
+          },
+          {
+            "page_number": 8,
+            "quote": "Sivumugiaq Street Operations Centre (Building 1549) – four times per week, 26 hours per week and during non-business/non-meeting hours.",
+            "section_hint": "5.2 Scope of Services",
+            "table_context": null
+          }
+        ],
+        "extracted_value": "City Hall: four times and twenty hours per week, during non-business/non-meeting hours. City Office Building 901: four times and sixteen hours per week, during non-business hours. Sivumugiaq Street Garage: twice per week on Tuesday and Friday in the morning, two hours per week. Sivumugiaq Street Operations Centre: four times and 26 hours per week, during non-business/non-meeting hours.",
+        "issue": null,
+        "name": "Regular cleaning visits",
+        "status": "extracted"
+      },
+      {
+        "category": "mandatory_requirement",
+        "evidence": [
+          {
+            "page_number": 8,
+            "quote": "Note: in the event that any of the City offices relocate within the term of the contract, the number of hours for that facility will be carried forward to the new facility and the contractor agrees to continue the service at the new or alternate location.",
+            "section_hint": "5.2 Scope of Services",
+            "table_context": null
+          }
+        ],
+        "extracted_value": "If City offices relocate during the contract, facility hours carry forward and the contractor agrees to continue service at the new or alternate location.",
+        "issue": null,
+        "name": "Relocated facilities",
+        "status": "extracted"
+      },
+      {
+        "category": "mandatory_requirement",
+        "evidence": [
+          {
+            "page_number": 9,
+            "quote": "Minimum cleaning requirements:",
+            "section_hint": "5.2 Scope of Services; daily and weekly task lists",
+            "table_context": null
+          },
+          {
+            "page_number": 10,
+            "quote": "Quarterly",
+            "section_hint": "5.2 Scope of Services; quarterly task list",
+            "table_context": null
+          },
+          {
+            "page_number": 10,
+            "quote": "City Accommodation Unit Cleaning- Occasional “as and when”",
+            "section_hint": "5.2 Scope of Services; accommodation-unit task list",
+            "table_context": null
+          }
+        ],
+        "extracted_value": "Perform the listed daily, weekly and quarterly cleaning tasks. City Accommodation Unit cleaning is occasional “as and when”.",
+        "issue": null,
+        "name": "Cleaning tasks and frequencies",
+        "status": "extracted"
+      },
+      {
+        "category": "mandatory_requirement",
+        "evidence": [
+          {
+            "page_number": 10,
+            "quote": "Must be provided to the Contract Administrator and must be posted in all janitorial rooms at the Facility for all WHMIS controlled supplies or materials that are brought into the Facility and used in the performance of this Contract.",
+            "section_hint": "5.3 Requirements, Material Safety Data Sheets",
+            "table_context": null
+          },
+          {
+            "page_number": 10,
+            "quote": "All chemicals must be labelled in accordance with WHMIS, Workplace Hazardous Materials Information System.",
+            "section_hint": "5.3 Requirements, Material Safety Data Sheets",
+            "table_context": null
+          }
+        ],
+        "extracted_value": "Provide MSDS to the Contract Administrator and post them in all janitorial rooms for WHMIS-controlled supplies or materials brought into and used at the facility. All chemicals must be labelled in accordance with WHMIS.",
+        "issue": null,
+        "name": "MSDS and chemical labelling",
+        "status": "extracted"
+      },
+      {
+        "category": "mandatory_requirement",
+        "evidence": [
+          {
+            "page_number": 10,
+            "quote": "The Contractor shall supply all equipment necessary to perform the Work to the satisfaction of the Contract Administrator or authorized designate. All equipment shall be of a commercial type and must be approved / certified by one of the following organizations or deemed acceptable by a recognized Safety Authority (CSA, ULC, CUL, etc.).",
+            "section_hint": "5.3 Requirements, Equipment",
+            "table_context": null
+          },
+          {
+            "page_number": 11,
+            "quote": "The Contractor will supply at its own cost Scent free ecologically friendly, EcoLab or equivalent cleaning products, etc., necessary to carry out the cleaning and sanitary requirements for this Contract.",
+            "section_hint": "5.3 Requirements, Janitorial Supplies and Cleaning Products",
+            "table_context": null
+          },
+          {
+            "page_number": 11,
+            "quote": "The Contractor will supply all dispensers at its own cost, and consumables: toilet tissue (2 ply), paper hand towels, garbage bags, foam hand soap.",
+            "section_hint": "5.3 Requirements, Janitorial Supplies and Cleaning Products",
+            "table_context": null
+          }
+        ],
+        "extracted_value": "The contractor supplies necessary commercial equipment, approved or certified as specified, and supplies scent-free ecologically friendly EcoLab or equivalent cleaning products, dispensers and listed consumables at its own cost.",
+        "issue": null,
+        "name": "Equipment and cleaning supplies",
+        "status": "extracted"
+      },
+      {
+        "category": "insurance_requirement",
+        "evidence": [
+          {
+            "page_number": 11,
+            "quote": "The Contractor will be responsible for adequately insuring its equipment stored on the City’s premises against loss by fire, theft, and accident or otherwise.",
+            "section_hint": "5.3 Requirements, Equipment",
+            "table_context": null
+          }
+        ],
+        "extracted_value": "The Contractor is responsible for adequately insuring its equipment stored on City premises against loss by fire, theft, and accident or otherwise.",
+        "issue": null,
+        "name": "Equipment insurance",
+        "status": "extracted"
+      },
+      {
+        "category": "insurance_requirement",
+        "evidence": [
+          {
+            "page_number": 17,
+            "quote": "Workers' Compensation insurance covering all employees engaged in the work in accordance with the statutory requirements of the Territory or Province having jurisdiction over such employees.",
+            "section_hint": "Services Agreement, 9.3(a)",
+            "table_context": null
+          }
+        ],
+        "extracted_value": "Workers' Compensation insurance covering all employees engaged in the work in accordance with the statutory requirements of the Territory or Province having jurisdiction over such employees.",
+        "issue": null,
+        "name": "Workers' compensation",
+        "status": "extracted"
+      },
+      {
+        "category": "insurance_requirement",
+        "evidence": [
+          {
+            "page_number": 18,
+            "quote": "Employer's liability insurance with limits not less than $500,000 for each accidental injury to or death of the Consultant’s employees engaged in the work.",
+            "section_hint": "Services Agreement, 9.3(b)",
+            "table_context": null
+          },
+          {
+            "page_number": 18,
+            "quote": "If Workers' Compensation insurance exists, then in such event, the aforementioned Employer's Liability insurance shall not be required but the Comprehensive General Liability policy referred to in item (e) herein shall contain an endorsement providing for Contingent Employers' Liability insurance.",
+            "section_hint": "Services Agreement, 9.3(b)",
+            "table_context": null
+          }
+        ],
+        "extracted_value": "Employer's liability insurance of at least $500,000 for each accidental injury to or death of employees engaged in the work. If Workers' Compensation insurance exists, employer's liability insurance is not required, but the Comprehensive General Liability policy must contain a Contingent Employers' Liability endorsement.",
+        "issue": null,
+        "name": "Employer's liability",
+        "status": "extracted"
+      },
+      {
+        "category": "insurance_requirement",
+        "evidence": [
+          {
+            "page_number": 18,
+            "quote": "Motor Vehicle, water craft and snow craft standard liability insurance covering all vehicles and/or craft owned or non-owned, operated and/or licensed by the Consultant and used by the Consultant in the performance of this agreement in an amount not less than one million dollars ($1,000,000.00) per occurrence for bodily injury, death and damage to property",
+            "section_hint": "Services Agreement, 9.3(c)",
+            "table_context": null
+          }
+        ],
+        "extracted_value": "Motor Vehicle, water craft and snow craft standard liability insurance in an amount not less than one million dollars ($1,000,000.00) per occurrence for bodily injury, death and damage to property, with specified bus limits.",
+        "issue": null,
+        "name": "Vehicle and craft liability",
+        "status": "extracted"
+      },
+      {
+        "category": "insurance_requirement",
+        "evidence": [
+          {
+            "page_number": 18,
+            "quote": "Comprehensive General Liability Insurance with limits of not less than two million dollars ($2,000,000.00) (inclusive) per occurrence for bodily injury, death and damage to property including loss of use thereof.",
+            "section_hint": "Services Agreement, 9.3(d)",
+            "table_context": null
+          }
+        ],
+        "extracted_value": "Comprehensive General Liability Insurance with limits of not less than two million dollars ($2,000,000.00) inclusive per occurrence for bodily injury, death and damage to property, including loss of use.",
+        "issue": null,
+        "name": "Comprehensive general liability",
+        "status": "extracted"
+      },
+      {
+        "category": "insurance_requirement",
+        "evidence": [
+          {
+            "page_number": 18,
+            "quote": "Professional Liability Insurance with limits of not less than two hundred fifty thousand dollars ($250,000.00) per claim and five hundred thousand dollars ($500,000.00) in the annual aggregate",
+            "section_hint": "Services Agreement, 9.3(e)",
+            "table_context": null
+          }
+        ],
+        "extracted_value": "Professional Liability Insurance of at least $250,000.00 per claim and $500,000.00 in the annual aggregate.",
+        "issue": null,
+        "name": "Professional liability",
+        "status": "extracted"
+      },
+      {
+        "category": "insurance_requirement",
+        "evidence": [
+          {
+            "page_number": 18,
+            "quote": "The Consultant shall deposit with the CITY OF IQALUIT prior to commencing with the work a certificate of insurance evidencing the insurance(s) required by this clause in a form satisfactory to the CITY OF IQALUIT and with insurance companies satisfactory to the CITY OF IQALUIT.",
+            "section_hint": "Services Agreement, 9.3",
+            "table_context": null
+          }
+        ],
+        "extracted_value": "Deposit with the City prior to commencing work a certificate evidencing the required insurance, in a form and with insurance companies satisfactory to the City.",
+        "issue": null,
+        "name": "Insurance certificate",
+        "status": "extracted"
+      },
+      {
+        "category": "bonding_requirement",
+        "evidence": [],
+        "extracted_value": null,
+        "issue": null,
+        "name": "Bonding",
+        "status": "not_found"
+      }
+    ]
+  },
+  "prompt_version": "procurement-extraction-v4",
+  "provider_metadata": {
+    "actual_model": "gpt-6.1-terra",
+    "cached_input_tokens": 0,
+    "duration_seconds": 92.79133229196304,
+    "input_size_bytes": 253955,
+    "input_tokens": 34803,
+    "max_input_size_bytes": 26214400,
+    "max_output_tokens": 16384,
+    "outcome": "completed",
+    "output_tokens": 7688,
+    "provider": "openai",
+    "reasoning_tokens": 85,
+    "request_id": null,
+    "request_timeout_seconds": 120.0,
+    "requested_model": "gpt-6.1-terra",
+    "response_id": null,
+    "retry_limit": 0,
+    "total_tokens": 42491
+  },
+  "recorded_at": "2026-12-07T13:54:07.770329+00:00",
+  "source_sha256": "bd1bf45a1e3b49c42f35de972d74fa49be8187052e6377f520892077eb94f43b"
+}

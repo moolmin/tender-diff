@@ -24,6 +24,7 @@ from app.domain.models import (
     EvidenceSpan,
     ReviewIssue,
     TenderState,
+    UpdateAcceptedFact,
     UpdateRequirement,
 )
 from app.reconciliation.models import (
@@ -174,6 +175,7 @@ def amendment_conflict(
     operations: tuple[AcceptedAmendmentOperation, ...],
     code: str,
     target_requirement_id: UUID | None,
+    target_fact_id: UUID | None = None,
 ) -> AmendmentConflict:
     """Identify exact competing operations without choosing one."""
     if not operations:
@@ -187,7 +189,7 @@ def amendment_conflict(
             operation.requirement.value
             if isinstance(operation, AddRequirement)
             else operation.new_value
-            if isinstance(operation, UpdateRequirement)
+            if isinstance(operation, (UpdateRequirement, UpdateAcceptedFact))
             else None
         )
         value_sha = _hash(value.model_dump(mode="json")) if value is not None else None
@@ -221,6 +223,7 @@ def amendment_conflict(
             operation_id=first.operation.id,
             operation_sha256=first.operation_sha256,
             target_requirement_id=target_requirement_id,
+            target_fact_id=target_fact_id,
             conflict_code=code,
             competing_inputs=tuple(references),
         ),

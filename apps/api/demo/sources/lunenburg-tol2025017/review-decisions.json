@@ -1,0 +1,53 @@
+{
+  "amendment-1": {
+    "0": {
+      "decision": "accept",
+      "resolved_intent": "add",
+      "rationale": "Scripted demo decision (not a human review): classified as an addition because the RFP set no minimum tree size."
+    },
+    "1": {
+      "decision": "defer",
+      "rationale": "Scripted demo decision (not a human review): left deferred; planting locations and machine accessibility clarify the site but do not clearly change a requirement."
+    },
+    "2": {
+      "decision": "accept",
+      "resolved_intent": "add",
+      "rationale": "Scripted demo decision (not a human review): classified as an addition because it introduces a reinstatement obligation."
+    },
+    "3": {
+      "decision": "defer",
+      "rationale": "Scripted demo decision (not a human review): left deferred; methodology overlaps the existing Tree planting detail deliverable, so whether it updates that requirement is genuinely ambiguous."
+    }
+  },
+  "amendment-2": {
+    "0": {
+      "decision": "accept",
+      "resolved_intent": "add",
+      "rationale": "Scripted demo decision (not a human review): classified as an addition because it assigns a new contractor responsibility."
+    },
+    "1": {
+      "decision": "accept",
+      "resolved_intent": "add",
+      "rationale": "Scripted demo decision (not a human review): classified as an addition because it introduces a work-hours condition."
+    },
+    "2": {
+      "decision": "defer",
+      "rationale": "Scripted demo decision (not a human review): left deferred; the answer clarifies that Public Works will water but does not clearly change a requirement."
+    }
+  },
+  "amendment-3": {
+    "0": {
+      "decision": "accept",
+      "resolved_intent": "add",
+      "rationale": "Scripted demo decision (not a human review): classified as an addition because it introduces a species substitution provision."
+    },
+    "1": {
+      "decision": "defer",
+      "rationale": "Scripted demo decision (not a human review): left deferred; it restates Deliverables 2.3 already in the baseline."
+    },
+    "2": {
+      "decision": "defer",
+      "rationale": "Scripted demo decision (not a human review): left deferred; it restates Deliverables 2.3 already in the baseline."
+    }
+  }
+}

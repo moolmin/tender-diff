@@ -133,12 +133,17 @@ class ComparisonResult(DomainModel):
 
 
 class CanonicalFinding(DomainModel):
-    """Keep application, semantic, and policy outcomes as separate dimensions."""
+    """Keep application, semantic, and policy outcomes as separate dimensions.
+
+    A finding concerns a stable requirement, or (with a null requirement) the baseline lineage
+    of an accepted fact; revision_ids then hold the fact's per-state row identities.
+    """
 
     finding_id: UUID
     operation_id: UUID
     source_document_id: UUID
-    requirement_id: UUID
+    requirement_id: UUID | None
+    fact_lineage_id: UUID | None = Field(default=None, exclude_if=lambda value: value is None)
     from_state_id: UUID
     to_state_id: UUID
     operation: OperationKind
@@ -152,14 +157,25 @@ class CanonicalFinding(DomainModel):
     revision_ids: tuple[UUID, ...] = ()
     superseded_by_finding_id: UUID | None = None
 
+    @model_validator(mode="after")
+    def one_subject(self) -> "CanonicalFinding":
+        if (self.requirement_id is None) == (self.fact_lineage_id is None):
+            raise ValueError("A finding concerns exactly one requirement or fact lineage")
+        return self
+
 
 class AppliedRevisionEvent(DomainModel):
-    """An applied change that selected a new immutable requirement revision."""
+    """An applied change that selected a new immutable requirement revision.
+
+    For an accepted-fact update the requirement is null, fact_lineage_id names the baseline
+    fact row, and the revision identities are the fact's from-state and to-state rows.
+    """
 
     change_id: UUID
     operation_id: UUID
     source_document_id: UUID
-    requirement_id: UUID
+    requirement_id: UUID | None
+    fact_lineage_id: UUID | None = Field(default=None, exclude_if=lambda value: value is None)
     from_state_id: UUID
     to_state_id: UUID
     operation: OperationKind
@@ -167,6 +183,12 @@ class AppliedRevisionEvent(DomainModel):
     revision_id: UUID
     evidence_ids: tuple[UUID, ...]
     comparison_reason: ComparisonReason | None = None
+
+    @model_validator(mode="after")
+    def one_subject(self) -> "AppliedRevisionEvent":
+        if (self.requirement_id is None) == (self.fact_lineage_id is None):
+            raise ValueError("An event concerns exactly one requirement or fact lineage")
+        return self
 
 
 class FindingReference(DomainModel):

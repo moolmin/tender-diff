@@ -1,0 +1,90 @@
+{
+  "output": {
+    "document_kind": "amendment",
+    "instructions": [],
+    "proposals": [
+      {
+        "category": "mandatory_requirement",
+        "evidence": [
+          {
+            "page_number": 1,
+            "quote": "Proponents can submit subs for tree species with an explanation as to why they are submitting a substitution and for what tree they are substituting for.",
+            "section_hint": "Addendum #3, answer to question 1",
+            "table_context": null
+          }
+        ],
+        "intent": "clarify",
+        "issue": "The answer clarifies submissions of substitutions but does not identify an addition or change to the original requirement.",
+        "previous_value": null,
+        "proposed_value": "Proponents can submit subs for tree species with an explanation as to why they are submitting a substitution and for what tree they are substituting for.",
+        "section_hint": "Addendum #3, question 1",
+        "target_description": "Substitutions for unavailable tree species",
+        "target_quote": "Are there approved subs for the tree species if they are unavailable?"
+      },
+      {
+        "category": "submission_document",
+        "evidence": [
+          {
+            "page_number": 1,
+            "quote": "a. Shipping time/estimated delivery date.",
+            "section_hint": "Addendum #3, answer to question 2; Deliverables 2.3",
+            "table_context": null
+          }
+        ],
+        "intent": "clarify",
+        "issue": "The answer identifies information proponents must provide but does not state whether this changes the original Deliverables 2.3.",
+        "previous_value": null,
+        "proposed_value": "Shipping time/estimated delivery date.",
+        "section_hint": "Addendum #3, question 2; Deliverables 2.3",
+        "target_description": "Shipping time or estimated delivery date under Deliverables 2.3",
+        "target_quote": "Under Deliverables 2.3 – proponents must provide:"
+      },
+      {
+        "category": "mandatory_requirement",
+        "evidence": [
+          {
+            "page_number": 1,
+            "quote": "Is there a mandatory completion date?",
+            "section_hint": "Addendum #3, question 2",
+            "table_context": null
+          },
+          {
+            "page_number": 1,
+            "quote": "b. The start date and end date of the planting of trees needs to be clearly specified as a commitment by the proponent.",
+            "section_hint": "Addendum #3, answer to question 2; Deliverables 2.3",
+            "table_context": null
+          }
+        ],
+        "intent": "clarify",
+        "issue": "The answer requires proponent-committed dates but does not state whether a fixed mandatory completion date applies or whether Deliverables 2.3 is changed.",
+        "previous_value": null,
+        "proposed_value": "The start date and end date of the planting of trees needs to be clearly specified as a commitment by the proponent.",
+        "section_hint": "Addendum #3, question 2; Deliverables 2.3",
+        "target_description": "Planting start and end dates under Deliverables 2.3",
+        "target_quote": "Under Deliverables 2.3 – proponents must provide:"
+      }
+    ]
+  },
+  "prompt_version": "procurement-extraction-v4",
+  "provider_metadata": {
+    "actual_model": "gpt-6.1-terra",
+    "cached_input_tokens": 1377,
+    "duration_seconds": 20.505256165983155,
+    "input_size_bytes": 53340,
+    "input_tokens": 1551,
+    "max_input_size_bytes": 26214400,
+    "max_output_tokens": 16384,
+    "outcome": "completed",
+    "output_tokens": 1297,
+    "provider": "openai",
+    "reasoning_tokens": 561,
+    "request_id": null,
+    "request_timeout_seconds": 120.0,
+    "requested_model": "gpt-6.1-terra",
+    "response_id": null,
+    "retry_limit": 0,
+    "total_tokens": 2848
+  },
+  "recorded_at": "2026-12-07T13:56:55.537348+00:00",
+  "source_sha256": "f86f6c444d52e10e95c1f34cf528b46795043c0dcc979dca4616a0e7d6c2915f"
+}

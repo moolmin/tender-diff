@@ -1,4 +1,5 @@
 import { Button } from '@/components/ui/button';
+import { DemoRestrictedButton } from '@/components/demo/DemoRestricted';
 import type { Candidate, ExtractionArtifact, ParseRunResponse } from '@/features/documents/types';
 import { clueCollections as collections, sameInputs } from './api';
 import type { Clue, VerificationInputs, VerificationResultsResponse } from './types';
@@ -110,7 +111,7 @@ export function ExtractionCandidates({
                         <p className="text-xs text-muted-foreground">
                           Model-suggested page {evidence.page_number ?? 'unknown'}
                         </p>
-                        <Button
+                        <DemoRestrictedButton
                           className="mt-2"
                           variant="outline"
                           size="sm"
@@ -120,7 +121,7 @@ export function ExtractionCandidates({
                           }}
                         >
                           Verify this clue
-                        </Button>
+                        </DemoRestrictedButton>
                         {!selectedParse && (
                           <p className="mt-2 text-xs">Select a parse run before verification.</p>
                         )}

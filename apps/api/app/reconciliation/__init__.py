@@ -7,6 +7,7 @@ from app.domain.metadata import (
     NormalizedSemantics,
     RequirementMetadata,
 )
+from app.domain.models import UpdateAcceptedFact
 from app.reconciliation.application import (
     ApplicationBatchResult,
     BatchStatus,
@@ -137,5 +138,6 @@ __all__ = [
     "RequirementRevision",
     "RevisionMembership",
     "UnresolvedOperation",
+    "UpdateAcceptedFact",
     "reconstruct_state",
 ]

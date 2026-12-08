@@ -62,7 +62,9 @@ function validApplication(value: unknown): value is AmendmentApplication {
         typeof item.decision_id !== 'string' ||
         typeof item.verification_execution_id !== 'string' ||
         !['add', 'update', 'remove'].includes(String(item.operation_kind)) ||
-        typeof item.requirement_id !== 'string' ||
+        !(typeof item.requirement_id === 'string'
+          ? item.accepted_fact_id == null
+          : item.requirement_id === null && typeof item.accepted_fact_id === 'string') ||
         typeof item.change_id !== 'string' ||
         !Array.isArray(item.superseded_review_decision_ids) ||
         !item.superseded_review_decision_ids.every((id) => typeof id === 'string') ||

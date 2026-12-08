@@ -66,6 +66,7 @@ from app.domain.models import (
     Tender,
     TenderStage,
     TenderState,
+    UpdateAcceptedFact,
     UpdateRequirement,
     derive_tender_stage,
 )
@@ -759,7 +760,13 @@ class AmendmentRepository:
         self.session = session
 
     def add_operation(self, operation: AmendmentOperation) -> None:
-        if isinstance(operation, AddRequirement):
+        accepted_fact_id = None
+        if isinstance(operation, UpdateAcceptedFact):
+            requirement_id = None
+            accepted_fact_id = operation.target_fact_id
+            proposed_name = None
+            proposed_value = _value_json(operation.new_value)
+        elif isinstance(operation, AddRequirement):
             if set(operation.requirement.evidence_ids) != set(operation.evidence_ids):
                 raise RepositoryIntegrityError(
                     "Proposed requirement evidence must match operation evidence"
@@ -787,6 +794,7 @@ class AmendmentRepository:
                 source_document_id=operation.source_document_id,
                 kind=operation.kind.value,
                 requirement_id=requirement_id,
+                accepted_fact_id=accepted_fact_id,
                 proposed_name=proposed_name,
                 proposed_value=proposed_value,
             )
@@ -810,6 +818,7 @@ class AmendmentRepository:
                 source_document_id=change.source_document_id,
                 operation_id=change.operation_id,
                 requirement_id=change.requirement_id,
+                accepted_fact_id=change.accepted_fact_id,
                 kind=change.kind.value,
                 previous_value=(
                     _value_json(change.previous_value)
@@ -970,6 +979,7 @@ class AmendmentRepository:
                 source_document_id=row.source_document_id,
                 operation_id=row.operation_id,
                 requirement_id=row.requirement_id,
+                accepted_fact_id=row.accepted_fact_id,
                 kind=OperationKind(row.kind),
                 previous_value=(
                     _value_domain(row.previous_value) if row.previous_value is not None else None
@@ -1017,6 +1027,11 @@ class AmendmentRepository:
                         "value": row.proposed_value,
                         "evidence_ids": evidence_ids,
                     }
+                }
+            elif row.accepted_fact_id is not None:
+                payload = common | {
+                    "target_fact_id": row.accepted_fact_id,
+                    "new_value": row.proposed_value,
                 }
             else:
                 payload = common | (

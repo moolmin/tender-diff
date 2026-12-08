@@ -9,6 +9,7 @@ import {
   Download,
 } from 'lucide-react';
 import { Button, buttonVariants } from '@/components/ui/button';
+import { DemoRestrictedButton, isDemoMode } from '@/components/demo/DemoRestricted';
 import { PageHeader } from '@/components/layout/PageHeader';
 import {
   Select,
@@ -121,53 +122,60 @@ export function EvaluationsModePage({ mode }: { mode: Mode }) {
         title="Evaluations"
         description="Extraction Strategy compares extraction methods. End-to-End Comparison evaluates resulting tender state and decisions. Experiment runs are produced by the evaluation CLI and inspected here."
         actions={
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <span tabIndex={!selected ? 0 : undefined}>
-                {exportUrl ? (
-                  <a
-                    href={exportUrl}
-                    aria-disabled={exporting}
-                    className={buttonVariants({ variant: 'outline', size: 'sm' })}
-                    onClick={(event) => {
-                      event.preventDefault();
-                      if (exporting) return;
-                      setExportError(false);
-                      setExporting(true);
-                      void fetch(exportUrl)
-                        .then(async (response) => {
-                          if (!response.ok) throw new Error('Export failed');
-                          const blob = await response.blob();
-                          const disposition = response.headers.get('Content-Disposition');
-                          const filename =
-                            disposition
-                              ?.match(/filename\*?=(?:UTF-8''|"?)([^";]+)/i)?.[1]
-                              ?.replaceAll('"', '')
-                              .trim() || `evaluation-${selected}.json`;
-                          const url = URL.createObjectURL(blob);
-                          const link = document.createElement('a');
-                          link.href = url;
-                          link.download = decodeURIComponent(filename);
-                          link.click();
-                          URL.revokeObjectURL(url);
-                        })
-                        .catch(() => setExportError(true))
-                        .finally(() => setExporting(false));
-                    }}
-                  >
-                    <Download aria-hidden="true" className="size-4" />
-                    Export run
-                  </a>
-                ) : (
-                  <Button variant="outline" size="sm" disabled>
-                    <Download aria-hidden="true" className="size-4" />
-                    Export run
-                  </Button>
-                )}
-              </span>
-            </TooltipTrigger>
-            {!selected && <TooltipContent>Select a run to export.</TooltipContent>}
-          </Tooltip>
+          isDemoMode() ? (
+            <DemoRestrictedButton variant="outline" size="sm">
+              <Download aria-hidden="true" className="size-4" />
+              Export run
+            </DemoRestrictedButton>
+          ) : (
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <span tabIndex={!selected ? 0 : undefined}>
+                  {exportUrl ? (
+                    <a
+                      href={exportUrl}
+                      aria-disabled={exporting}
+                      className={buttonVariants({ variant: 'outline', size: 'sm' })}
+                      onClick={(event) => {
+                        event.preventDefault();
+                        if (exporting) return;
+                        setExportError(false);
+                        setExporting(true);
+                        void fetch(exportUrl)
+                          .then(async (response) => {
+                            if (!response.ok) throw new Error('Export failed');
+                            const blob = await response.blob();
+                            const disposition = response.headers.get('Content-Disposition');
+                            const filename =
+                              disposition
+                                ?.match(/filename\*?=(?:UTF-8''|"?)([^";]+)/i)?.[1]
+                                ?.replaceAll('"', '')
+                                .trim() || `evaluation-${selected}.json`;
+                            const url = URL.createObjectURL(blob);
+                            const link = document.createElement('a');
+                            link.href = url;
+                            link.download = decodeURIComponent(filename);
+                            link.click();
+                            URL.revokeObjectURL(url);
+                          })
+                          .catch(() => setExportError(true))
+                          .finally(() => setExporting(false));
+                      }}
+                    >
+                      <Download aria-hidden="true" className="size-4" />
+                      Export run
+                    </a>
+                  ) : (
+                    <Button variant="outline" size="sm" disabled>
+                      <Download aria-hidden="true" className="size-4" />
+                      Export run
+                    </Button>
+                  )}
+                </span>
+              </TooltipTrigger>
+              {!selected && <TooltipContent>Select a run to export.</TooltipContent>}
+            </Tooltip>
+          )
         }
       />
       {exportError && (
@@ -214,7 +222,11 @@ export function EvaluationsModePage({ mode }: { mode: Mode }) {
         </div>
       ) : runs.isError ? (
         <section role="alert" className="py-12 text-center">
-          <p>Evaluation runs could not be loaded.</p>
+          <p>
+            {runs.error instanceof ApiError && runs.error.code === 'demo_snapshot_missing'
+              ? runs.error.message
+              : 'Evaluation runs could not be loaded.'}
+          </p>
           <Button variant="outline" className="mt-3" onClick={() => void runs.refetch()}>
             Retry
           </Button>
@@ -276,7 +288,10 @@ export function EvaluationsModePage({ mode }: { mode: Mode }) {
                   : 'Run could not be loaded'}
               </h2>
               <p className="mt-1 text-sm text-muted-foreground">
-                The selected experiment run could not be loaded.
+                {runQuery.error instanceof ApiError &&
+                runQuery.error.code === 'demo_snapshot_missing'
+                  ? runQuery.error.message
+                  : 'The selected experiment run could not be loaded.'}
               </p>
               {runQuery.error instanceof ApiError && runQuery.error.status === 404 ? (
                 <Link

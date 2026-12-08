@@ -1,0 +1,193 @@
+{
+  "output": {
+    "document_kind": "amendment",
+    "instructions": [
+      {
+        "category": "amendment_instruction",
+        "evidence": [
+          {
+            "page_number": 1,
+            "quote": "The following change(s) in the Tender Documents are effective immediately.",
+            "section_hint": null,
+            "table_context": null
+          }
+        ],
+        "extracted_value": "The following change(s) in the Tender Documents are effective immediately.",
+        "issue": null,
+        "name": "Effective date of changes",
+        "status": "extracted"
+      },
+      {
+        "category": "amendment_instruction",
+        "evidence": [
+          {
+            "page_number": 1,
+            "quote": "This Addendum forms part of the Contract Documents.",
+            "section_hint": null,
+            "table_context": null
+          }
+        ],
+        "extracted_value": "This Addendum forms part of the Contract Documents.",
+        "issue": null,
+        "name": "Addendum forms part of contract documents",
+        "status": "extracted"
+      }
+    ],
+    "proposals": [
+      {
+        "category": "other_requirement",
+        "evidence": [
+          {
+            "page_number": 1,
+            "quote": "The exact addresses are included within Section 5.2 – Scope of Work in the RFP document.",
+            "section_hint": "Item 1.1, Response",
+            "table_context": null
+          }
+        ],
+        "intent": "clarify",
+        "issue": "The addresses are referenced but not provided in the addendum.",
+        "previous_value": null,
+        "proposed_value": "The exact addresses are included within Section 5.2 – Scope of Work in the RFP document.",
+        "section_hint": "Item 1.1; Section 5.2 – Scope of Work",
+        "target_description": "Addresses of locations where services are required",
+        "target_quote": "Could you please confirm the exact addresses of the locations where our services are required?"
+      },
+      {
+        "category": "other_requirement",
+        "evidence": [
+          {
+            "page_number": 1,
+            "quote": "Unfortunately, we do not have photos of these locations, nor are the floor plans available at this time.",
+            "section_hint": "Item 1.2, Response",
+            "table_context": null
+          }
+        ],
+        "intent": "clarify",
+        "issue": "The response addresses availability; it does not identify an amendment operation.",
+        "previous_value": null,
+        "proposed_value": "Unfortunately, we do not have photos of these locations, nor are the floor plans available at this time.",
+        "section_hint": "Item 1.2",
+        "target_description": "Availability of floor plans or photos",
+        "target_quote": "Are you able to provide us with any floor plans or photos of the locations?"
+      },
+      {
+        "category": "other_requirement",
+        "evidence": [
+          {
+            "page_number": 1,
+            "quote": "City Hall and City Office buildings are public buildings that accommodate approx. 60 staff. Sivumugiaq Garage and Operations Centre are non-public buildings that accommodate approximately 70 staff members.",
+            "section_hint": "Item 1.3, Response",
+            "table_context": null
+          }
+        ],
+        "intent": "clarify",
+        "issue": "The response provides combined staff counts for groups of buildings rather than traffic levels for each location.",
+        "previous_value": null,
+        "proposed_value": "City Hall and City Office buildings are public buildings that accommodate approx. 60 staff. Sivumugiaq Garage and Operations Centre are non-public buildings that accommodate approximately 70 staff members.",
+        "section_hint": "Item 1.3",
+        "target_description": "Level of traffic for each location",
+        "target_quote": "What is the level of traffic for each location?"
+      },
+      {
+        "category": "other_requirement",
+        "evidence": [
+          {
+            "page_number": 1,
+            "quote": "All required services are included within Section 5.2 – Scope of Work in the RFP document.",
+            "section_hint": "Item 1.4, Response",
+            "table_context": null
+          }
+        ],
+        "intent": "clarify",
+        "issue": "The response refers to the RFP scope without confirming which floor maintenance services are required.",
+        "previous_value": null,
+        "proposed_value": "All required services are included within Section 5.2 – Scope of Work in the RFP document.",
+        "section_hint": "Item 1.4; Section 5.2 – Scope of Work",
+        "target_description": "Strip and waxing or other floor maintenance",
+        "target_quote": "Will there be strip and waxing required or any other floor maintenance needed throughout the duration of the contract?"
+      },
+      {
+        "category": "other_requirement",
+        "evidence": [
+          {
+            "page_number": 2,
+            "quote": "No, the contractor is not responsible for snow removal, or snow maintenance within this contract.",
+            "section_hint": "Item 1.5, Response",
+            "table_context": null
+          }
+        ],
+        "intent": "clarify",
+        "issue": "The response clarifies responsibility but does not identify a provision being changed.",
+        "previous_value": null,
+        "proposed_value": "No, the contractor is not responsible for snow removal, or snow maintenance within this contract.",
+        "section_hint": "Item 1.5",
+        "target_description": "Contractor responsibility for snow removal or snow maintenance",
+        "target_quote": "Is the contractor responsible for snow removal or any maintenance due to snow?"
+      },
+      {
+        "category": "other_requirement",
+        "evidence": [
+          {
+            "page_number": 2,
+            "quote": "All required services are included within Section 5.2 – Scope of Work in the RFP document.",
+            "section_hint": "Item 1.6, Response",
+            "table_context": null
+          }
+        ],
+        "intent": "clarify",
+        "issue": "The response refers to the RFP scope without confirming whether external window cleaning is required.",
+        "previous_value": null,
+        "proposed_value": "All required services are included within Section 5.2 – Scope of Work in the RFP document.",
+        "section_hint": "Item 1.6; Section 5.2 – Scope of Work",
+        "target_description": "External window cleaning",
+        "target_quote": "Is external window cleaning a requirement as part of the contract?"
+      },
+      {
+        "category": "submission_instruction",
+        "evidence": [
+          {
+            "page_number": 2,
+            "quote": "The proposal shall include a fixed fee, including number of hours per week and hourly rate for the “regular minimum cleaning visits” and a per unit rate for consumables used within the “regular minimum cleaning visits.”",
+            "section_hint": "Item 1.7, Response",
+            "table_context": null
+          },
+          {
+            "page_number": 2,
+            "quote": "For the “as-and-when” portion of the costing submission, the proponent can either provide us with a per unit rate, or include additional hours within its hourly rate, as well as a per unit rate for consumables. The proponent shall clearly indicate in its proposal whether the hourly rate will extend to additional hours for “as and when” work.",
+            "section_hint": "Item 1.7, Response",
+            "table_context": null
+          }
+        ],
+        "intent": "clarify",
+        "issue": "The response clarifies the costing submission but does not identify an explicit add or update operation.",
+        "previous_value": null,
+        "proposed_value": "The proposal shall include a fixed fee, including number of hours per week and hourly rate for the “regular minimum cleaning visits” and a per unit rate for consumables used within the “regular minimum cleaning visits.”\n\nFor the “as-and-when” portion of the costing submission, the proponent can either provide us with a per unit rate, or include additional hours within its hourly rate, as well as a per unit rate for consumables. The proponent shall clearly indicate in its proposal whether the hourly rate will extend to additional hours for “as and when” work.",
+        "section_hint": "Item 1.7",
+        "target_description": "Costing submission and proponent’s fee schedule",
+        "target_quote": "Could you please offer further clarity on the costing submission, specifically outlining the City of Iqaluit's preferences regarding what should be included in the proponent’s fee schedule?"
+      }
+    ]
+  },
+  "prompt_version": "procurement-extraction-v4",
+  "provider_metadata": {
+    "actual_model": "gpt-6.1-terra",
+    "cached_input_tokens": 1377,
+    "duration_seconds": 30.29866224998841,
+    "input_size_bytes": 37167,
+    "input_tokens": 4417,
+    "max_input_size_bytes": 26214400,
+    "max_output_tokens": 16384,
+    "outcome": "completed",
+    "output_tokens": 2383,
+    "provider": "openai",
+    "reasoning_tokens": 490,
+    "request_id": null,
+    "request_timeout_seconds": 120.0,
+    "requested_model": "gpt-6.1-terra",
+    "response_id": null,
+    "retry_limit": 0,
+    "total_tokens": 6800
+  },
+  "recorded_at": "2026-12-07T13:54:56.793646+00:00",
+  "source_sha256": "a7c41e3f05db22e787ff553b236930f0739704fb958650f3ef8e7b4db265c867"
+}

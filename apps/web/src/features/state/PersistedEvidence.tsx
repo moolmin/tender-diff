@@ -7,6 +7,7 @@ import { cn } from '@/lib/utils';
 import { Skeleton } from '@/components/ui/skeleton';
 import { documentContentUrl } from '@/features/documents/api';
 import { getEvidence, getEvidenceExcerpts, getSourceDocument } from './api';
+import { apiErrorMessage } from '@/lib/api/client';
 
 const unknown = (x: string | number | null) => (x === null ? 'unknown' : String(x));
 
@@ -59,7 +60,7 @@ export function PersistedEvidence({
   if (evidence.isError)
     return (
       <div role="alert" className="space-y-2">
-        <p>Evidence unavailable: {evidence.error.message}</p>
+        <p>Evidence unavailable: {apiErrorMessage(evidence.error, evidence.error.message)}</p>
         <Button variant="outline" size="sm" onClick={() => void evidence.refetch()}>
           Retry
         </Button>
@@ -83,6 +84,10 @@ export function PersistedEvidence({
                     const index = spans.indexOf(span);
                     const doc = documents[index];
                     const location = span.location;
+                    const contentUrl = documentContentUrl(
+                      span.source_document_id,
+                      location.page ?? undefined,
+                    );
                     const excerpt = excerpts.data?.items.find(
                       (item) => item.evidence.id === span.id,
                     )?.excerpt;
@@ -128,7 +133,7 @@ export function PersistedEvidence({
                               </span>
                             ) : doc?.isError ? (
                               <span className="text-muted-foreground">
-                                Document details are unavailable.
+                                {apiErrorMessage(doc.error, 'Document details are unavailable.')}
                               </span>
                             ) : (
                               doc?.data && (
@@ -170,23 +175,26 @@ export function PersistedEvidence({
                           </EvidenceProperty>
                         </dl>
                         <div className="border-t px-4 py-2.5">
-                          <a
-                            className={cn(
-                              'inline-flex min-h-8 items-center gap-1.5 rounded-sm text-sm font-medium text-primary hover:underline',
-                              'focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none',
-                            )}
-                            target="_blank"
-                            rel="noreferrer"
-                            aria-label={`Open source PDF${location.page === null ? '' : `, page ${location.page}`}`}
-                            href={documentContentUrl(
-                              span.source_document_id,
-                              location.page ?? undefined,
-                            )}
-                          >
-                            <ExternalLink aria-hidden="true" className="size-3.5" />
-                            Open source PDF
-                            {location.page === null ? '' : ` (page ${location.page})`}
-                          </a>
+                          {contentUrl ? (
+                            <a
+                              className={cn(
+                                'inline-flex min-h-8 items-center gap-1.5 rounded-sm text-sm font-medium text-primary hover:underline',
+                                'focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none',
+                              )}
+                              target="_blank"
+                              rel="noreferrer"
+                              aria-label={`Open source PDF${location.page === null ? '' : `, page ${location.page}`}`}
+                              href={contentUrl}
+                            >
+                              <ExternalLink aria-hidden="true" className="size-3.5" />
+                              Open source PDF
+                              {location.page === null ? '' : ` (page ${location.page})`}
+                            </a>
+                          ) : (
+                            <span className="text-sm text-muted-foreground">
+                              Source PDF unavailable
+                            </span>
+                          )}
                         </div>
                       </article>
                     );

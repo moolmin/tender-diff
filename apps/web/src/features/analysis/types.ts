@@ -9,7 +9,12 @@ export type Analysis = {
   finding_scope: 'current' | 'historical';
   applied_revision_events: {
     change_id: string;
-    requirement_id: string;
+    /** Null for an accepted-fact update, which carries fact_lineage_id instead. */
+    requirement_id: string | null;
+    fact_lineage_id?: string;
+    /** For a fact update these are the fact's from-state and to-state row IDs. */
+    previous_revision_id: string | null;
+    revision_id: string;
     from_state_id: string;
     to_state_id: string;
     operation: string;
@@ -18,7 +23,9 @@ export type Analysis = {
   }[];
   findings: {
     finding_id: string;
-    requirement_id: string;
+    requirement_id: string | null;
+    fact_lineage_id?: string;
+    revision_ids: string[];
     from_state_id: string;
     to_state_id: string;
     operation: string;

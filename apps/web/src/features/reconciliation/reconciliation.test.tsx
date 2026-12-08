@@ -435,7 +435,21 @@ describe('amendment reconciliation', () => {
     ).toBeGreaterThan(1);
   });
 
-  afterEach(() => window.sessionStorage.clear());
+  afterEach(() => {
+    window.sessionStorage.clear();
+    vi.unstubAllEnvs();
+  });
+  it('shows amendment apply as disabled in demo on the reconciliation screen', async () => {
+    vi.stubEnv('VITE_APP_MODE', 'demo');
+    const { TooltipProvider } = await import('@/components/ui/tooltip');
+    harness(
+      <TooltipProvider>
+        <DecisionForm tenderId={tender} execution={execution()} />
+      </TooltipProvider>,
+    );
+    expect(await screen.findByRole('button', { name: 'Apply amendment' })).toBeDisabled();
+  });
+
   it('R1 renders reconciliation only for amendment proposal executions and keeps the original form', async () => {
     apiFetchMock(() =>
       json({
@@ -1884,5 +1898,37 @@ describe('amendment reconciliation', () => {
     expect(await screen.findByText(/conflict — proposal_already_applied/)).toBeInTheDocument();
     await waitFor(() => expect(applicationReads).toBeGreaterThan(1));
     expect(calls.mock.calls.some(([url]) => String(url).endsWith('/amendments/apply'))).toBe(true);
+  });
+
+  it('W1 shows an applied accepted-fact update and rejects an untargeted application', async () => {
+    const fact = {
+      operation_id: 'op-fact',
+      decision_id: 'decision-fact',
+      verification_execution_id: executionId,
+      operation_kind: 'update',
+      requirement_id: null,
+      accepted_fact_id: 'fact-1',
+      change_id: 'change-fact',
+      resulting_state: { id: 'state-2', version: 2, as_of_order: 1 },
+      superseded_review_decision_ids: [],
+    };
+    const body = {
+      verification_execution_id: executionId,
+      status: 'applied',
+      reason_code: null,
+      applications: [fact],
+    };
+    standard(resolvedPreview, body);
+    harness(<DecisionForm tenderId={tender} execution={execution()} />);
+    expect(await screen.findByText('Already applied in state version 2.')).toBeInTheDocument();
+    cleanup();
+    standard(resolvedPreview, {
+      ...body,
+      applications: [{ ...fact, accepted_fact_id: null }],
+    });
+    harness(<DecisionForm tenderId={tender} execution={execution()} />);
+    expect(
+      await screen.findByText('Application status is unavailable. Preview is unavailable.'),
+    ).toBeInTheDocument();
   });
 });

@@ -5,6 +5,7 @@ import { cn } from '@/lib/utils';
 import { useExtractionRuns, useParseRuns } from './api';
 import type { ExtractionRunResponse } from './types';
 import { errorMessage } from './utils';
+import { apiErrorMessage } from '@/lib/api/client';
 
 export function ParseHistory({ query }: { query: ReturnType<typeof useParseRuns> }) {
   if (query.isPending)
@@ -12,7 +13,7 @@ export function ParseHistory({ query }: { query: ReturnType<typeof useParseRuns>
   if (query.isError)
     return (
       <div className="mt-3 text-sm" role="alert">
-        Parsing history could not be loaded.{' '}
+        {apiErrorMessage(query.error, 'Parsing history could not be loaded.')}{' '}
         <Button variant="outline" size="sm" onClick={() => void query.refetch()}>
           Retry
         </Button>
@@ -103,7 +104,7 @@ export function ExtractionHistory({
   if (query.isError)
     return (
       <div className="mt-3 text-sm" role="alert">
-        Extraction history could not be loaded.{' '}
+        {apiErrorMessage(query.error, 'Extraction history could not be loaded.')}{' '}
         <Button variant="outline" size="sm" onClick={() => void query.refetch()}>
           Retry
         </Button>

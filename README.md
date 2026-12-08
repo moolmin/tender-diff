@@ -1,127 +1,120 @@
-# TenderDiff
+<p align="center">
+  <img src="docs/assets/logo.svg" alt="TenderDiff wordmark" width="200">
+</p>
 
-Evidence-first procurement change intelligence.
+<p align="center">
+  <strong>Evidence-first procurement change intelligence.</strong><br>
+  Track what changed. Understand why it matters. Trace every change back to its source.
+</p>
 
-TenderDiff aims to maintain an auditable view of a tender as original procurement documents and successive amendments evolve. It identifies meaningful changes, preserves source evidence, and surfaces actionable information without treating unsupported interpretations as authoritative facts.
+<p align="center">
+  <a href="https://moolmin.github.io/tender-diff/"><strong>Demo</strong></a> ·
+  <a href="#documentation">Documentation</a> ·
+  <a href="ROADMAP.md">Roadmap</a>
+</p>
 
-## Status
+## Overview
 
-Early development. The Phase 7 backend provides deterministic evidence verification, append-only human review decisions, baseline initialization, explicitly ordered amendment reconciliation (including later confirmation of an unknown amendment order), and authoritative state/history reconstruction. Effective review authorization supports explicit inline supersession. Deterministic change analysis classifies materiality and produces evidence-backed summaries and derived action items. Typed APIs support these workflows for trusted local use. They have no authentication or resource authorization; OCR is assessed but not executed; coverage remains unknown without an explicit processing selection; and no real-world accuracy claims have been established. The web app (Phase 8) provides a tender workspace over these APIs: tender management, document registration and processing, source PDF access, verification and evidence inspection, original review and baseline, amendment reconciliation, current state and revision history, changes and derived analysis, and a tender overview. Phase 9 adds an evaluation harness with Extraction Strategy and End-to-End Comparison modes, versioned run persistence with rescoring and export, a read-only evaluation API, and the Evaluations workspace. Both modes have completed synthetic functional validation with deterministic fake providers; real-world and live-model empirical evaluation remains pending (see the [evaluation guide](docs/evaluation.md)). See [Local document API](docs/document-api.md) for API behavior and the security boundary.
+Each amendment can change a tender's requirements, making the current version hard to piece together across PDFs.
 
-## Getting started
+TenderDiff reconstructs the current tender state, highlights meaningful changes, and links them to source evidence. It keeps LLM extraction separate from deterministic verification and explicit review.
 
-### Prerequisites
+<p align="center">
+  <a href="https://moolmin.github.io/tender-diff/"><img src="docs/assets/product-showcase.gif" alt="TenderDiff local workspace showing tender documents, review, current state, and changes" width="900"></a>
+</p>
 
-- Node.js 22.12+ and npm (Node 22 LTS recommended)
-- Python 3.12 (managed by uv if necessary)
-- [uv](https://docs.astral.sh/uv/)
-- GNU Make (optional; the app-level commands below can be used directly)
+The [read-only demo](https://moolmin.github.io/tender-diff/) replays recorded pipeline results from live-model extraction. Review decisions were scripted or AI-assisted, not human-validated. The backend is for trusted local use. See the [demo guide](docs/demo.md) for provenance, deployment details, and limitations.
 
-### Install dependencies
+## Features
 
-From the repository root, use `make bootstrap` for the initial setup if lockfiles are not present. This resolves dependencies and creates `apps/web/package-lock.json` and `apps/api/uv.lock`. Commit both lockfiles. After they are committed, use `make install` for reproducible installs.
+- **Structured Extraction:** Produce unverified, structured candidates from source PDFs.
+- **Evidence Verification:** Locate source passages and assess supported claims with deterministic rules.
+- **Amendment Reconciliation:** Apply accepted changes in confirmed order.
+- **Tender State & History:** Preserve current requirements and their revisions.
+- **Change Intelligence:** Show evidence-linked changes and derived actions.
+- **Reproducible Evaluation:** Score extraction strategies and end-to-end comparisons on versioned datasets.
 
-Equivalent commands for the initial setup:
+## Beyond Textual Diffs
 
-```sh
-(cd apps/web && npm install)
-(cd apps/api && uv sync)
+TenderDiff compares reconstructed tender states rather than raw PDF text. The Changes workspace shows meaningful changes with revision context and source evidence. Unaffected requirements remain in the current state.
+
+![Changes workspace showing revision context and applied requirement changes](docs/assets/changes.png)
+
+## How It Works
+
+```mermaid
+flowchart TD
+    A["Original PDF or amendment"] --> B["Ingest source PDF"]
+    B -->|Native PDF default| C["LLM extraction candidates"]
+    B --> P["Parse PDF for evidence"]
+    P -.->|Optional parsed input| C
+    P --> D["Deterministic evidence check"]
+    C --> D
+    D --> E["Semantic assessment"]
+    E --> F{"Explicit review"}
+    F -->|Eligible original accepted| G["Initialize baseline"]
+    F -->|Amendment accepted| H["Reconcile in confirmed order"]
+    F -->|Rejected, deferred, unresolved| U["Review outcomes + issues"]
+    G --> I["Authoritative state + revisions"]
+    I --> H
+    H --> I
+    H -->|Conflicts| U
+    I -->|Compare revisions| J["Changes, analysis + actions"]
 ```
 
-For subsequent checkouts, use `npm ci` and `uv sync --locked` in their respective directories. Update lockfiles deliberately when dependencies change.
+Source matching does not prove semantic correctness or authorize acceptance. An accepted original initializes the baseline before ordered amendments change it. Derived actions cannot change authoritative tender state.
 
-### Run locally
+## Evaluation
 
-Run the following commands in separate terminals, from the repository root:
-
-```sh
-make dev-api
-```
-
-```sh
-make dev-web
-```
-
-Without Make, run `uv run --locked uvicorn app.main:app --reload --host 127.0.0.1 --port 8000` from `apps/api` and `npm run dev` from `apps/web`.
-
-Open [http://localhost:5173](http://localhost:5173). The root route redirects to the Tenders workspace. The development server proxies `/api` requests to the local API.
-
-- Health: [http://127.0.0.1:8000/api/health](http://127.0.0.1:8000/api/health)
-- API docs: [http://127.0.0.1:8000/docs](http://127.0.0.1:8000/docs)
-
-The API exposes health checks by default; trusted-local document endpoints are disabled unless `DOCUMENT_API_ENABLED=true`. The default health endpoint does not require a database or model API key. To override the browser-facing API base URL or configure local PostgreSQL, copy `.env.example` to `.env` at the repository root. Variables prefixed with `VITE_` are public browser configuration; never place secrets in them. The local Vite proxy is not a production deployment configuration.
-
-#### Evaluations
-
-1. Start PostgreSQL with `make db-up`.
-2. Apply migrations with `make db-migrate`.
-3. Generate offline evaluation runs with the [evaluation guide](docs/evaluation.md).
-4. Open [http://localhost:5173/evaluations](http://localhost:5173/evaluations).
-
-### Synthetic lifecycle validation
-
-The dev-only lifecycle fixture creates fictional WM-2027 PDFs and can record setup-only extraction through the real extraction service using `FakeExtractionProvider` (deterministic; no LLM calls). From `apps/api`, with the local `.env` configured:
-
-```sh
-cd apps/api && set -a && . ../../.env && set +a && uv run --locked python scripts/lifecycle_fixture.py pdfs /tmp/wm-2027
-cd apps/api && set -a && . ../../.env && set +a && uv run --locked python scripts/lifecycle_fixture.py extract DOCUMENT_ID original
-```
-
-Replace `DOCUMENT_ID` with the registered source document UUID and use `original`, `amendment-1`, or `amendment-2` for the extraction key. Enable `DOCUMENT_API_ENABLED=true` to use the fixture with the UI. The supported walkthrough is: create a tender → register and parse the original → extract (setup command) → verify, decide, and establish the baseline → defer/supersede/apply amendment 1 with a category → apply amendment 2 → inspect Changes and Analysis. The fixture is not exposed through a product API.
-
-### PostgreSQL (local development)
-
-Copy `.env.example` to `.env`; its database credentials are for local development only. Start PostgreSQL with `make db-up`, check readiness with `make db-status`, and stop it with `make db-down`. PostgreSQL 18.7 uses the persistent `postgres_data` named volume. Stopping the service preserves data. `docker compose down -v` deletes the local volume and all database data.
-
-The API uses synchronous SQLAlchemy with Psycopg 3. Database settings use `DB_*` variables from `.env` or the process environment. Apply the reviewed procurement schema with `make db-migrate`. For PostgreSQL integration tests, first create the isolated test database with `make db-test-prepare`, then run `make db-test`; tests require `TEST_DATABASE_URL` and refuse databases other than `tenderdiff_test`. See [database infrastructure and migration guidance](docs/database.md) and the [procurement persistence model](docs/persistence.md).
-
-The extraction provider is optional and is not initialized during application startup. To explicitly call it, configure `OPENAI_API_KEY` and `LLM_MODEL` in the local `.env`; `.env.example` documents the supported settings. Its initial example is `gpt-6.1-terra`, a choice balancing document understanding and cost that remains subject to comparative evaluation; no procurement extraction accuracy advantage has been established. OpenAI documents Responses, image input, and Structured Outputs support for this model, and Responses PDF inputs provide document text and page images ([model capabilities](https://developers.openai.com/api/docs/models/gpt-6.1-terra), [file inputs](https://developers.openai.com/api/docs/guides/file-inputs), [Structured Outputs](https://developers.openai.com/api/docs/guides/structured-outputs)). Requests accept bounded inline PDF bytes or exact supplied text and require caller-provided instructions. Application byte limits do not guarantee that the encoded request or extracted PDF content fits the model context limit. The provider supplies no tools; document content remains untrusted input, and returned candidates are validated but unverified. Provider calls transmit document content to OpenAI; requests set `store=false`, but this does not guarantee zero retention. OpenAI's API data controls describe default abuse-monitoring retention and temporary response handling; see [OpenAI data controls](https://developers.openai.com/api/docs/guides/your-data). The SDK request timeout is not an end-to-end execution deadline; retries default to zero and can be bounded with `LLM_RETRY_LIMIT`. Offline tests use mocked SDK responses and never make provider calls. Earlier live runs used synthetic documents and are recorded in [the comparative evaluation](apps/api/evaluation/COMPARATIVE-RESULTS.md); they do not establish real-world superiority. Live provider requests are not part of routine checks, and real-world comparative validation remains incomplete.
-
-## Development
-
-| Command | Purpose |
+| Mode | Purpose |
 | --- | --- |
-| `make lint` | Lint both apps |
-| `make format` | Format both apps |
-| `make format-check` | Check formatting |
-| `make typecheck` | Type-check the web app |
-| `make test` | Run frontend (Vitest) and backend (pytest) tests |
-| `make db-up` / `make db-down` / `make db-status` | Start, stop, or inspect local PostgreSQL |
-| `make db-migrate` | Apply reviewed Alembic migrations |
-| `make db-test-prepare` / `make db-test` | Create the isolated local test database and run PostgreSQL integration tests |
-| `make build` | Build the web app |
-| `make check` | Run all validation checks |
+| **Extraction Strategy** | Compare native PDF and parsed-document extraction. |
+| **End-to-End Comparison** | Compare the evidence-first pipeline with an LLM-only baseline. |
 
-Make is a convenience layer. The native commands remain available in each app: `npm run lint`, `npm run format:check`, `npm run typecheck`, `npm test`, and `npm run build` in `apps/web`; `uv run --locked ruff check .`, `uv run --locked ruff format --check .`, and `uv run --locked pytest` in `apps/api`.
+Versioned runs use fingerprinted datasets, deterministic scoring, and case-level inspection. Synthetic runs with scripted fake providers validate the workflow, not model accuracy. Human-annotated real-world comparison remains incomplete. See the [Evaluation Guide](docs/evaluation.md) and [Comparative Results](apps/api/evaluation/COMPARATIVE-RESULTS.md).
 
-For phase planning and authorized milestone execution, use the [milestone development skill](.agents/skills/milestone-development/SKILL.md) with `ROADMAP.md` and the relevant plan in `docs/plans/`. Optional project-scoped planner, implementer, and reviewer role instructions live in `.codex/agents/`; the supervisor (agent session or human) owns validation, roadmap updates, and explicitly authorized Git checkpoints.
+## Tech Stack
 
-## Repository layout
+| Layer | Technologies | Rationale |
+| --- | --- | --- |
+| Frontend | <img src="https://cdn.jsdelivr.net/npm/devicon@2.17.0/icons/react/react-original.svg" alt="React logo" width="24" height="24"> <img src="https://cdn.jsdelivr.net/npm/devicon@2.17.0/icons/typescript/typescript-original.svg" alt="TypeScript logo" width="24" height="24"> <img src="https://cdn.jsdelivr.net/npm/devicon@2.17.0/icons/vitejs/vitejs-original.svg" alt="Vite logo" width="24" height="24"><br>React, TypeScript, Vite | Type-safe tender review and comparison interfaces. |
+| UI & State | <img src="https://cdn.jsdelivr.net/npm/devicon@2.17.0/icons/tailwindcss/tailwindcss-original.svg" alt="Tailwind CSS logo" width="24" height="24"><br>Tailwind CSS, shadcn/ui, TanStack Router and Query | Consistent UI primitives and server-state management. |
+| Backend | <img src="https://cdn.jsdelivr.net/npm/devicon@2.17.0/icons/python/python-original.svg" alt="Python logo" width="24" height="24"> <img src="https://cdn.jsdelivr.net/npm/devicon@2.17.0/icons/fastapi/fastapi-original.svg" alt="FastAPI logo" width="24" height="24"><br>Python, FastAPI, Pydantic | Validated domain models and typed API contracts. |
+| Persistence | <img src="https://cdn.jsdelivr.net/npm/devicon@2.17.0/icons/postgresql/postgresql-original.svg" alt="PostgreSQL logo" width="24" height="24"> <img src="https://cdn.jsdelivr.net/npm/devicon@2.17.0/icons/sqlalchemy/sqlalchemy-original.svg" alt="SQLAlchemy logo" width="24" height="24"><br>PostgreSQL, SQLAlchemy, Alembic | Transactional reconciliation and traceable evidence lineage. |
+| Document Intelligence | OpenAI, pdfplumber | Structured model extraction and deterministic PDF evidence access. |
+| Testing & Quality | <img src="https://cdn.jsdelivr.net/npm/devicon@2.17.0/icons/pytest/pytest-original.svg" alt="pytest logo" width="24" height="24"> <img src="https://cdn.jsdelivr.net/npm/devicon@2.17.0/icons/vitest/vitest-original.svg" alt="Vitest logo" width="24" height="24"> <img src="https://cdn.jsdelivr.net/npm/devicon@2.17.0/icons/githubactions/githubactions-original.svg" alt="GitHub Actions logo" width="24" height="24"><br>pytest, Vitest, GitHub Actions | Automated API and UI regression checks in CI. |
+| Infrastructure | <img src="https://cdn.jsdelivr.net/npm/devicon@2.17.0/icons/docker/docker-original.svg" alt="Docker logo" width="24" height="24"><br>Docker, uv, GitHub Pages | Local PostgreSQL, locked Python installs, and configured static demo hosting. |
 
-```text
-apps/
-  api/    FastAPI application and backend tests
-  web/    React and TypeScript application
+## Development Workflow
+
+The human maintainer sets scope and authorizes commits. In the Herdr workflow, Claude Opus supervises while separate Codex CLI sessions handle implementation and independent review. One writer owns each change, with validation and re-review after corrections.
+
+```mermaid
+flowchart TD
+    H["Human maintainer: scope + authorization"] --> S
+    subgraph Herdr
+        S["Claude Opus — Supervisor: plan + coordinate"] --> I["Codex CLI — Implementer: single writer"]
+        I --> V["Claude Opus — Supervisor: validate"]
+        V -->|Fail| I
+        V -->|Pass| R["Codex CLI — Independent Reviewer"]
+        R -->|Findings| I
+        R -->|Pass| F["Claude Opus — Supervisor: final gate + roadmap"]
+        F -->|Fail| I
+    end
+    F -->|Pass| A{"Maintainer authorizes commit?"}
+    H --> A
+    A -->|Yes| C["Atomic milestone commit"]
 ```
 
-Each app owns its manifest and lockfile. The root Makefile provides shared commands without coupling the package managers. Keep local procurement documents, secrets, and experimental output in the ignored `.local/` directory. Only publish fixtures with appropriate rights and no private information.
+Herdr, Claude Opus, and Codex are development tools, not runtime dependencies. See the [Agent Instructions](AGENTS.md), [Milestone Development Skill](.agents/skills/milestone-development/SKILL.md), and [Role Definitions](.codex/agents/).
 
-## Technology direction
+## Documentation
 
-The foundation uses React, TypeScript, Vite, TanStack Router, Tailwind CSS v4, shadcn/ui, FastAPI, Pydantic, and pytest. Document intelligence, evidence workflows, and evaluation continue to be introduced incrementally.
-
-### Document storage
-
-The ingestion service accepts PDF files only. It checks a case-insensitive `.pdf` filename, the `%PDF-` signature, and basic structural readability with pdfplumber. The default limits are 25 MiB (`MAX_FILE_SIZE_BYTES`) and 300 pages (`MAX_PDF_PAGES`). Empty, malformed, encrypted, or over-limit PDFs are rejected. Valid scanned or image-only PDFs are accepted. MIME type is advisory and does not prove the file format.
-
-Original bytes are stored unchanged under their SHA-256 digest in the local content-addressed store. `DOCUMENT_STORAGE_ROOT` selects its application-controlled root, which defaults to `~/.local/share/tenderdiff`; it must be outside the repository and not writable by untrusted users. Publication requires hard-link support on the root filesystem. Ingestion reuses a source document for the same tender and content hash when kind and amendment order agree; a different filename does not create a second logical document. Reusing the same bytes with conflicting metadata, or occupying an existing original/amendment-order slot with different bytes, is a conflict. Different tenders can refer to the same physical blob.
-
-The `app.parsing.parse_pdf` layer consumes a bounded stream, computes its own SHA-256, and parses those exact staged bytes without modifying the source PDF. Its canonical page text, source geometry, structured tables, and OCR requirement assessment are documented in [Page-level PDF parsing](docs/pdf-parsing.md). OCR requirement assessment does not run OCR. The parsing service stores deterministic, versioned artifacts and append-only terminal parse-run metadata in PostgreSQL. Trusted-local APIs expose ingestion, parsing, history, and verified artifact retrieval; see [Local document API](docs/document-api.md).
-
-The synchronous parsing service stores deterministic schema-versioned JSON artifacts in the same content-addressed local store and records append-only terminal execution metadata in PostgreSQL. The default serialized-artifact limit is 512 MiB, separate from the 25 MiB original-PDF limit. Back up the configured blob root together with PostgreSQL: parse-run rows reference artifacts by digest, while PostgreSQL does not contain the page text, character geometry, or table payloads. Restoring only one side can leave parse runs whose artifacts are missing or unreferenced blobs without run records.
-
-PDF structural validation does not establish malware safety, complete parseability, or semantic correctness. Complex or malicious PDFs may still consume substantial parser CPU or memory despite the file-size and page-count limits. The document API is trusted-local development functionality and is not authenticated or authorized by tender; before public exposure, add authentication, resource-level authorization, parser isolation, hard execution deadlines, deployment-level resource limits, and abuse controls. The filesystem and PostgreSQL do not share a transaction: a database failure or rollback can leave a valid, unreferenced blob, which is retained for safety. Abrupt termination can also leave staging files.
+- **Product and Setup:** [Product Specification](docs/product.md) · [Local Development](docs/local-development.md) · [Demo and Deployment](docs/demo.md)
+- **Document Pipeline:** [Document API](docs/document-api.md) · [PDF Parsing](docs/pdf-parsing.md) · [Evidence Verification](docs/evidence-verification.md)
+- **State and Evaluation:** [Domain Models](docs/domain-models.md) · [Persistence](docs/persistence.md) · [Database Infrastructure](docs/database.md) · [Evaluation](docs/evaluation.md)
+- **Project Process:** [Roadmap](ROADMAP.md) · [Agent Conventions](AGENTS.md)
 
 ## License
 
-[MIT](LICENSE)
+TenderDiff source code is [MIT licensed](LICENSE). Procurement documents and [Devicon technology icons](https://github.com/devicons/devicon/blob/master/LICENSE) retain their own rights. See [demo provenance](docs/demo.md#what-the-demo-contains) for unresolved redistribution concerns.

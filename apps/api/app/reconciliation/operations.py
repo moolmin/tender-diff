@@ -30,6 +30,7 @@ from app.domain.models import (
     SourceDocument,
     TenderState,
     TextValue,
+    UpdateAcceptedFact,
     UpdateRequirement,
 )
 from app.extraction.artifacts import canonical_artifact_bytes
@@ -90,6 +91,9 @@ class AmendmentReviewDecision(DomainModel):
     resolved_intent: Literal[OperationKind.ADD, OperationKind.UPDATE] | None = Field(
         default=None, exclude_if=lambda value: value is None
     )
+    # An explicitly selected accepted-fact row of the prior state for an update; never inferred
+    # from target hints. Omitted when unset so earlier decisions keep their serialized form.
+    selected_fact_id: UUID | None = Field(default=None, exclude_if=lambda value: value is None)
 
     @model_validator(mode="after")
     def valid_decision(self) -> "AmendmentReviewDecision":
@@ -116,8 +120,13 @@ class AmendmentReviewDecision(DomainModel):
             or self.metadata_approval is not None
             or self.supersedes_review_decision_ids
             or self.resolved_intent is not None
+            or self.selected_fact_id is not None
         ):
             raise ValueError("Only acceptance may select targets, names, intents, or metadata")
+        if self.selected_fact_id is not None and (
+            self.selected_target_id is not None or self.approved_addition_name is not None
+        ):
+            raise ValueError("A fact target cannot be combined with a requirement target or name")
         if self.supersedes_review_decision_ids != tuple(
             sorted(set(self.supersedes_review_decision_ids))
         ):
@@ -406,7 +415,35 @@ def resolve_amendment_operation(
         return outcome(OperationResolutionStatus.UNSUPPORTED, "operation_intent_unsupported")
     if name_matches and value_matches and not (name_matches & value_matches):
         return outcome(OperationResolutionStatus.UNRESOLVED_TARGET, "target_hints_conflict")
-    if intent == OperationKind.ADD:
+    if decision.selected_fact_id is not None:
+        # Fact targets come only from the explicit selection; the requirement target hints and
+        # candidate_target_ids above are reported unchanged and never select a fact.
+        if intent != OperationKind.UPDATE:
+            return outcome(
+                OperationResolutionStatus.UNRESOLVED_TARGET, "fact_target_requires_update"
+            )
+        if decision.metadata_approval is not None:
+            raise OperationResolutionError("metadata_not_applicable_to_fact")
+        facts = [
+            item for item in prior_state.accepted_facts if item.id == decision.selected_fact_id
+        ]
+        if len(facts) != 1:
+            return outcome(OperationResolutionStatus.UNRESOLVED_TARGET, "selected_fact_unavailable")
+        fact = facts[0]
+        if not isinstance(fact.value, TextValue):
+            return outcome(OperationResolutionStatus.UNSUPPORTED, "target_value_type_unsupported")
+        if proposal.previous_value is not None and fact.value.value != proposal.previous_value:
+            return outcome(OperationResolutionStatus.CONFLICT, "previous_value_mismatch")
+        operation = UpdateAcceptedFact(
+            id=_id("operation", str(decision.id), decision.proposal_sha256),
+            tender_id=decision.tender_id,
+            source_document_id=source.id,
+            evidence_ids=(evidence.id,),
+            kind=OperationKind.UPDATE,
+            target_fact_id=fact.id,
+            new_value=TextValue(value=new_value),
+        )
+    elif intent == OperationKind.ADD:
         if decision.selected_target_id is not None or not decision.approved_addition_name:
             return outcome(OperationResolutionStatus.UNRESOLVED_TARGET, "addition_name_required")
         requirement_id = _id("requirement", str(decision.id), decision.proposal_sha256)

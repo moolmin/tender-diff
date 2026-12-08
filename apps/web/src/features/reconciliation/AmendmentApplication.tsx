@@ -1,6 +1,6 @@
 import type { MouseEvent } from 'react';
 import { Link } from '@tanstack/react-router';
-import { Button } from '@/components/ui/button';
+import { DemoRestrictedButton } from '@/components/demo/DemoRestricted';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
 import type { State } from '@/features/review/types';
 import { isPreconditions } from './api';
@@ -56,9 +56,13 @@ export function AmendmentPreview({
       )}
       {preview.resolution.status === 'resolved' &&
         isPreconditions(preview.resolution.preconditions) && (
-          <Button id={`apply-amendment-${executionId}`} type="button" onClick={onApply}>
+          <DemoRestrictedButton
+            id={`apply-amendment-${executionId}`}
+            type="button"
+            onClick={onApply}
+          >
             Apply amendment
-          </Button>
+          </DemoRestrictedButton>
         )}
     </section>
   );
@@ -119,14 +123,14 @@ export function ApplicationOutcome({
         </Link>
       )}
       {outcomePending && storedBody && (
-        <Button
+        <DemoRestrictedButton
           type="button"
           variant="outline"
           disabled={applying}
           onClick={() => onResend(storedBody)}
         >
           Resend the identical request
-        </Button>
+        </DemoRestrictedButton>
       )}
     </>
   );
@@ -161,9 +165,9 @@ export function ApplyConfirmDialog({
           {preview?.decision.prior_state.version} (state{' '}
           <span className="font-mono break-all">{preview?.decision.prior_state.id}</span>).
         </DialogDescription>
-        <Button type="button" disabled={applying} onClick={onConfirm}>
+        <DemoRestrictedButton type="button" disabled={applying} onClick={onConfirm}>
           {applying ? 'Applying…' : 'Confirm apply'}
-        </Button>
+        </DemoRestrictedButton>
       </DialogContent>
     </Dialog>
   );

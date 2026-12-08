@@ -10,10 +10,19 @@ export class ApiError extends Error {
   }
 }
 
+export function apiErrorMessage(error: unknown, fallback: string): string {
+  return error instanceof ApiError && error.code === 'demo_snapshot_missing'
+    ? error.message
+    : fallback;
+}
+
 export async function apiFetchWithStatus<T>(
   path: string,
   init: RequestInit = {},
 ): Promise<{ status: number; data: T }> {
+  if (import.meta.env.VITE_APP_MODE === 'demo') {
+    return (await import('@/demo/replay')).replay<T>(path, init);
+  }
   let response: Response;
   try {
     response = await fetch(path, {

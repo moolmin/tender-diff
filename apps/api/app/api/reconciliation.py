@@ -301,7 +301,9 @@ class AppliedAmendmentItem(BaseModel):
     decision_id: UUID
     verification_execution_id: UUID
     operation_kind: Literal["add", "update", "remove"]
-    requirement_id: UUID
+    # Null for an accepted-fact update, which names the updated prior-state fact row instead.
+    requirement_id: UUID | None
+    accepted_fact_id: UUID | None = None
     change_id: UUID
     resulting_state: StateReference
     superseded_review_decision_ids: tuple[UUID, ...]
@@ -990,6 +992,7 @@ def create_reconciliation_router(settings, *, session_factory=None, storage=None
                             verification_execution_id=item.decision.verification_execution_id,
                             operation_kind=item.change.kind,
                             requirement_id=item.change.requirement_id,
+                            accepted_fact_id=item.change.accepted_fact_id,
                             change_id=item.change.id,
                             resulting_state=StateReference(
                                 id=item.state_id,

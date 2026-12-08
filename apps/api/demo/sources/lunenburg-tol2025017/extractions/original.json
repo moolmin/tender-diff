@@ -1,0 +1,594 @@
+{
+  "output": {
+    "document_kind": "original",
+    "metadata": [
+      {
+        "category": "tender_metadata",
+        "evidence": [
+          {
+            "page_number": 1,
+            "quote": "TOWN OF LUNENBURG",
+            "section_hint": "Cover",
+            "table_context": null
+          }
+        ],
+        "extracted_value": "TOWN OF LUNENBURG",
+        "issue": null,
+        "name": "Issuing organization",
+        "status": "extracted"
+      },
+      {
+        "category": "tender_metadata",
+        "evidence": [
+          {
+            "page_number": 1,
+            "quote": "RFP #TOL2025017",
+            "section_hint": "Cover",
+            "table_context": null
+          }
+        ],
+        "extracted_value": "TOL2025017",
+        "issue": null,
+        "name": "RFP number",
+        "status": "extracted"
+      },
+      {
+        "category": "tender_metadata",
+        "evidence": [
+          {
+            "page_number": 1,
+            "quote": "Tree Delivery and Planting",
+            "section_hint": "Cover",
+            "table_context": null
+          }
+        ],
+        "extracted_value": "Tree Delivery and Planting",
+        "issue": null,
+        "name": "Title",
+        "status": "extracted"
+      },
+      {
+        "category": "date",
+        "evidence": [
+          {
+            "page_number": 4,
+            "quote": "One (1) PDF copy of your proposal must be received by email prior to 2:00:00 p.m. local time, October 1st 2025.",
+            "section_hint": "1.6 Opening",
+            "table_context": null
+          }
+        ],
+        "extracted_value": "2:00:00 p.m. local time, October 1st 2025",
+        "issue": null,
+        "name": "Proposal closing date and time",
+        "status": "extracted"
+      },
+      {
+        "category": "date",
+        "evidence": [
+          {
+            "page_number": 4,
+            "quote": "Deadline for all inquiries is September 25, 2023 at 4:30pm.",
+            "section_hint": "1.5 Municipal Contact for RFP",
+            "table_context": null
+          }
+        ],
+        "extracted_value": "September 25, 2023 at 4:30pm",
+        "issue": null,
+        "name": "Inquiry deadline",
+        "status": "extracted"
+      },
+      {
+        "category": "tender_metadata",
+        "evidence": [
+          {
+            "page_number": 4,
+            "quote": "Curtis Bell",
+            "section_hint": "1.5 Municipal Contact for RFP; name",
+            "table_context": null
+          },
+          {
+            "page_number": 4,
+            "quote": "Procurement Coordinator",
+            "section_hint": "1.5 Municipal Contact for RFP; title",
+            "table_context": null
+          },
+          {
+            "page_number": 4,
+            "quote": "purchasing@townoflunenburg.ca",
+            "section_hint": "1.5 Municipal Contact for RFP; email address",
+            "table_context": null
+          }
+        ],
+        "extracted_value": "Curtis Bell, Procurement Coordinator; purchasing@townoflunenburg.ca",
+        "issue": null,
+        "name": "Municipal contact",
+        "status": "extracted"
+      },
+      {
+        "category": "date",
+        "evidence": [
+          {
+            "page_number": 7,
+            "quote": "The Town has selected sites for 23 trees to be planted the fall of 2025.",
+            "section_hint": "2.1 Background and Overview",
+            "table_context": null
+          }
+        ],
+        "extracted_value": "the fall of 2025",
+        "issue": null,
+        "name": "Planting period",
+        "status": "extracted"
+      }
+    ],
+    "requirements": [
+      {
+        "category": "mandatory_requirement",
+        "evidence": [
+          {
+            "page_number": 8,
+            "quote": "The successful proponent will supply, deliver, and plant the following to the Town:",
+            "section_hint": "2.2 Scope of Work",
+            "table_context": null
+          },
+          {
+            "page_number": 8,
+            "quote": null,
+            "section_hint": "2.2 Scope of Work",
+            "table_context": "Tree Name and Count table, all ten rows. Names and counts are in separate cells."
+          }
+        ],
+        "extracted_value": "Supply, deliver, and plant: Red Maple (Acer Rubrum), 2; Magnolia Single Stem(Judy Zuk), 2; Kwanzen Cherry (Prunus Serutata), 2; Crabapple (Malus spp), 3; Pin Oak (Quercus Palustris), 1; Japanese Maple (Bloodgood), 2; Spruce (Picea), 1; White Dogwood (Cornus Florida Std), 2; Pink Dogwood (Cornus Florida f. Rubra), 3; Sugar Maple (Acer Saccharum), 5.",
+        "issue": null,
+        "name": "Scope of work and tree quantities",
+        "status": "extracted"
+      },
+      {
+        "category": "other_requirement",
+        "evidence": [
+          {
+            "page_number": 8,
+            "quote": "The locations of the approximate tree locations will be provided to the successful proponent. Prior to planting, Public Works staff will paint the exact locations.",
+            "section_hint": "2.2 Scope of Work",
+            "table_context": null
+          }
+        ],
+        "extracted_value": "The locations of the approximate tree locations will be provided to the successful proponent. Prior to planting, Public Works staff will paint the exact locations.",
+        "issue": null,
+        "name": "Tree locations",
+        "status": "extracted"
+      },
+      {
+        "category": "submission_instruction",
+        "evidence": [
+          {
+            "page_number": 3,
+            "quote": "Proponents must submit one (1) PDF copy via email to purchasing@townoflunenburg.ca or on a USB drive.",
+            "section_hint": "1.2 Proposal Submissions",
+            "table_context": null
+          },
+          {
+            "page_number": 4,
+            "quote": "One (1) PDF copy of your proposal must be received by email prior to 2:00:00 p.m. local time, October 1st 2025.",
+            "section_hint": "1.6 Opening",
+            "table_context": null
+          }
+        ],
+        "extracted_value": null,
+        "issue": "Section 1.2 permits email or a USB drive, while section 1.6 requires receipt by email.",
+        "name": "Submission method",
+        "status": "conflicting"
+      },
+      {
+        "category": "submission_instruction",
+        "evidence": [
+          {
+            "page_number": 3,
+            "quote": "The proposal is to be submitted, clearly marked with “Tree Delivery and Planting RFP” and proposal document number TOL2025017, to Curtis Bell, Procurement Officer at 119 Cumberland Street, Lunenburg, NS, B0J 2C0 before the closing time on the closing date (Closing Time).",
+            "section_hint": "1.2 Proposal Submissions",
+            "table_context": null
+          }
+        ],
+        "extracted_value": "Clearly marked with “Tree Delivery and Planting RFP” and proposal document number TOL2025017, to Curtis Bell, Procurement Officer at 119 Cumberland Street, Lunenburg, NS, B0J 2C0.",
+        "issue": null,
+        "name": "Proposal identification and addressee",
+        "status": "extracted"
+      },
+      {
+        "category": "submission_instruction",
+        "evidence": [
+          {
+            "page_number": 3,
+            "quote": "Erasure, overwriting or strike-outs must be initialed by the person signing on behalf of the Proponent.",
+            "section_hint": "1.2 Proposal Submissions",
+            "table_context": null
+          }
+        ],
+        "extracted_value": "Erasure, overwriting or strike-outs must be initialed by the person signing on behalf of the Proponent.",
+        "issue": null,
+        "name": "Initial alterations",
+        "status": "extracted"
+      },
+      {
+        "category": "submission_instruction",
+        "evidence": [
+          {
+            "page_number": 4,
+            "quote": "Proposals will be signed by an official authorized to bind the document. Proponents will provide the name(s), title(s), address, and telephone number of the individual(s) to be contacted during the evaluation process.",
+            "section_hint": "1.6 Opening",
+            "table_context": null
+          }
+        ],
+        "extracted_value": "Proposals will be signed by an official authorized to bind the document. Proponents will provide the name(s), title(s), address, and telephone number of the individual(s) to be contacted during the evaluation process.",
+        "issue": null,
+        "name": "Authorized signature and evaluation contact",
+        "status": "extracted"
+      },
+      {
+        "category": "submission_document",
+        "evidence": [
+          {
+            "page_number": 6,
+            "quote": "The attached Proposal Form (3.0) must be completed and submitted with all proposals for consideration.",
+            "section_hint": "1.11 Proposal Form",
+            "table_context": null
+          }
+        ],
+        "extracted_value": "The attached Proposal Form (3.0) must be completed and submitted with all proposals for consideration.",
+        "issue": null,
+        "name": "Proposal form",
+        "status": "extracted"
+      },
+      {
+        "category": "submission_document",
+        "evidence": [
+          {
+            "page_number": 8,
+            "quote": "The proponent shall provide a list of the trees that they are sourcing, with both English and Latin names.",
+            "section_hint": "2.3 Deliverables",
+            "table_context": null
+          }
+        ],
+        "extracted_value": "The proponent shall provide a list of the trees that they are sourcing, with both English and Latin names.",
+        "issue": null,
+        "name": "Tree sourcing list",
+        "status": "extracted"
+      },
+      {
+        "category": "submission_document",
+        "evidence": [
+          {
+            "page_number": 8,
+            "quote": "Shipping time/estimated delivery date.",
+            "section_hint": "2.3 Deliverables",
+            "table_context": null
+          }
+        ],
+        "extracted_value": "Shipping time/estimated delivery date.",
+        "issue": null,
+        "name": "Shipping and delivery information",
+        "status": "extracted"
+      },
+      {
+        "category": "submission_document",
+        "evidence": [
+          {
+            "page_number": 8,
+            "quote": "The start date and end date of the planting of trees needs to be clearly specified as a commitment by the proponent.",
+            "section_hint": "2.3 Deliverables",
+            "table_context": null
+          }
+        ],
+        "extracted_value": "The start date and end date of the planting of trees needs to be clearly specified as a commitment by the proponent.",
+        "issue": null,
+        "name": "Planting schedule commitment",
+        "status": "extracted"
+      },
+      {
+        "category": "submission_document",
+        "evidence": [
+          {
+            "page_number": 8,
+            "quote": "Provide a typical tree planting detail.",
+            "section_hint": "2.3 Deliverables",
+            "table_context": null
+          }
+        ],
+        "extracted_value": "Provide a typical tree planting detail.",
+        "issue": null,
+        "name": "Tree planting detail",
+        "status": "extracted"
+      },
+      {
+        "category": "financial_requirement",
+        "evidence": [
+          {
+            "page_number": 8,
+            "quote": "Proponents shall provide, where applicable, hourly rates for additional work if requested.",
+            "section_hint": "2.3 Deliverables",
+            "table_context": null
+          }
+        ],
+        "extracted_value": "Proponents shall provide, where applicable, hourly rates for additional work if requested.",
+        "issue": null,
+        "name": "Additional work rates",
+        "status": "extracted"
+      },
+      {
+        "category": "submission_document",
+        "evidence": [
+          {
+            "page_number": 9,
+            "quote": "Two relevant work references and contact phone numbers.",
+            "section_hint": "3.0 Proposal Form; additional information",
+            "table_context": null
+          }
+        ],
+        "extracted_value": "Two relevant work references and contact phone numbers.",
+        "issue": null,
+        "name": "References",
+        "status": "extracted"
+      },
+      {
+        "category": "submission_document",
+        "evidence": [
+          {
+            "page_number": 9,
+            "quote": "Proof of current WCB coverage.",
+            "section_hint": "3.0 Proposal Form; additional information",
+            "table_context": null
+          }
+        ],
+        "extracted_value": "Proof of current WCB coverage.",
+        "issue": null,
+        "name": "Proof of WCB coverage",
+        "status": "extracted"
+      },
+      {
+        "category": "eligibility",
+        "evidence": [
+          {
+            "page_number": 7,
+            "quote": "The successful Proponent must be registered and remain in good standing with NS WCB throughout the term of a contract issued pursuant to this RFP.",
+            "section_hint": "1.15 Nova Scotia Worker’s Compensation",
+            "table_context": null
+          }
+        ],
+        "extracted_value": "The successful Proponent must be registered and remain in good standing with NS WCB throughout the term of a contract issued pursuant to this RFP.",
+        "issue": null,
+        "name": "Nova Scotia workers' compensation",
+        "status": "extracted"
+      },
+      {
+        "category": "insurance_requirement",
+        "evidence": [
+          {
+            "page_number": 6,
+            "quote": "Professional Liability insurance covering the work and services described in this Agreement for an amount not less than $2.0 Million per occurrence.",
+            "section_hint": "1.13 Insurance Requirements",
+            "table_context": null
+          }
+        ],
+        "extracted_value": "Professional Liability insurance covering the work and services described in this Agreement for an amount not less than $2.0 Million per occurrence.",
+        "issue": null,
+        "name": "Professional liability insurance",
+        "status": "extracted"
+      },
+      {
+        "category": "insurance_requirement",
+        "evidence": [
+          {
+            "page_number": 6,
+            "quote": "Comprehensive General Liability insurance for an amount not less than $2.0 Million per occurrence.",
+            "section_hint": "1.13 Insurance Requirements",
+            "table_context": null
+          },
+          {
+            "page_number": 9,
+            "quote": "Certificate of Insurance for $2.0 million General Commercial Liability Insurance.",
+            "section_hint": "3.0 Proposal Form; additional information",
+            "table_context": null
+          }
+        ],
+        "extracted_value": "Comprehensive General Liability insurance for an amount not less than $2.0 Million per occurrence. The proposal form also requests a Certificate of Insurance for $2.0 million General Commercial Liability Insurance.",
+        "issue": null,
+        "name": "General liability insurance",
+        "status": "extracted"
+      },
+      {
+        "category": "insurance_requirement",
+        "evidence": [
+          {
+            "page_number": 6,
+            "quote": "Automobile Liability insurance for an amount not less than $2.0 Million covering all vehicles used in any manner in connection with the performance of the work described in this RFP.",
+            "section_hint": "1.13 Insurance Requirements",
+            "table_context": null
+          }
+        ],
+        "extracted_value": "Automobile Liability insurance for an amount not less than $2.0 Million covering all vehicles used in any manner in connection with the performance of the work described in this RFP.",
+        "issue": null,
+        "name": "Automobile liability insurance",
+        "status": "extracted"
+      },
+      {
+        "category": "insurance_requirement",
+        "evidence": [
+          {
+            "page_number": 6,
+            "quote": "The successful Proponent shall at its own expense obtain and maintain until the completion of the contract and provide the Town with a Certificate of Insurance providing proof of:",
+            "section_hint": "1.13 Insurance Requirements",
+            "table_context": null
+          }
+        ],
+        "extracted_value": "The successful Proponent shall at its own expense obtain and maintain until the completion of the contract and provide the Town with a Certificate of Insurance providing proof of the specified insurance.",
+        "issue": null,
+        "name": "Insurance maintenance and certificate",
+        "status": "extracted"
+      },
+      {
+        "category": "financial_requirement",
+        "evidence": [
+          {
+            "page_number": 9,
+            "quote": "Do not include HST in the Amount of Proposal. All of the below pricing is to be in Canadian Dollars.",
+            "section_hint": "3.0 Proposal Form",
+            "table_context": null
+          }
+        ],
+        "extracted_value": "Do not include HST in the Amount of Proposal. All of the below pricing is to be in Canadian Dollars.",
+        "issue": null,
+        "name": "Pricing and tax",
+        "status": "extracted"
+      },
+      {
+        "category": "financial_requirement",
+        "evidence": [
+          {
+            "page_number": 3,
+            "quote": "Proposal prices must remain open and available for acceptance by the Town for 60 days after the Closing Time.",
+            "section_hint": "1.2 Proposal Submissions",
+            "table_context": null
+          },
+          {
+            "page_number": 3,
+            "quote": "The Proponent hereby acknowledges that offers contained within your response to this RFP shall remain open for acceptance by the Town of Lunenburg for a period of not less than ninety (90) days from the Closing Time specified in Section 1.6.",
+            "section_hint": "1.3 Irrevocable Offer",
+            "table_context": null
+          },
+          {
+            "page_number": 5,
+            "quote": "Proposal prices must remain open and available for acceptance by the Town for 60 days after the Closing Time.",
+            "section_hint": "1.8 Modification and Withdrawal of Proposals",
+            "table_context": null
+          }
+        ],
+        "extracted_value": null,
+        "issue": "The document specifies 60 days for proposal prices and at least 90 days for offers; it does not explain how these periods interact.",
+        "name": "Offer and price validity",
+        "status": "ambiguous"
+      },
+      {
+        "category": "submission_instruction",
+        "evidence": [
+          {
+            "page_number": 5,
+            "quote": "Please indicate any requirements not met in your proposal with a brief description and reasons therefor.",
+            "section_hint": "1.7 Selection Process",
+            "table_context": null
+          }
+        ],
+        "extracted_value": "Please indicate any requirements not met in your proposal with a brief description and reasons therefor.",
+        "issue": null,
+        "name": "Unmet requirements",
+        "status": "extracted"
+      },
+      {
+        "category": "evaluation_criterion",
+        "evidence": [
+          {
+            "page_number": 5,
+            "quote": "each response to this RFP will be evaluated by the Town to determine the degree to which it responds to the requirements as set out herein.",
+            "section_hint": "1.7 Selection Process; Evaluation Criteria",
+            "table_context": null
+          },
+          {
+            "page_number": 5,
+            "quote": "Because this is an RFP other factors in addition to price will be considered when submissions are evaluated.",
+            "section_hint": "1.7 Selection Process; Evaluation Criteria",
+            "table_context": null
+          },
+          {
+            "page_number": 4,
+            "quote": "the Town will not necessarily accept the lowest price or any proposal.",
+            "section_hint": "1.7 Selection Process",
+            "table_context": null
+          }
+        ],
+        "extracted_value": "Each response will be evaluated to determine the degree to which it responds to the requirements; factors in addition to price will be considered. The Town will not necessarily accept the lowest price or any proposal.",
+        "issue": null,
+        "name": "Evaluation approach",
+        "status": "extracted"
+      },
+      {
+        "category": "mandatory_requirement",
+        "evidence": [
+          {
+            "page_number": 7,
+            "quote": "The Proponent warrants that no conflict of interest exists with any Town staff, Council or Committee member regarding their RFP submission or with the Town’s evaluation process.",
+            "section_hint": "1.14 Conflict of Interest",
+            "table_context": null
+          }
+        ],
+        "extracted_value": "The Proponent warrants that no conflict of interest exists with any Town staff, Council or Committee member regarding their RFP submission or with the Town’s evaluation process.",
+        "issue": null,
+        "name": "Conflict of interest",
+        "status": "extracted"
+      },
+      {
+        "category": "mandatory_requirement",
+        "evidence": [
+          {
+            "page_number": 7,
+            "quote": "The successful Proponent shall ensure full observance of the NS Human Rights Act in all dealings related to this project.",
+            "section_hint": "1.16 Human Rights Act",
+            "table_context": null
+          }
+        ],
+        "extracted_value": "The successful Proponent shall ensure full observance of the NS Human Rights Act in all dealings related to this project.",
+        "issue": null,
+        "name": "Human Rights Act",
+        "status": "extracted"
+      },
+      {
+        "category": "submission_instruction",
+        "evidence": [
+          {
+            "page_number": 4,
+            "quote": "If a Proponent discovers any inconsistency, discrepancy, ambiguity, error, or omission in this Request for Proposal, they must notify the Town of Lunenburg immediately in writing.",
+            "section_hint": "1.5 Municipal Contact for RFP",
+            "table_context": null
+          },
+          {
+            "page_number": 4,
+            "quote": "Please check the Town website townoflunenburg.ca/purchasing.html to determine if any addendums have been issued prior to the submission deadline.",
+            "section_hint": "1.5 Municipal Contact for RFP",
+            "table_context": null
+          }
+        ],
+        "extracted_value": "Notify the Town immediately in writing of any inconsistency, discrepancy, ambiguity, error, or omission in the RFP. Check townoflunenburg.ca/purchasing.html for addendums before the submission deadline.",
+        "issue": null,
+        "name": "Addenda check and discrepancies",
+        "status": "extracted"
+      },
+      {
+        "category": "bonding_requirement",
+        "evidence": [],
+        "extracted_value": null,
+        "issue": null,
+        "name": "Bonding requirement",
+        "status": "not_found"
+      }
+    ]
+  },
+  "prompt_version": "procurement-extraction-v4",
+  "provider_metadata": {
+    "actual_model": "gpt-6.1-terra",
+    "cached_input_tokens": 1377,
+    "duration_seconds": 64.79070912499446,
+    "input_size_bytes": 302100,
+    "input_tokens": 8219,
+    "max_input_size_bytes": 26214400,
+    "max_output_tokens": 16384,
+    "outcome": "completed",
+    "output_tokens": 5412,
+    "provider": "openai",
+    "reasoning_tokens": 252,
+    "request_id": null,
+    "request_timeout_seconds": 120.0,
+    "requested_model": "gpt-6.1-terra",
+    "response_id": null,
+    "retry_limit": 0,
+    "total_tokens": 13631
+  },
+  "recorded_at": "2026-12-07T13:56:01.591804+00:00",
+  "source_sha256": "feb997e982d9fe43411c97e894f00f3ecde3be66c3452579b05bff5f438d2b37"
+}
