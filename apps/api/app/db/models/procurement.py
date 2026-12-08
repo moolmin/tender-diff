@@ -539,6 +539,14 @@ class AmendmentOperationRecord(Base):
             "kind",
             name="uq_amendment_operations_change_reference",
         ),
+        UniqueConstraint(
+            "id",
+            "tender_id",
+            "source_document_id",
+            "accepted_fact_id",
+            "kind",
+            name="uq_amendment_operations_fact_change_reference",
+        ),
         ForeignKeyConstraint(
             ["source_document_id", "tender_id"],
             ["source_documents.id", "source_documents.tender_id"],
@@ -549,6 +557,10 @@ class AmendmentOperationRecord(Base):
         ),
         CheckConstraint("kind IN ('add', 'update', 'remove')", name="kind_valid"),
         CheckConstraint("kind <> 'add' OR requirement_id IS NOT NULL", name="add_has_requirement"),
+        CheckConstraint(
+            "accepted_fact_id IS NULL OR (kind = 'update' AND requirement_id IS NULL)",
+            name="fact_target_is_update",
+        ),
         CheckConstraint(
             "(kind = 'add' AND proposed_name IS NOT NULL AND proposed_value IS NOT NULL) OR "
             "(kind = 'update' AND proposed_name IS NULL AND proposed_value IS NOT NULL) OR "
@@ -575,10 +587,15 @@ class AmendmentOperationRecord(Base):
     source_document_id: Mapped[UUID] = mapped_column(Uuid, nullable=False)
     kind: Mapped[str] = mapped_column(String(16), nullable=False)
     requirement_id: Mapped[UUID | None] = mapped_column(Uuid)
+    # The prior-state accepted fact row an update targets; facts have no stable identity table.
+    accepted_fact_id: Mapped[UUID | None] = mapped_column(Uuid)
     proposed_name: Mapped[str | None] = mapped_column(Text)
     proposed_value: Mapped[dict[str, Any] | None] = mapped_column(JSONB(none_as_null=True))
 
-    changes: Mapped[list["ChangeRecordORM"]] = relationship(back_populates="operation")
+    changes: Mapped[list["ChangeRecordORM"]] = relationship(
+        back_populates="operation",
+        primaryjoin="AmendmentOperationRecord.id == foreign(ChangeRecordORM.operation_id)",
+    )
     review_issues: Mapped[list["ReviewIssueRecord"]] = relationship(back_populates="operation")
 
 
@@ -619,6 +636,24 @@ class ChangeRecordORM(Base):
                 "amendment_operations.kind",
             ],
         ),
+        # MATCH SIMPLE skips a composite key containing NULL; the exactly-one-target check keeps
+        # one of the two operation bindings fully populated and therefore enforced.
+        ForeignKeyConstraint(
+            ["operation_id", "tender_id", "source_document_id", "accepted_fact_id", "kind"],
+            [
+                "amendment_operations.id",
+                "amendment_operations.tender_id",
+                "amendment_operations.source_document_id",
+                "amendment_operations.accepted_fact_id",
+                "amendment_operations.kind",
+            ],
+            name="fk_change_records_fact_operation",
+        ),
+        ForeignKeyConstraint(
+            ["accepted_fact_id", "from_state_id", "tender_id"],
+            ["accepted_facts.id", "accepted_facts.state_id", "accepted_facts.tender_id"],
+            name="fk_change_records_from_state_fact",
+        ),
         ForeignKeyConstraint(
             ["source_document_id", "tender_id"],
             ["source_documents.id", "source_documents.tender_id"],
@@ -642,26 +677,37 @@ class ChangeRecordORM(Base):
         ),
         CheckConstraint("from_state_id <> to_state_id", name="states_distinct"),
         CheckConstraint(
+            "(requirement_id IS NULL) <> (accepted_fact_id IS NULL)", name="one_target"
+        ),
+        CheckConstraint(
+            "accepted_fact_id IS NULL OR kind = 'update'", name="fact_target_is_update"
+        ),
+        CheckConstraint(
             f"(previous_value IS NULL OR ({_value_check('previous_value')})) AND "
             f"(new_value IS NULL OR ({_value_check('new_value')}))",
             name="values_valid",
         ),
         Index("ix_change_records_tender_id_source_document_id", "tender_id", "source_document_id"),
         Index("ix_change_records_tender_id_requirement_id", "tender_id", "requirement_id"),
+        Index("ix_change_records_tender_id_accepted_fact_id", "tender_id", "accepted_fact_id"),
     )
 
     id: Mapped[UUID] = mapped_column(Uuid, primary_key=True)
     tender_id: Mapped[UUID] = mapped_column(Uuid, nullable=False)
     source_document_id: Mapped[UUID] = mapped_column(Uuid, nullable=False)
     operation_id: Mapped[UUID] = mapped_column(Uuid, nullable=False)
-    requirement_id: Mapped[UUID] = mapped_column(Uuid, nullable=False)
+    requirement_id: Mapped[UUID | None] = mapped_column(Uuid)
+    accepted_fact_id: Mapped[UUID | None] = mapped_column(Uuid)
     kind: Mapped[str] = mapped_column(String(16), nullable=False)
     previous_value: Mapped[dict[str, Any] | None] = mapped_column(JSONB(none_as_null=True))
     new_value: Mapped[dict[str, Any] | None] = mapped_column(JSONB(none_as_null=True))
     from_state_id: Mapped[UUID] = mapped_column(Uuid, nullable=False)
     to_state_id: Mapped[UUID] = mapped_column(Uuid, nullable=False)
 
-    operation: Mapped[AmendmentOperationRecord] = relationship(back_populates="changes")
+    operation: Mapped[AmendmentOperationRecord] = relationship(
+        back_populates="changes",
+        primaryjoin="AmendmentOperationRecord.id == foreign(ChangeRecordORM.operation_id)",
+    )
 
 
 class AmendmentAcceptanceRecord(Base):

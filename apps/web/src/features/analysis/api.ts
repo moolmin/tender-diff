@@ -4,6 +4,11 @@ import type { Analysis } from './types';
 
 export const analysisKeys = { prefix: (t: string) => ['tenders', t, 'analysis'] as const };
 const strings = (x: unknown) => Array.isArray(x) && x.every((item) => typeof item === 'string');
+// A change concerns exactly one stable requirement or one accepted-fact lineage.
+const subject = (x: Record<string, unknown>) =>
+  typeof x.requirement_id === 'string'
+    ? x.fact_lineage_id === undefined
+    : x.requirement_id === null && typeof x.fact_lineage_id === 'string';
 const coverage = (x: unknown) =>
   obj(x) && ['complete', 'incomplete', 'unknown'].includes(String(x.status)) && strings(x.reasons);
 const event = (x: unknown) =>
@@ -12,11 +17,11 @@ const event = (x: unknown) =>
     'change_id',
     'operation_id',
     'source_document_id',
-    'requirement_id',
     'from_state_id',
     'to_state_id',
     'revision_id',
   ].every((k) => typeof x[k] === 'string') &&
+  subject(x) &&
   ['add', 'update', 'remove'].includes(String(x.operation)) &&
   (x.previous_revision_id === null || typeof x.previous_revision_id === 'string') &&
   strings(x.evidence_ids) &&
@@ -27,7 +32,6 @@ const finding = (x: unknown) =>
     'finding_id',
     'operation_id',
     'source_document_id',
-    'requirement_id',
     'from_state_id',
     'to_state_id',
     'application_status',
@@ -36,6 +40,7 @@ const finding = (x: unknown) =>
     'materiality',
     'materiality_reason',
   ].every((k) => typeof x[k] === 'string') &&
+  subject(x) &&
   ['add', 'update', 'remove'].includes(String(x.operation)) &&
   ['applied', 'proposed', 'rejected', 'unknown'].includes(String(x.application_status)) &&
   ['same', 'different', 'undetermined', 'not_applicable'].includes(String(x.semantic_status)) &&

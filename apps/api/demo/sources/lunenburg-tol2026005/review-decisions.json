@@ -1,0 +1,27 @@
+{
+  "amendment-1": {
+    "0": {"decision": "accept", "resolved_intent": "add", "rationale": "Scripted demo decision (not a human review): classified as an addition because the RFP did not state the existing sign dimensions."}
+  },
+  "amendment-2": {
+    "0": {"decision": "defer", "rationale": "Scripted demo decision (not a human review): left deferred; the answer describes existing mounting hardware from photos and does not state a requirement."},
+    "1": {"decision": "defer", "rationale": "Scripted demo decision (not a human review): left deferred; electronic-only submission may update the existing submission instructions or only clarify them, which is genuinely ambiguous."},
+    "2": {"decision": "accept", "resolved_intent": "add", "rationale": "Scripted demo decision (not a human review): classified as an addition because it commits the Town to provide existing files after award."}
+  },
+  "amendment-3": {
+    "0": {"decision": "accept", "approve_category": true, "rationale": "Scripted demo decision (not a human review): accepted the new panel dimensions and thickness and approved the proposed category."},
+    "1": {"decision": "accept", "approve_category": true, "rationale": "Scripted demo decision (not a human review): accepted the new hole pattern and edge clearance and approved the proposed category."},
+    "2": {"decision": "defer", "rationale": "Scripted demo decision (not a human review): left deferred; the edge finish is to be determined by the successful applicant, so no requirement value is stated."},
+    "3": {"decision": "defer", "rationale": "Scripted demo decision (not a human review): left deferred; the material specifications are to be determined by the successful applicant, so no requirement value is stated."},
+    "4": {"decision": "defer", "rationale": "Scripted demo decision (not a human review): left deferred; the UV protection system is to be determined by the successful applicant, so no requirement value is stated."},
+    "5": {"decision": "accept", "rationale": "Scripted demo decision (not a human review): accepted the statement that no heritage or UNESCO restrictions apply to fabrication."},
+    "6": {"decision": "accept", "rationale": "Scripted demo decision (not a human review): accepted the expected final design issuance; the Phase 2 date remains to be determined as stated."},
+    "7": {"decision": "defer", "rationale": "Scripted demo decision (not a human review): left deferred; warranty terms are to be determined by the successful applicant, so no requirement value is stated."}
+  },
+  "amendment-4": {
+    "0": {"decision": "accept", "resolved_intent": "update", "target": "Insurance coverage and certificate", "rationale": "Scripted demo decision (not a human review): classified as an update because the answer replaces the proposal-form request to attach certificates of insurance; the update replaces the whole requirement value, so the coverage amounts are no longer listed in the current state."},
+    "1": {"decision": "defer", "rationale": "Scripted demo decision (not a human review): left deferred; the answer says the artwork supply date is unknown and does not state a requirement value."},
+    "2": {"decision": "accept", "rationale": "Scripted demo decision (not a human review): accepted the project timeline instruction to give an expected duration from receipt of artwork."},
+    "3": {"decision": "defer", "rationale": "Scripted demo decision (not a human review): left deferred; the answer describes how mounting information will be shared and does not clearly change a requirement."},
+    "4": {"decision": "accept", "approve_category": true, "rationale": "Scripted demo decision (not a human review): accepted the new requirement for proofs and approved the proposed category."}
+  }
+}

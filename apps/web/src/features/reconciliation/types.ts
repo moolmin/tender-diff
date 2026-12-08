@@ -35,7 +35,9 @@ export type AmendmentApplication = {
         decision_id: string;
         verification_execution_id: string;
         operation_kind: 'add' | 'update' | 'remove';
-        requirement_id: string;
+        /** Null for an accepted-fact update, which names the updated prior-state fact row. */
+        requirement_id: string | null;
+        accepted_fact_id?: string | null;
         change_id: string;
         resulting_state: StateReference;
         superseded_review_decision_ids: string[];

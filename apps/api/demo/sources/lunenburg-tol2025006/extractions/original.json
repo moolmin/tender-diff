@@ -1,0 +1,808 @@
+{
+  "output": {
+    "document_kind": "original",
+    "metadata": [
+      {
+        "category": "tender_metadata",
+        "evidence": [
+          {
+            "page_number": 1,
+            "quote": "TOWN OF LUNENBURG",
+            "section_hint": "Cover",
+            "table_context": null
+          }
+        ],
+        "extracted_value": "Town of Lunenburg",
+        "issue": null,
+        "name": "Procuring entity",
+        "status": "extracted"
+      },
+      {
+        "category": "tender_metadata",
+        "evidence": [
+          {
+            "page_number": 1,
+            "quote": "RFP #TOL2025006",
+            "section_hint": "Cover",
+            "table_context": null
+          }
+        ],
+        "extracted_value": "TOL2025006",
+        "issue": null,
+        "name": "RFP number",
+        "status": "extracted"
+      },
+      {
+        "category": "tender_metadata",
+        "evidence": [
+          {
+            "page_number": 1,
+            "quote": "SALT AND PLOW TRUCK",
+            "section_hint": "Cover",
+            "table_context": null
+          }
+        ],
+        "extracted_value": "SALT AND PLOW TRUCK",
+        "issue": null,
+        "name": "Title",
+        "status": "extracted"
+      },
+      {
+        "category": "date",
+        "evidence": [
+          {
+            "page_number": 4,
+            "quote": "One (1) PDF copy of your proposal must be received by email prior to 2:00:00 p.m. local time, April 3 2025.",
+            "section_hint": "1.6 Opening",
+            "table_context": null
+          }
+        ],
+        "extracted_value": "2:00:00 p.m. local time, April 3 2025",
+        "issue": null,
+        "name": "Proposal closing",
+        "status": "extracted"
+      },
+      {
+        "category": "date",
+        "evidence": [
+          {
+            "page_number": 4,
+            "quote": "Deadline for all inquiries is March 31, 2:00:00pm.",
+            "section_hint": "1.5 Municipal Contact for Request for Proposals",
+            "table_context": null
+          }
+        ],
+        "extracted_value": "March 31, 2:00:00pm",
+        "issue": null,
+        "name": "Inquiry deadline",
+        "status": "extracted"
+      },
+      {
+        "category": "tender_metadata",
+        "evidence": [
+          {
+            "page_number": 1,
+            "quote": "Curtis Bell",
+            "section_hint": "Cover, addressed to",
+            "table_context": null
+          },
+          {
+            "page_number": 1,
+            "quote": "Procurement Coordinator",
+            "section_hint": "Cover, addressed to",
+            "table_context": null
+          },
+          {
+            "page_number": 4,
+            "quote": "purchasing@townoflunenburg.ca",
+            "section_hint": "1.5 Municipal Contact for Request for Proposals",
+            "table_context": "Email Address"
+          }
+        ],
+        "extracted_value": "Curtis Bell, Procurement Coordinator; purchasing@townoflunenburg.ca",
+        "issue": null,
+        "name": "Procurement contact",
+        "status": "extracted"
+      },
+      {
+        "category": "date",
+        "evidence": [],
+        "extracted_value": null,
+        "issue": null,
+        "name": "Specified delivery deadline",
+        "status": "not_found"
+      }
+    ],
+    "requirements": [
+      {
+        "category": "mandatory_requirement",
+        "evidence": [
+          {
+            "page_number": 7,
+            "quote": "The Town of Lunenburg requests firm price proposals for the supply of a 2025 or newer Five Ton Salt and Plow Truck complete with a dump box.",
+            "section_hint": "2.1 Background and Overview",
+            "table_context": null
+          }
+        ],
+        "extracted_value": "Firm price proposals for the supply of a 2025 or newer Five Ton Salt and Plow Truck complete with a dump box.",
+        "issue": null,
+        "name": "Scope of supply",
+        "status": "extracted"
+      },
+      {
+        "category": "submission_instruction",
+        "evidence": [
+          {
+            "page_number": 3,
+            "quote": "Proponents must submit one (1) PDF copy via email to purchasing@townoflunenburg.ca or on a USB drive.",
+            "section_hint": "1.2 Proposal Submissions",
+            "table_context": null
+          },
+          {
+            "page_number": 4,
+            "quote": "One (1) PDF copy of your proposal must be received by email prior to 2:00:00 p.m. local time, April 3 2025.",
+            "section_hint": "1.6 Opening",
+            "table_context": null
+          }
+        ],
+        "extracted_value": null,
+        "issue": "Section 1.2 permits a USB drive, while section 1.6 requires receipt by email.",
+        "name": "Submission method",
+        "status": "conflicting"
+      },
+      {
+        "category": "submission_instruction",
+        "evidence": [
+          {
+            "page_number": 3,
+            "quote": "The proposal is to be submitted, clearly marked with “TOL Salt and Plow Truck” and proposal document number, to Curtis Bell, Procurement Coordinator at 119 Cumberland Street, Lunenburg, NS B0J2C0 by delivery before the closing time on the closing date (the “Closing Time”).",
+            "section_hint": "1.2 Proposal Submissions",
+            "table_context": null
+          }
+        ],
+        "extracted_value": "Clearly marked with “TOL Salt and Plow Truck” and proposal document number, to Curtis Bell, Procurement Coordinator at 119 Cumberland Street, Lunenburg, NS B0J2C0.",
+        "issue": null,
+        "name": "Proposal marking and address",
+        "status": "extracted"
+      },
+      {
+        "category": "submission_instruction",
+        "evidence": [
+          {
+            "page_number": 4,
+            "quote": "Proposals will be signed by an official authorized to bind the Proponents, will provide the name(s), title(s), address, and telephone number of the individual(s) to be contacted during the evaluation process.",
+            "section_hint": "1.6 Opening",
+            "table_context": null
+          }
+        ],
+        "extracted_value": "Proposals will be signed by an official authorized to bind the Proponents, and will provide the name(s), title(s), address, and telephone number of the individual(s) to be contacted during the evaluation process.",
+        "issue": null,
+        "name": "Signature and evaluation contact",
+        "status": "extracted"
+      },
+      {
+        "category": "submission_instruction",
+        "evidence": [
+          {
+            "page_number": 3,
+            "quote": "Erasure, overwriting or strike-outs must be initialed by the person signing on behalf of the Proponent.",
+            "section_hint": "1.2 Proposal Submissions",
+            "table_context": null
+          }
+        ],
+        "extracted_value": "Erasure, overwriting or strike-outs must be initialed by the person signing on behalf of the Proponent.",
+        "issue": null,
+        "name": "Corrections to proposals",
+        "status": "extracted"
+      },
+      {
+        "category": "submission_document",
+        "evidence": [
+          {
+            "page_number": 6,
+            "quote": "The attached Proposal Form (3.0) must be completed and submitted with all proposals for consideration.",
+            "section_hint": "1.11 Proposal Form",
+            "table_context": null
+          }
+        ],
+        "extracted_value": "The attached Proposal Form (3.0) must be completed and submitted with all proposals for consideration.",
+        "issue": null,
+        "name": "Proposal form",
+        "status": "extracted"
+      },
+      {
+        "category": "submission_document",
+        "evidence": [
+          {
+            "page_number": 22,
+            "quote": "Please return the Technical Data Sheet indicating the vehicle compliance with identified specifications.",
+            "section_hint": "4.2 Schedule B – Technical Data Sheet",
+            "table_context": null
+          }
+        ],
+        "extracted_value": "Return the Technical Data Sheet indicating the vehicle compliance with identified specifications.",
+        "issue": null,
+        "name": "Technical data sheet",
+        "status": "extracted"
+      },
+      {
+        "category": "submission_document",
+        "evidence": [
+          {
+            "page_number": 9,
+            "quote": "Start and end time required to complete the work and/or deliver goods.",
+            "section_hint": "3.0 Proposal Form, additional information",
+            "table_context": null
+          },
+          {
+            "page_number": 9,
+            "quote": "Warranty period on goods and/or services.",
+            "section_hint": "3.0 Proposal Form, additional information",
+            "table_context": null
+          }
+        ],
+        "extracted_value": "Attach start and end time required to complete the work and/or deliver goods, and warranty period on goods and/or services.",
+        "issue": null,
+        "name": "Additional proposal information",
+        "status": "extracted"
+      },
+      {
+        "category": "submission_instruction",
+        "evidence": [
+          {
+            "page_number": 5,
+            "quote": "Please indicate any requirements not met in your proposal with a brief description and reasons therefor.",
+            "section_hint": "1.7 Selection Process",
+            "table_context": null
+          }
+        ],
+        "extracted_value": "Indicate any requirements not met in the proposal with a brief description and reasons.",
+        "issue": null,
+        "name": "Unmet requirements",
+        "status": "extracted"
+      },
+      {
+        "category": "financial_requirement",
+        "evidence": [
+          {
+            "page_number": 9,
+            "quote": "Do not include HST in the Amount of Proposal.",
+            "section_hint": "3.0 Proposal Form",
+            "table_context": null
+          },
+          {
+            "page_number": 9,
+            "quote": "(in Canadian funds)",
+            "section_hint": "3.0 Proposal Form, Amount of Proposal",
+            "table_context": null
+          },
+          {
+            "page_number": 9,
+            "quote": "HST",
+            "section_hint": "3.0 Proposal Form",
+            "table_context": null
+          },
+          {
+            "page_number": 9,
+            "quote": "Total",
+            "section_hint": "3.0 Proposal Form",
+            "table_context": null
+          }
+        ],
+        "extracted_value": "Do not include HST in the Amount of Proposal; the form calls for Canadian funds, HST, and total.",
+        "issue": null,
+        "name": "Pricing and tax",
+        "status": "extracted"
+      },
+      {
+        "category": "financial_requirement",
+        "evidence": [
+          {
+            "page_number": 3,
+            "quote": "The proponent hereby acknowledges that offers contained within your response to this RFP shall remain open for acceptance by the Town of Lunenburg for a period of not less than ninety (90) days from the Closing Time specified in Section 1.6.",
+            "section_hint": "1.3 Irrevocable Offer",
+            "table_context": null
+          }
+        ],
+        "extracted_value": "Offers shall remain open for acceptance for not less than ninety (90) days from the Closing Time.",
+        "issue": null,
+        "name": "Offer validity",
+        "status": "extracted"
+      },
+      {
+        "category": "other_requirement",
+        "evidence": [
+          {
+            "page_number": 7,
+            "quote": "The successful Proponent must be registered and remain in good standing with NS WCB or provincial equivalent throughout the term of contract issued pursuant to this RFP.",
+            "section_hint": "1.14 Nova Scotia Worker’s Compensation",
+            "table_context": null
+          }
+        ],
+        "extracted_value": "The successful Proponent must be registered and remain in good standing with NS WCB or provincial equivalent throughout the term of contract.",
+        "issue": null,
+        "name": "Workers' compensation",
+        "status": "extracted"
+      },
+      {
+        "category": "eligibility",
+        "evidence": [
+          {
+            "page_number": 7,
+            "quote": "The Proponent warrants that no conflict of interest exists with any Town staff, Council or Committee member regarding their RFP submission or with the Town’s evaluation process.",
+            "section_hint": "1.13 Conflict of Interest",
+            "table_context": null
+          }
+        ],
+        "extracted_value": "The Proponent warrants that no conflict of interest exists with any Town staff, Council or Committee member regarding their RFP submission or with the Town’s evaluation process.",
+        "issue": null,
+        "name": "Conflict of interest",
+        "status": "extracted"
+      },
+      {
+        "category": "evaluation_criterion",
+        "evidence": [
+          {
+            "page_number": 5,
+            "quote": "A) Warranty and Servicing",
+            "section_hint": "1.7 Selection Process",
+            "table_context": "Weight 25; Minimum Score 12.5"
+          },
+          {
+            "page_number": 5,
+            "quote": "B) Delivery",
+            "section_hint": "1.7 Selection Process",
+            "table_context": "Weight 25; Minimum Score 12.5"
+          },
+          {
+            "page_number": 5,
+            "quote": "C) Technical Specifications",
+            "section_hint": "1.7 Selection Process",
+            "table_context": "Weight 20; Minimum Score 10"
+          },
+          {
+            "page_number": 5,
+            "quote": "D) Financial Proposal",
+            "section_hint": "1.7 Selection Process",
+            "table_context": "Weight 30; Minimum Score 15"
+          },
+          {
+            "page_number": 5,
+            "quote": "The below evaluation criteria table should be used as a reference only.",
+            "section_hint": "1.7 Selection Process",
+            "table_context": null
+          },
+          {
+            "page_number": 5,
+            "quote": "The Town may in its sold and absolute discretion use or alter the below criteria or use some other evaluation criteria in its entirety.",
+            "section_hint": "1.7 Selection Process",
+            "table_context": null
+          }
+        ],
+        "extracted_value": "Warranty and Servicing: weight 25, minimum score 12.5; Delivery: 25, 12.5; Technical Specifications: 20, 10; Financial Proposal: 30, 15. The table is a reference only and the Town may alter or replace the criteria.",
+        "issue": null,
+        "name": "Reference evaluation criteria",
+        "status": "extracted"
+      },
+      {
+        "category": "other_requirement",
+        "evidence": [
+          {
+            "page_number": 8,
+            "quote": "The delivery is the responsibility of the bidder and ownership will not be accepted by the Town of Lunenburg until the truck reaches the Public Works Shop at 177 Cumberland Street, Lunenburg, Nova Scotia the cost of which will be borne by the successful proponent.",
+            "section_hint": "2.3 Delivery",
+            "table_context": null
+          }
+        ],
+        "extracted_value": "Delivery is the bidder's responsibility; ownership will not be accepted until the truck reaches the Public Works Shop at 177 Cumberland Street, Lunenburg, Nova Scotia, at the successful proponent's cost.",
+        "issue": null,
+        "name": "Delivery location and cost",
+        "status": "extracted"
+      },
+      {
+        "category": "other_requirement",
+        "evidence": [
+          {
+            "page_number": 8,
+            "quote": "The apparatus shall be delivered under its own power, to ensure proper break in of all components while still under warranty.",
+            "section_hint": "2.3 Delivery",
+            "table_context": null
+          },
+          {
+            "page_number": 8,
+            "quote": "A qualified delivery representative shall deliver the apparatus and a minimum of 1 (one) day to train Public Works personal in proper operation, care and maintenance of the truck and the equipment or have personal on site at the time of delivery to provide these services.",
+            "section_hint": "2.3 Delivery",
+            "table_context": null
+          }
+        ],
+        "extracted_value": "The apparatus shall be delivered under its own power. A qualified delivery representative shall deliver it and provide a minimum of 1 day to train Public Works personnel, or have personnel on site at delivery to provide those services.",
+        "issue": null,
+        "name": "Delivery and training",
+        "status": "extracted"
+      },
+      {
+        "category": "other_requirement",
+        "evidence": [
+          {
+            "page_number": 8,
+            "quote": "The manufacturer, at the time of delivery, shall supply all complete operation and maintenance manuals covering the complete apparatus and equipment delivered.",
+            "section_hint": "2.3 Delivery",
+            "table_context": null
+          }
+        ],
+        "extracted_value": "The manufacturer shall supply all complete operation and maintenance manuals covering the complete apparatus and equipment delivered at the time of delivery.",
+        "issue": null,
+        "name": "Delivery manuals",
+        "status": "extracted"
+      },
+      {
+        "category": "mandatory_requirement",
+        "evidence": [
+          {
+            "page_number": 10,
+            "quote": "Must be a new, heavy-duty SBA, single axle truck chassis, 4x2 with a minimum 177” wheel base, 109.90” cab to axle, and 61” axle to frame. GVWR37000.",
+            "section_hint": "4.1 Schedule A, General",
+            "table_context": null
+          }
+        ],
+        "extracted_value": "New, heavy-duty SBA, single axle truck chassis, 4x2 with a minimum 177” wheel base, 109.90” cab to axle, and 61” axle to frame. GVWR37000.",
+        "issue": null,
+        "name": "Truck chassis",
+        "status": "extracted"
+      },
+      {
+        "category": "mandatory_requirement",
+        "evidence": [
+          {
+            "page_number": 10,
+            "quote": "Front I-beam type axle with minimum 14,000 lbs capacity, wide track.",
+            "section_hint": "4.1 Schedule A, General",
+            "table_context": null
+          },
+          {
+            "page_number": 10,
+            "quote": "Single rear axle with minimum 23,000 lbs. Capacity, driver control locking differential, rear wheel ends gear ratio: 6.14.",
+            "section_hint": "4.1 Schedule A, General",
+            "table_context": null
+          }
+        ],
+        "extracted_value": "Front I-beam axle minimum 14,000 lbs capacity, wide track; single rear axle minimum 23,000 lbs capacity, driver control locking differential, rear wheel ends gear ratio 6.14.",
+        "issue": null,
+        "name": "Axles",
+        "status": "extracted"
+      },
+      {
+        "category": "mandatory_requirement",
+        "evidence": [
+          {
+            "page_number": 10,
+            "quote": "No power windows (crank windows is sufficient).",
+            "section_hint": "4.1 Schedule A, General",
+            "table_context": null
+          },
+          {
+            "page_number": 12,
+            "quote": "Power windows and door locks.",
+            "section_hint": "4.1 Schedule A, Cab",
+            "table_context": null
+          }
+        ],
+        "extracted_value": null,
+        "issue": "The general specification says no power windows, while the cab specification calls for power windows.",
+        "name": "Power windows",
+        "status": "conflicting"
+      },
+      {
+        "category": "mandatory_requirement",
+        "evidence": [
+          {
+            "page_number": 10,
+            "quote": "Frame rails reinforced heat treated alloy steel, 125,000 psi yield.",
+            "section_hint": "4.1 Schedule A, General",
+            "table_context": null
+          },
+          {
+            "page_number": 22,
+            "quote": "Frame & Extension Reinforced to 120,000 psi",
+            "section_hint": "4.2 Schedule B – Technical Data Sheet",
+            "table_context": "YES/NO field"
+          }
+        ],
+        "extracted_value": null,
+        "issue": "Schedule A specifies 125,000 psi yield for frame rails; the technical data sheet asks about reinforcement to 120,000 psi for the frame and extension. Their relationship is not explained.",
+        "name": "Frame reinforcement",
+        "status": "ambiguous"
+      },
+      {
+        "category": "mandatory_requirement",
+        "evidence": [
+          {
+            "page_number": 11,
+            "quote": "Front suspension, spring parabolic, taper leaf, with minimum 18,000 lbs capacity and includes shock absorbers and auxiliary rubber.",
+            "section_hint": "4.1 Schedule A, Suspension",
+            "table_context": null
+          },
+          {
+            "page_number": 11,
+            "quote": "Rear suspension, 31,000 lb capacity, vari-rate springs, with 4,500 lb capacity auxiliary rubber springs.",
+            "section_hint": "4.1 Schedule A, Suspension",
+            "table_context": null
+          }
+        ],
+        "extracted_value": "Front spring parabolic taper leaf suspension with minimum 18,000 lbs capacity, shock absorbers and auxiliary rubber; rear suspension 31,000 lb capacity with 4,500 lb capacity auxiliary rubber springs.",
+        "issue": null,
+        "name": "Suspension",
+        "status": "extracted"
+      },
+      {
+        "category": "mandatory_requirement",
+        "evidence": [
+          {
+            "page_number": 12,
+            "quote": "Diesel, Cummins L9 300 or approved equal, EPA 2017 minimum 300 HP @ 2,000 RPM, 80 lbs-ft Torque @ 1,300 RPM HP, 2,200 RPM governed speed, 3000 peak HP (max).",
+            "section_hint": "4.1 Schedule A, Engine",
+            "table_context": null
+          }
+        ],
+        "extracted_value": null,
+        "issue": "The torque and peak horsepower wording is internally unclear; the stated figures cannot safely be corrected.",
+        "name": "Engine",
+        "status": "ambiguous"
+      },
+      {
+        "category": "mandatory_requirement",
+        "evidence": [
+          {
+            "page_number": 13,
+            "quote": "Automatic 5th generation controls, model Allison RDS3000 (no substitute), close ratio, 6-speed with double override with PTO provision, includes oil level sensor and synthetic oil.",
+            "section_hint": "4.1 Schedule A, Automatic Transmission",
+            "table_context": null
+          },
+          {
+            "page_number": 13,
+            "quote": "Transmission shift control to be a column mounted stalk shifter.",
+            "section_hint": "4.1 Schedule A, Automatic Transmission",
+            "table_context": null
+          }
+        ],
+        "extracted_value": "Automatic 5th generation controls, Allison RDS3000 (no substitute), close ratio, 6-speed with double override and PTO provision, oil level sensor and synthetic oil; column mounted stalk shifter.",
+        "issue": null,
+        "name": "Automatic transmission",
+        "status": "extracted"
+      },
+      {
+        "category": "mandatory_requirement",
+        "evidence": [
+          {
+            "page_number": 14,
+            "quote": "Air shift PTO and hydraulic pump commercial model 312-9113-257 or equivalent, including all hydraulics installed.",
+            "section_hint": "4.1 Schedule A, Hydraulics",
+            "table_context": null
+          },
+          {
+            "page_number": 14,
+            "quote": "Hydraulic pump tank and lines must be sized to operate all hydraulic equipment, side dump and dump box.",
+            "section_hint": "4.1 Schedule A, Hydraulics",
+            "table_context": null
+          },
+          {
+            "page_number": 14,
+            "quote": "All hydraulics to be 4-wire hose minimum.",
+            "section_hint": "4.1 Schedule A, Hydraulics",
+            "table_context": null
+          }
+        ],
+        "extracted_value": "Air shift PTO and hydraulic pump commercial model 312-9113-257 or equivalent, including all hydraulics installed; pump tank and lines sized to operate all hydraulic equipment, side dump and dump box; all hydraulics 4-wire hose minimum.",
+        "issue": null,
+        "name": "Hydraulics",
+        "status": "extracted"
+      },
+      {
+        "category": "mandatory_requirement",
+        "evidence": [
+          {
+            "page_number": 15,
+            "quote": "Everything required to be equipped with an automatic grease system, Model – Groenveld CPL or approved equal.",
+            "section_hint": "4.1 Schedule A, Auto Grease System",
+            "table_context": null
+          },
+          {
+            "page_number": 15,
+            "quote": "Tender shall identify any point not serviced by grease system.",
+            "section_hint": "4.1 Schedule A, Auto Grease System",
+            "table_context": null
+          }
+        ],
+        "extracted_value": "Everything required to be equipped with an automatic grease system, Model – Groenveld CPL or approved equal. Tender shall identify any point not serviced by grease system.",
+        "issue": null,
+        "name": "Automatic grease system",
+        "status": "extracted"
+      },
+      {
+        "category": "mandatory_requirement",
+        "evidence": [
+          {
+            "page_number": 15,
+            "quote": "Heavy duty body serving as a spread or dump, transformed by a hydraulic tilting floor. Tenco Model TCB-10-T-AL-S-LF (or approved equal).",
+            "section_hint": "4.1 Schedule A, Rear/Side Dump Box and Spreader",
+            "table_context": null
+          },
+          {
+            "page_number": 15,
+            "quote": "Inside width: 88”",
+            "section_hint": "4.1 Schedule A, Rear/Side Dump Box and Spreader, Dimensions",
+            "table_context": null
+          },
+          {
+            "page_number": 15,
+            "quote": "Inside length: 120”",
+            "section_hint": "4.1 Schedule A, Rear/Side Dump Box and Spreader, Dimensions",
+            "table_context": null
+          },
+          {
+            "page_number": 15,
+            "quote": "Side height: 27”",
+            "section_hint": "4.1 Schedule A, Rear/Side Dump Box and Spreader, Dimensions",
+            "table_context": null
+          },
+          {
+            "page_number": 15,
+            "quote": "Tailgate height: 39”",
+            "section_hint": "4.1 Schedule A, Rear/Side Dump Box and Spreader, Dimensions",
+            "table_context": null
+          },
+          {
+            "page_number": 16,
+            "quote": "Capacity: 6 Cubic yards (minimum)",
+            "section_hint": "4.1 Schedule A, Rear/Side Dump Box and Spreader, Dimensions",
+            "table_context": null
+          }
+        ],
+        "extracted_value": "Heavy duty body serving as a spread or dump, transformed by a hydraulic tilting floor; Tenco Model TCB-10-T-AL-S-LF or approved equal. Inside width 88”, inside length 120”, side height 27”, tailgate height 39”; capacity 6 cubic yards minimum.",
+        "issue": null,
+        "name": "Rear/side dump box and spreader",
+        "status": "extracted"
+      },
+      {
+        "category": "other_requirement",
+        "evidence": [
+          {
+            "page_number": 18,
+            "quote": "2-year warranty against corrosion.",
+            "section_hint": "4.1 Schedule A, Hydraulic Cylinders",
+            "table_context": null
+          },
+          {
+            "page_number": 18,
+            "quote": "2-year warranty against corrosion.",
+            "section_hint": "4.1 Schedule A, Tilt Floor Hydraulic Cylinders",
+            "table_context": null
+          }
+        ],
+        "extracted_value": "2-year warranty against corrosion for the hydraulic cylinders and tilt floor hydraulic cylinders.",
+        "issue": null,
+        "name": "Hydraulic cylinder corrosion warranty",
+        "status": "extracted"
+      },
+      {
+        "category": "mandatory_requirement",
+        "evidence": [
+          {
+            "page_number": 18,
+            "quote": "Compu-spread – Model Rexroth 440 Solid and Liquid (or approved equal).",
+            "section_hint": "4.1 Schedule A, Application System",
+            "table_context": null
+          },
+          {
+            "page_number": 18,
+            "quote": "Ground speed system.",
+            "section_hint": "4.1 Schedule A, Application System",
+            "table_context": null
+          },
+          {
+            "page_number": 18,
+            "quote": "Controller able to produce multi-rates for both solid and liquid (for future use) applications, fully programmable through PC configuration software, data recovery.",
+            "section_hint": "4.1 Schedule A, Application System",
+            "table_context": null
+          }
+        ],
+        "extracted_value": "Compu-spread – Model Rexroth 440 Solid and Liquid (or approved equal); ground speed system; controller able to produce multi-rates for solid and liquid applications and programmable through PC configuration software.",
+        "issue": null,
+        "name": "Application system",
+        "status": "extracted"
+      },
+      {
+        "category": "mandatory_requirement",
+        "evidence": [
+          {
+            "page_number": 19,
+            "quote": "Safety inspected in Nova Scotia and have a 5-lb. fire extinguisher, No. 2 first aid kit and a safety triangle flare kit.",
+            "section_hint": "4.1 Schedule A, Minimum Safety Accessories",
+            "table_context": null
+          },
+          {
+            "page_number": 19,
+            "quote": "Supply and install manual operating tarp system.",
+            "section_hint": "4.1 Schedule A, Minimum Safety Accessories",
+            "table_context": null
+          }
+        ],
+        "extracted_value": "The truck must be safety inspected in Nova Scotia and have a 5-lb. fire extinguisher, No. 2 first aid kit and a safety triangle flare kit; supply and install a manual operating tarp system.",
+        "issue": null,
+        "name": "Safety accessories",
+        "status": "extracted"
+      },
+      {
+        "category": "mandatory_requirement",
+        "evidence": [
+          {
+            "page_number": 20,
+            "quote": "Front plow and gear only. No wing. No gears or control for wing.",
+            "section_hint": "4.1 Schedule A, Front Plow and Gear",
+            "table_context": null
+          },
+          {
+            "page_number": 20,
+            "quote": "10 ft Tenco TCP-10S-42-E4-HA2 Plow (or equivalent).",
+            "section_hint": "4.1 Schedule A, Front Plow and Gear",
+            "table_context": null
+          },
+          {
+            "page_number": 20,
+            "quote": "Tilt hitch for plow.",
+            "section_hint": "4.1 Schedule A, Front Plow and Gear",
+            "table_context": null
+          },
+          {
+            "page_number": 20,
+            "quote": "In cab controls (pneumatic controls) see photo:",
+            "section_hint": "4.1 Schedule A, Front Plow and Gear",
+            "table_context": null
+          }
+        ],
+        "extracted_value": "Front plow and gear only; no wing or wing gears or control. 10 ft Tenco TCP-10S-42-E4-HA2 Plow or equivalent, tilt hitch and in-cab pneumatic controls.",
+        "issue": null,
+        "name": "Front plow and gear",
+        "status": "extracted"
+      },
+      {
+        "category": "insurance_requirement",
+        "evidence": [],
+        "extracted_value": null,
+        "issue": null,
+        "name": "Insurance requirement",
+        "status": "not_found"
+      },
+      {
+        "category": "bonding_requirement",
+        "evidence": [],
+        "extracted_value": null,
+        "issue": null,
+        "name": "Bonding requirement",
+        "status": "not_found"
+      }
+    ]
+  },
+  "prompt_version": "procurement-extraction-v4",
+  "provider_metadata": {
+    "actual_model": "gpt-6.1-terra",
+    "cached_input_tokens": 0,
+    "duration_seconds": 91.1534252500278,
+    "input_size_bytes": 1992250,
+    "input_tokens": 33002,
+    "max_input_size_bytes": 26214400,
+    "max_output_tokens": 16384,
+    "outcome": "completed",
+    "output_tokens": 7318,
+    "provider": "openai",
+    "reasoning_tokens": 75,
+    "request_id": null,
+    "request_timeout_seconds": 120.0,
+    "requested_model": "gpt-6.1-terra",
+    "response_id": null,
+    "retry_limit": 0,
+    "total_tokens": 40320
+  },
+  "recorded_at": "2026-12-08T00:22:12.575332+00:00",
+  "source_sha256": "5aa0fbbd75ab3ff914db80a06a0c6725fb3c48c3b61a0a8fc6830d7131cb5936"
+}

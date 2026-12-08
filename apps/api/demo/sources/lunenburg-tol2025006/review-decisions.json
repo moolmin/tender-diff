@@ -1,0 +1,8 @@
+{
+  "amendment-1": {
+    "0": {"decision": "accept", "target_fact": "Proposal closing", "rationale": "Scripted demo decision (not a human review): the maintainer's AI agent selected the Proposal closing fact as the target because the addendum extends the RFP submission deadline to April 22, 2025."}
+  },
+  "amendment-2": {
+    "0": {"decision": "accept", "target_fact": "Proposal closing", "rationale": "Scripted demo decision (not a human review): the maintainer's AI agent selected the Proposal closing fact as the target because the addendum extends the RFP submission deadline to May 6, 2025."}
+  }
+}

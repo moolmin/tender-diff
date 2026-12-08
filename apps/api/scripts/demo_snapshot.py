@@ -66,8 +66,9 @@ DEFAULT_DEFER_RATIONALE = (
     "without clearly changing a requirement."
 )
 REVIEW_PROVENANCE = (
-    "Amendment proposals were classified by the maintainer's AI agent from a committed "
-    "decision table (review-decisions.json), not by human review."
+    "Amendment proposals were accepted, classified, or deferred, and some proposed "
+    "categories approved, by the maintainer's AI agent from a committed decision table "
+    "(review-decisions.json), not by human review."
 )
 FORBIDDEN = re.compile(
     r"/Users/|/home/|/private/|/tmp/|localhost|127\.0\.0\.1|postgresql|"
@@ -107,6 +108,15 @@ def _source_emails(sources: list[tuple[Path, dict]]) -> set[str]:
     return emails
 
 
+def _pdf_emails(paths) -> set[str]:
+    emails = set()
+    for path in paths:
+        with pdfplumber.open(path) as pdf:
+            for page in pdf.pages:
+                emails.update(EMAIL.findall(page.extract_text() or ""))
+    return emails
+
+
 def record(
     *,
     allow_live: bool,
@@ -129,8 +139,8 @@ def record(
         for doc in source["documents"]
         if not (directory / "extractions" / f"{doc['key']}.json").exists()
     ]
-    if not 0 <= max_calls <= 7:
-        raise ValueError("--max-calls must be between 0 and 7")
+    if max_calls < 0:
+        raise ValueError("--max-calls must be zero or greater")
     if len(pending) > max_calls:
         raise ValueError(f"Recording needs {len(pending)} calls; --max-calls is {max_calls}")
     for directory, doc in pending:
@@ -232,13 +242,40 @@ def load_review_decisions(directory: Path, source: dict) -> dict[str, dict[int, 
                 or proposal_index < 0
                 or not isinstance(decision, dict)
                 or decision.get("decision") not in {"accept", "defer"}
+                or set(decision)
+                - {
+                    "decision",
+                    "resolved_intent",
+                    "target",
+                    "target_fact",
+                    "approve_category",
+                    "rationale",
+                }
                 or not isinstance(decision.get("rationale"), str)
                 or not decision["rationale"].strip()
                 or (
                     decision["decision"] == "accept"
-                    and decision.get("resolved_intent") not in {"add", "update"}
+                    and decision.get("resolved_intent") not in {None, "add", "update"}
                 )
-                or (decision["decision"] == "defer" and "resolved_intent" in decision)
+                or (decision["decision"] == "defer" and set(decision) != {"decision", "rationale"})
+                or (
+                    "target" in decision
+                    and (not isinstance(decision["target"], str) or not decision["target"].strip())
+                )
+                or (
+                    "approve_category" in decision
+                    and not isinstance(decision["approve_category"], bool)
+                )
+                or (decision["decision"] == "defer" and "target" in decision)
+                or (
+                    "target_fact" in decision
+                    and (
+                        not isinstance(decision["target_fact"], str)
+                        or not decision["target_fact"].strip()
+                        or "target" in decision
+                        or "approve_category" in decision
+                    )
+                )
             ):
                 raise ValueError(f"Invalid review decision: {path}#{document_key}/{index}")
             decisions[document_key][proposal_index] = decision
@@ -300,9 +337,6 @@ def validate_snapshot(
         for item in tenders
     ):
         raise ValueError("Demo provenance classification mismatch")
-    allowed_emails = (
-        allowed_emails if allowed_emails is not None else _source_emails(load_sources())
-    )
 
     def safety(value):
         if isinstance(value, dict):
@@ -320,7 +354,6 @@ def validate_snapshot(
                 if email not in allowed_emails:
                     raise ValueError(f"Unsafe demo email: {email}")
 
-    safety(snapshot)
     responses = snapshot["responses"]
     if any(normalize_url(url) != url for url in responses):
         raise ValueError("Response URL is not normalized")
@@ -334,6 +367,9 @@ def validate_snapshot(
             or hashlib.sha256(path.read_bytes()).hexdigest() != documents[document_id]["sha256"]
         ):
             raise ValueError(f"PDF digest mismatch: {document_id}")
+    if allowed_emails is None:
+        allowed_emails = _pdf_emails(output / name for name in snapshot["documents"].values())
+    safety(snapshot)
     histories = [value for key, value in responses.items() if key.endswith("/history")]
     if len(histories) != len(tenders):
         raise ValueError("Tender history count mismatch")
@@ -444,6 +480,34 @@ def _is_amendment_proposal(execution: dict) -> bool:
 
 def _has_unique_amendment_evidence(execution: dict) -> bool:
     return execution["verification"]["source_match"]["status"] == "unique"
+
+
+def _select_target_id(requirements: list[dict], target_key: str) -> str:
+    # The decision table names the target explicitly; exact-name discovery may miss it when the
+    # amendment words the target differently, so it is not required (as for fact targets).
+    matches = [item["id"] for item in requirements if item["name"] == target_key]
+    if len(matches) != 1:
+        raise ValueError(f"Target key {target_key!r} matched {len(matches)} prior requirements")
+    return matches[0]
+
+
+def _select_fact_id(facts: list[dict], field_name: str) -> str:
+    """Select the prior-state fact row named exactly by the decision table; never infer one."""
+    matches = [item["id"] for item in facts if item["field_name"] == field_name]
+    if len(matches) != 1:
+        raise ValueError(f"Fact target {field_name!r} matched {len(matches)} accepted facts")
+    return matches[0]
+
+
+def _category_approval(proposal: dict, decision: dict) -> dict | None:
+    if not decision.get("approve_category"):
+        return None
+    if proposal["intent"] == "remove":
+        raise ValueError("Category approval is unavailable for removal proposals")
+    return {
+        "category": {"action": "approved", "value": proposal["category"]},
+        "normalized": {"action": "unknown"},
+    }
 
 
 def _verification_result_filters():
@@ -558,6 +622,8 @@ def generate(
                     "Evaluation runs use scripted fake providers on synthetic-sequences-v1; "
                     "they are not model or empirical results.",
                     "API-generated IDs and timestamps vary between generations.",
+                    "Recorded parse artifacts omit per-span text geometry, which the "
+                    "demo interface does not use.",
                 ],
             },
             "responses": responses,
@@ -725,6 +791,11 @@ def _drive(client: TestClient, directory: Path, source: dict, output: Path) -> d
             for candidate_index, _candidate in enumerate(proposals):
                 candidate_executions = executions_by_candidate.get(candidate_index, [])
                 if not candidate_executions:
+                    if "target_fact" in configured_decisions.get(candidate_index, {}):
+                        raise RuntimeError(
+                            f"No evidence execution for the fact update "
+                            f"{directory.name}/{key}/{candidate_index}"
+                        )
                     if configured_decisions.get(candidate_index, {}).get("decision") == "accept":
                         print(
                             f"Warning: {directory.name}/{key} proposal {candidate_index}: "
@@ -752,6 +823,10 @@ def _drive(client: TestClient, directory: Path, source: dict, output: Path) -> d
                         for execution, _inputs in candidate_executions
                     )
                     refusal = f"the evidence was not uniquely matched ({reason})"
+                    if "target_fact" in table_decision:
+                        raise RuntimeError(
+                            f"Fact update {directory.name}/{key}/{candidate_index}: {refusal}"
+                        )
                     print(
                         f"Warning: {directory.name}/{key} proposal {candidate_index}: "
                         f"{refusal}; deferred."
@@ -772,12 +847,25 @@ def _drive(client: TestClient, directory: Path, source: dict, output: Path) -> d
                     f"{base}/verification-executions/{execution['id']}/amendment-proposal",
                 )
                 original_intent = proposal["proposal"]["intent"]
-                resolved_intent = table_decision["resolved_intent"]
-                if original_intent not in {"clarify", "unresolved", resolved_intent}:
-                    refusal = (
-                        f"resolved intent {resolved_intent} does not match proposal "
-                        f"intent {original_intent}"
+                resolved_intent = table_decision.get("resolved_intent", original_intent)
+                if (
+                    original_intent not in {"clarify", "unresolved"}
+                    and "resolved_intent" in table_decision
+                ):
+                    raise ValueError(
+                        f"Resolved intent is only valid for clarify/unresolved proposals: "
+                        f"{directory.name}/{key}/{candidate_index}"
                     )
+                if original_intent in {"clarify", "unresolved"} and resolved_intent not in {
+                    "add",
+                    "update",
+                }:
+                    refusal = f"proposal intent {original_intent} requires an add/update resolution"
+                    if "target_fact" in table_decision:
+                        raise RuntimeError(
+                            f"Fact target refused for {directory.name}/{key}/{candidate_index}: "
+                            f"{refusal}"
+                        )
                     print(
                         f"Warning: {directory.name}/{key} proposal {candidate_index}: "
                         f"{refusal}; deferred."
@@ -789,6 +877,15 @@ def _drive(client: TestClient, directory: Path, source: dict, output: Path) -> d
                         f"Scripted demo decision (not a human review): left deferred; {refusal}.",
                     )
                     continue
+                if original_intent not in {"clarify", "unresolved", "add", "update", "remove"}:
+                    raise ValueError(f"Unsupported proposal intent {original_intent!r}")
+                if (
+                    "target" in table_decision or "target_fact" in table_decision
+                ) and resolved_intent != "update":
+                    raise ValueError(
+                        f"Target keys only apply to accepted updates: "
+                        f"{directory.name}/{key}/{candidate_index}"
+                    )
                 review = {
                     "version": "amendment-review-v1",
                     "id": str(uuid4()),
@@ -806,6 +903,10 @@ def _drive(client: TestClient, directory: Path, source: dict, output: Path) -> d
                 }
                 if original_intent in {"clarify", "unresolved"}:
                     review["resolved_intent"] = resolved_intent
+                metadata_approval = _category_approval(proposal["proposal"], table_decision)
+                if metadata_approval:
+                    review["version"] = "amendment-review-v2"
+                    review["metadata_approval"] = metadata_approval
                 if resolved_intent == "add":
                     name = proposal["proposal"].get("target_description")
                     if not isinstance(name, str) or not name.strip():
@@ -829,34 +930,44 @@ def _drive(client: TestClient, directory: Path, source: dict, output: Path) -> d
                     "source_document_ids": source_ids,
                     "decision": review,
                 }
-                if resolved_intent == "update":
-                    discovery, refusal = _review_request(
-                        client, f"{base}/amendments/resolve", resolve_body
-                    )
-                    if refusal:
-                        targets = []
-                    else:
-                        targets = discovery.get("candidate_target_ids", [])
-                    if len(targets) != 1:
-                        refusal = refusal or f"target discovery returned {len(targets)} candidates"
-                        print(
-                            f"Warning: {directory.name}/{key} proposal {candidate_index}: "
-                            f"{refusal}; deferred."
+                fact_key = table_decision.get("target_fact")
+                if fact_key:
+                    # The fact row identity is per snapshot, so it is read from this prior state.
+                    try:
+                        review["selected_fact_id"] = _select_fact_id(
+                            prior.get("accepted_facts", []), fact_key
                         )
-                        _defer(
-                            client,
-                            base,
-                            execution["id"],
-                            f"Scripted demo decision (not a human review): left deferred; "
-                            f"the listed acceptance was not applied because {refusal}.",
+                    except ValueError as exc:
+                        raise ValueError(
+                            f"Could not resolve fact target for "
+                            f"{directory.name}/{key}/{candidate_index}: {exc}"
+                        ) from exc
+                elif resolved_intent == "update":
+                    target_key = table_decision.get("target")
+                    if not target_key:
+                        raise ValueError(
+                            f"Accepted update lacks a stable target key: "
+                            f"{directory.name}/{key}/{candidate_index}"
                         )
-                        continue
-                    review["selected_target_id"] = targets[0]
+                    try:
+                        review["selected_target_id"] = _select_target_id(
+                            prior.get("requirements", []), target_key
+                        )
+                    except ValueError as exc:
+                        raise ValueError(
+                            f"Could not uniquely resolve target for "
+                            f"{directory.name}/{key}/{candidate_index}: {exc}"
+                        ) from exc
                 resolved, refusal = _review_request(
                     client, f"{base}/amendments/resolve", resolve_body
                 )
                 if refusal or resolved["status"] != "resolved" or resolved["preconditions"] is None:
                     refusal = refusal or resolved.get("reason", resolved["status"])
+                    if fact_key:
+                        raise RuntimeError(
+                            f"Backend refused the fact update "
+                            f"{directory.name}/{key}/{candidate_index}: {refusal}"
+                        )
                     print(
                         f"Warning: {directory.name}/{key} proposal {candidate_index}: "
                         f"backend refused acceptance ({refusal}); deferred."
@@ -884,6 +995,11 @@ def _drive(client: TestClient, directory: Path, source: dict, output: Path) -> d
                 )
                 if refusal or applied["status"] != "applied":
                     refusal = refusal or f"application returned {applied['status']}"
+                    if any("selected_fact_id" in decision for decision in decisions):
+                        raise RuntimeError(
+                            f"Backend refused amendment application with a fact update "
+                            f"{directory.name}/{key}: {refusal}"
+                        )
                     for execution_id in accepted_execution_ids:
                         print(
                             f"Warning: {directory.name}/{key}: backend refused amendment "
@@ -928,7 +1044,11 @@ def _drive(client: TestClient, directory: Path, source: dict, output: Path) -> d
         _read(client, responses, f"/api/documents/{did}/parse-runs?limit=100&offset=0")
         _read(client, responses, f"/api/documents/{did}/extraction-runs?limit=100&offset=0")
         if _parse_artifact_needed(parse["id"], executions):
-            _read(client, responses, f"/api/parse-runs/{parse['id']}/artifact")
+            artifact = _read(client, responses, f"/api/parse-runs/{parse['id']}/artifact")
+            # The UI reads only table cells from parse artifacts; per-span geometry
+            # tripled the snapshot, so it is omitted and disclosed in the limitations.
+            for page in artifact["pages"]:
+                page["spans"] = []
         _read(client, responses, f"/api/extraction-runs/{extraction['id']}/artifact")
         _read(
             client,
@@ -1055,7 +1175,7 @@ if __name__ == "__main__":
     subcommands = parser.add_subparsers(dest="command")
     record_parser = subcommands.add_parser("record")
     record_parser.add_argument("--allow-live", action="store_true")
-    record_parser.add_argument("--max-calls", type=int, default=0)
+    record_parser.add_argument("--max-calls", type=int, required=True)
     generate_parser = subcommands.add_parser("generate")
     generate_parser.add_argument("output", nargs="?", type=Path, default=ROOT / "apps/web/src/demo")
     arguments = parser.parse_args()

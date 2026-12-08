@@ -28,6 +28,7 @@ from app.domain.models import (
     RemoveRequirement,
     Requirement,
     TenderState,
+    UpdateAcceptedFact,
     UpdateRequirement,
 )
 from app.reconciliation.conflicts import (
@@ -58,12 +59,28 @@ def _value_sha(value: object) -> str:
     return hashlib.sha256(payload.encode()).hexdigest()
 
 
+def _target(operation) -> tuple[str, UUID | None]:
+    """The single requirement identity or accepted-fact row one operation affects."""
+    if isinstance(operation, UpdateAcceptedFact):
+        return ("fact", operation.target_fact_id)
+    if isinstance(operation, AddRequirement):
+        return ("requirement", operation.requirement.id)
+    return ("requirement", operation.target_requirement_id)
+
+
 def build_application_preconditions(
     session: Session, prior_state: TenderState, accepted: AcceptedAmendmentOperation
 ) -> ApplicationPreconditions:
     operation = accepted.operation
     target = None
-    if isinstance(operation, (UpdateRequirement, RemoveRequirement)):
+    if isinstance(operation, UpdateAcceptedFact):
+        fact = next(
+            item for item in prior_state.accepted_facts if item.id == operation.target_fact_id
+        )
+        target = TargetExpectation(
+            accepted_fact_id=fact.id, current_value_sha256=_value_sha(fact.value)
+        )
+    elif isinstance(operation, (UpdateRequirement, RemoveRequirement)):
         requirement_id = operation.target_requirement_id
         requirement = next(item for item in prior_state.requirements if item.id == requirement_id)
         revision_id = TenderStateRepository(session).revision_map(
@@ -275,23 +292,12 @@ def apply_amendment(
             requirements = {item.id: item for item in current.requirements}
             if set(requirements) != set(revision_ids):
                 raise ValueError("Current snapshot revision membership is incomplete")
-            affected = [
-                item.operation.requirement.id
-                if isinstance(item.operation, AddRequirement)
-                else item.operation.target_requirement_id
-                for item in accepted
-            ]
+            facts = {item.id: item for item in current.accepted_facts}
+            affected = [_target(item.operation) for item in accepted]
             if len(set(affected)) != len(affected):
                 duplicate_target = next(target for target in affected if affected.count(target) > 1)
                 competing = tuple(
-                    item
-                    for item in accepted
-                    if (
-                        item.operation.requirement.id
-                        if isinstance(item.operation, AddRequirement)
-                        else item.operation.target_requirement_id
-                    )
-                    == duplicate_target
+                    item for item in accepted if _target(item.operation) == duplicate_target
                 )
                 kinds = {item.operation.kind for item in competing}
                 code = (
@@ -301,11 +307,13 @@ def apply_amendment(
                     if "remove" in kinds
                     else "competing_values"
                 )
+                target_kind, target_id = duplicate_target
                 case = amendment_conflict(
                     prior_state=current,
                     operations=competing,
                     code=code,
-                    target_requirement_id=duplicate_target,
+                    target_requirement_id=target_id if target_kind == "requirement" else None,
+                    target_fact_id=target_id if target_kind == "fact" else None,
                 )
                 conflict_id = record_conflict(
                     session,
@@ -315,17 +323,13 @@ def apply_amendment(
                 return outcome(BatchStatus.CONFLICT, code, operation_ids, (conflict_id,))
 
             def failed_target(item, resolution, reason: str) -> ApplicationBatchResult:
-                op = item.operation
-                target_id = (
-                    op.requirement.id
-                    if isinstance(op, AddRequirement)
-                    else op.target_requirement_id
-                )
+                target_kind, target_id = _target(item.operation)
                 case = amendment_conflict(
                     prior_state=current,
                     operations=(item,),
                     code=reason,
-                    target_requirement_id=target_id,
+                    target_requirement_id=target_id if target_kind == "requirement" else None,
+                    target_fact_id=target_id if target_kind == "fact" else None,
                 )
                 conflict_id = record_conflict(session, case, (resolution.evidence,))
                 return outcome(
@@ -353,6 +357,16 @@ def apply_amendment(
                 if isinstance(op, AddRequirement):
                     if condition.target is not None or op.requirement.id in requirements:
                         return failed_target(item, resolution, "addition_identity_present")
+                elif isinstance(op, UpdateAcceptedFact):
+                    fact = facts.get(op.target_fact_id)
+                    if (
+                        fact is None
+                        or condition.target is None
+                        or condition.target.accepted_fact_id != op.target_fact_id
+                    ):
+                        return failed_target(item, resolution, "target_missing")
+                    if condition.target.current_value_sha256 != _value_sha(fact.value):
+                        return failed_target(item, resolution, "target_value_mismatch")
                 else:
                     target = requirements.get(op.target_requirement_id)
                     if (
@@ -403,10 +417,35 @@ def apply_amendment(
             new_version = current.version + 1
             changes = []
             revision_sources = {}
+            fact_updates = {}
             for item, decision, resolution in zip(
                 accepted, ordered_decisions, resolved, strict=True
             ):
                 op = item.operation
+                if isinstance(op, UpdateAcceptedFact):
+                    # A fact update touches no requirement, revision or metadata.
+                    fact_updates[op.target_fact_id] = op
+                    changes.append(
+                        ChangeRecord(
+                            id=_id("change", str(new_state_id), str(op.id)),
+                            tender_id=tender_id,
+                            source_document_id=source.id,
+                            operation_id=op.id,
+                            requirement_id=None,
+                            accepted_fact_id=op.target_fact_id,
+                            kind=op.kind,
+                            previous_value=facts[op.target_fact_id].value,
+                            new_value=op.new_value,
+                            evidence_ids=op.evidence_ids,
+                            from_state_id=current.id,
+                            to_state_id=new_state_id,
+                        )
+                    )
+                    if not evidence_repository.list_by_ids(tender_id, (resolution.evidence.id,)):
+                        evidence_repository.add(resolution.evidence)
+                    amendments.add_operation(op)
+                    amendments.add_acceptance(op.id, tender_id, decision, item.operation_sha256)
+                    continue
                 old = requirements.get(
                     op.requirement.id
                     if isinstance(op, AddRequirement)
@@ -467,15 +506,25 @@ def apply_amendment(
                     evidence_repository.add(resolution.evidence)
                 amendments.add_operation(op)
                 amendments.add_acceptance(op.id, tender_id, decision, item.operation_sha256)
-            facts = tuple(
+            # Every fact row keeps its derived identity; only an updated fact takes the
+            # operation's value and its single amendment evidence span.
+            next_facts = tuple(
                 sorted(
                     (
                         AcceptedFact(
                             id=_id("fact", str(new_state_id), str(fact.id)),
                             tender_id=tender_id,
                             field_name=fact.field_name,
-                            value=fact.value,
-                            evidence_ids=fact.evidence_ids,
+                            value=(
+                                fact_updates[fact.id].new_value
+                                if fact.id in fact_updates
+                                else fact.value
+                            ),
+                            evidence_ids=(
+                                fact_updates[fact.id].evidence_ids
+                                if fact.id in fact_updates
+                                else fact.evidence_ids
+                            ),
                         )
                         for fact in current.accepted_facts
                     ),
@@ -488,7 +537,7 @@ def apply_amendment(
                 version=new_version,
                 as_of_order=source.amendment_order,
                 requirements=tuple(sorted(requirements.values(), key=lambda item: item.id)),
-                accepted_facts=facts,
+                accepted_facts=next_facts,
                 applied_change_ids=tuple(change.id for change in changes),
             )
             states.append(

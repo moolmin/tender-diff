@@ -1,0 +1,66 @@
+{
+  "title": "Interpretive Panel Fabrication",
+  "issuer": "Town of Lunenburg",
+  "solicitation_number": "TOL2026005",
+  "official_urls": [
+    "https://townoflunenburg.ca/purchasing.html",
+    "https://canadabuys.canada.ca/en/tender-opportunities/tender-notice/nstol2026005",
+    "https://procurement-portal.novascotia.ca/tenders/TOL2026005"
+  ],
+  "attribution": "Publicly accessible procurement documents; no redistribution license verified; published at the repository owner's discretion; no affiliation with or endorsement by the issuer",
+  "notes": [
+    "The inventory covers the original RFP and four numbered addenda, not the supplementary panel-images archive.",
+    "Addendum issue dates were not verified; explicit addendum numbers establish sequencing.",
+    "The solicitation must not be confused with the separate interpretive-panel content and graphic design RFP.",
+    "Source documents and derived content are not approved for public hosting; no redistribution license was verified."
+  ],
+  "documents": [
+    {
+      "key": "original",
+      "filename": "original.pdf",
+      "kind": "original",
+      "amendment_order": null,
+      "published_at": "2026-01-26",
+      "official_url": "https://townoflunenburg.ca/finance/purchasing-1/2079-tol2026005-interpretive-panel-fabrication-rfp/file.html",
+      "sha256": "be8faab1b598efb62b6ef0a74ed5c63c0d2ac71c5a9f594b3aaadf4c161fbf4c"
+    },
+    {
+      "key": "amendment-1",
+      "filename": "amendment-1.pdf",
+      "kind": "amendment",
+      "amendment_order": 1,
+      "published_at": null,
+      "official_url": "https://townoflunenburg.ca/finance/purchasing-1/2086-tol2026005-addendum-1/file.html",
+      "sha256": "372008fcf974bf02adc773107c6b358e164f8fe318f1dd59493a5317d20f672a"
+    },
+    {
+      "key": "amendment-2",
+      "filename": "amendment-2.pdf",
+      "kind": "amendment",
+      "amendment_order": 2,
+      "published_at": null,
+      "official_url": "https://townoflunenburg.ca/finance/purchasing-1/2092-tol2026005-addendum-2/file.html",
+      "sha256": "65d3871ed375d04933eae310628f75168fb529a9305379719425241018e2ceec"
+    },
+    {
+      "key": "amendment-3",
+      "filename": "amendment-3.pdf",
+      "kind": "amendment",
+      "amendment_order": 3,
+      "published_at": null,
+      "official_url": "https://townoflunenburg.ca/finance/purchasing-1/2096-tol2026005-addendum-3/file.html",
+      "sha256": "401847fced5128b198a835f0fe75e5586f7f626fa4b1318e20711938fa516343"
+    },
+    {
+      "key": "amendment-4",
+      "filename": "amendment-4.pdf",
+      "kind": "amendment",
+      "amendment_order": 4,
+      "published_at": null,
+      "official_url": "https://townoflunenburg.ca/finance/purchasing-1/2098-tol2026005-addendum-4/file.html",
+      "sha256": "9fcc1823252db53650023d091183ae5c463df7ced4a272c5d76d81fb12e1515b"
+    }
+  ],
+  "primary": false,
+  "local_source_dir": "3"
+}

@@ -1,0 +1,174 @@
+{
+  "output": {
+    "document_kind": "amendment",
+    "instructions": [],
+    "proposals": [
+      {
+        "category": "mandatory_requirement",
+        "evidence": [
+          {
+            "page_number": 1,
+            "quote": "28” x 44” and 0.5” thick",
+            "section_hint": "Panel requirements — Panel dimensions and thickness",
+            "table_context": null
+          }
+        ],
+        "intent": "add",
+        "issue": null,
+        "previous_value": null,
+        "proposed_value": "28” x 44” and 0.5” thick",
+        "section_hint": "Panel requirements",
+        "target_description": "Panel dimensions and thickness",
+        "target_quote": "Panel dimensions and thickness"
+      },
+      {
+        "category": "mandatory_requirement",
+        "evidence": [
+          {
+            "page_number": 1,
+            "quote": "Bolt, nut and washer attaching metal stand to panel -1.75” clearance at sides and 2” top and bottom",
+            "section_hint": "Panel requirements — Hole pattern and edge clearance",
+            "table_context": null
+          }
+        ],
+        "intent": "add",
+        "issue": null,
+        "previous_value": null,
+        "proposed_value": "Bolt, nut and washer attaching metal stand to panel -1.75” clearance at sides and 2” top and bottom",
+        "section_hint": "Panel requirements",
+        "target_description": "Hole pattern and edge clearance",
+        "target_quote": "Hole pattern and edge clearance"
+      },
+      {
+        "category": "mandatory_requirement",
+        "evidence": [
+          {
+            "page_number": 1,
+            "quote": "TBD by successful applicant",
+            "section_hint": "Panel requirements — Edge finish",
+            "table_context": null
+          }
+        ],
+        "intent": "add",
+        "issue": null,
+        "previous_value": null,
+        "proposed_value": "TBD by successful applicant",
+        "section_hint": "Panel requirements",
+        "target_description": "Edge finish",
+        "target_quote": "Edge finish"
+      },
+      {
+        "category": "mandatory_requirement",
+        "evidence": [
+          {
+            "page_number": 1,
+            "quote": "TBD by successful applicant",
+            "section_hint": "Panel requirements — Material specifications",
+            "table_context": null
+          }
+        ],
+        "intent": "add",
+        "issue": null,
+        "previous_value": null,
+        "proposed_value": "TBD by successful applicant",
+        "section_hint": "Panel requirements",
+        "target_description": "Material specifications",
+        "target_quote": "Material specifications"
+      },
+      {
+        "category": "mandatory_requirement",
+        "evidence": [
+          {
+            "page_number": 1,
+            "quote": "TBD by successful applicant",
+            "section_hint": "Panel requirements — UV protection system",
+            "table_context": null
+          }
+        ],
+        "intent": "add",
+        "issue": null,
+        "previous_value": null,
+        "proposed_value": "TBD by successful applicant",
+        "section_hint": "Panel requirements",
+        "target_description": "UV protection system",
+        "target_quote": "UV protection system"
+      },
+      {
+        "category": "other_requirement",
+        "evidence": [
+          {
+            "page_number": 1,
+            "quote": "Any restrictions related to heritage or UNESCO requirements None related to fabrication",
+            "section_hint": "Panel requirements",
+            "table_context": null
+          }
+        ],
+        "intent": "add",
+        "issue": null,
+        "previous_value": null,
+        "proposed_value": "None related to fabrication",
+        "section_hint": "Panel requirements",
+        "target_description": "Restrictions related to heritage or UNESCO requirements",
+        "target_quote": "Any restrictions related to heritage or UNESCO requirements"
+      },
+      {
+        "category": "date",
+        "evidence": [
+          {
+            "page_number": 1,
+            "quote": "Phase 1 will be end of March 2026, Phase 2 (panels requiring consultation and engagement) TBD",
+            "section_hint": "When the final design is expected to be issued",
+            "table_context": null
+          }
+        ],
+        "intent": "add",
+        "issue": null,
+        "previous_value": null,
+        "proposed_value": "Phase 1 will be end of March 2026, Phase 2 (panels requiring consultation and engagement) TBD",
+        "section_hint": "Additionally, could you please confirm",
+        "target_description": "Expected issuance of the final design",
+        "target_quote": "When the final design is expected to be issued"
+      },
+      {
+        "category": "other_requirement",
+        "evidence": [
+          {
+            "page_number": 1,
+            "quote": "TBD by successful applicant",
+            "section_hint": "Whether there are specific warranty terms that are required",
+            "table_context": null
+          }
+        ],
+        "intent": "add",
+        "issue": null,
+        "previous_value": null,
+        "proposed_value": "TBD by successful applicant",
+        "section_hint": "Additionally, could you please confirm",
+        "target_description": "Specific warranty terms",
+        "target_quote": "Whether there are specific warranty terms that are required"
+      }
+    ]
+  },
+  "prompt_version": "procurement-extraction-v4",
+  "provider_metadata": {
+    "actual_model": "gpt-6.1-terra",
+    "cached_input_tokens": 1377,
+    "duration_seconds": 20.188745916995686,
+    "input_size_bytes": 34997,
+    "input_tokens": 1596,
+    "max_input_size_bytes": 26214400,
+    "max_output_tokens": 16384,
+    "outcome": "completed",
+    "output_tokens": 1605,
+    "provider": "openai",
+    "reasoning_tokens": 423,
+    "request_id": null,
+    "request_timeout_seconds": 120.0,
+    "requested_model": "gpt-6.1-terra",
+    "response_id": null,
+    "retry_limit": 0,
+    "total_tokens": 3201
+  },
+  "recorded_at": "2026-12-08T00:24:36.932608+00:00",
+  "source_sha256": "401847fced5128b198a835f0fe75e5586f7f626fa4b1318e20711938fa516343"
+}

@@ -77,9 +77,14 @@ def test_amendment_acceptance_uses_unique_evidence_not_generic_policy_status():
 
 
 def test_review_tables_define_scripted_amendment_decisions():
+    sources = []
+    for path in sorted(demo_snapshot.SOURCES.glob("*/source.json")):
+        source = json.loads(path.read_text())
+        if all((path.parent / doc["filename"]).is_file() for doc in source["documents"]):
+            sources.append((path.parent, source))
     tables = {
         directory.name: demo_snapshot.load_review_decisions(directory, source)
-        for directory, source in demo_snapshot.load_sources()
+        for directory, source in sources
     }
     assert (
         sum(
@@ -88,10 +93,95 @@ def test_review_tables_define_scripted_amendment_decisions():
             for rows in decisions.values()
             for row in rows.values()
         )
-        == 9
+        == 20
     )
     assert tables["lunenburg-tol2025017"]["amendment-1"][0]["resolved_intent"] == "add"
+    # The insurance answer updates the named requirement chosen by the decision table.
+    assert tables["lunenburg-tol2026005"]["amendment-4"][0]["target"] == (
+        "Insurance coverage and certificate"
+    )
+    assert tables["lunenburg-tol2026005"]["amendment-3"][0]["approve_category"] is True
+    # Closing-date extensions update the explicitly named accepted fact.
+    assert [
+        (row["decision"], row["target_fact"])
+        for rows in tables["lunenburg-tol2025006"].values()
+        for row in rows.values()
+    ] == [("accept", "Proposal closing")] * 2
     assert tables["iqaluit-2024-rfp-o34"]["amendment-2"][6]["decision"] == "defer"
+
+
+def test_new_source_manifests_match_user_inputs_and_preserve_unknown_dates():
+    for slug, local_dir, solicitation, expected_count in (
+        ("lunenburg-tol2026005", "3", "TOL2026005", 5),
+        ("lunenburg-tol2025006", "4", "TOL2025006", 3),
+    ):
+        path = demo_snapshot.SOURCES / slug / "source.json"
+        source = json.loads(path.read_text())
+        assert source["solicitation_number"] == solicitation
+        assert source["issuer"] == "Town of Lunenburg"
+        assert source["primary"] is False
+        assert len(source["documents"]) == expected_count
+        for document in source["documents"]:
+            local = demo_snapshot.LOCAL_SOURCES / local_dir / document["filename"]
+            assert hashlib.sha256(local.read_bytes()).hexdigest() == document["sha256"]
+        if solicitation == "TOL2026005":
+            assert source["documents"][0]["published_at"] == "2026-01-26"
+            assert all(doc["published_at"] is None for doc in source["documents"][1:])
+        else:
+            assert all(doc["published_at"] is None for doc in source["documents"])
+
+
+def test_review_decisions_support_updates_targets_and_category_approval(tmp_path):
+    directory = tmp_path / "sample"
+    directory.mkdir()
+    (directory / "review-decisions.json").write_text(
+        json.dumps(
+            {
+                "amendment-1": {
+                    "0": {
+                        "decision": "accept",
+                        "resolved_intent": "update",
+                        "target": "Submission deadline",
+                        "approve_category": True,
+                        "rationale": "Scripted decision.",
+                    },
+                    "1": {"decision": "accept", "rationale": "Already an add."},
+                    "2": {"decision": "accept", "rationale": "Already a remove."},
+                    "3": {
+                        "decision": "accept",
+                        "target": "Submission deadline",
+                        "rationale": "Already an update.",
+                    },
+                }
+            }
+        )
+    )
+    source = {"documents": [{"key": "amendment-1", "kind": "amendment"}]}
+    decisions = demo_snapshot.load_review_decisions(directory, source)["amendment-1"]
+    assert decisions[0]["target"] == "Submission deadline"
+    assert decisions[0]["approve_category"] is True
+    assert "resolved_intent" not in decisions[1]
+    assert "resolved_intent" not in decisions[3]
+    approval = demo_snapshot._category_approval(
+        {"intent": "update", "category": "date"}, decisions[0]
+    )
+    assert approval == {
+        "category": {"action": "approved", "value": "date"},
+        "normalized": {"action": "unknown"},
+    }
+    assert (
+        demo_snapshot._category_approval({"intent": "add", "category": "date"}, decisions[1])
+        is None
+    )
+    with pytest.raises(ValueError, match="unavailable for removal"):
+        demo_snapshot._category_approval(
+            {"intent": "remove", "category": "date"}, {"approve_category": True}
+        )
+    requirements = [{"id": "r1", "name": "Submission deadline"}, {"id": "r2", "name": "Closing"}]
+    assert demo_snapshot._select_target_id(requirements, "Submission deadline") == "r1"
+    for rows in ([], [*requirements, {"id": "r3", "name": "Submission deadline"}]):
+        with pytest.raises(ValueError, match="Target key"):
+            demo_snapshot._select_target_id(rows, "Submission deadline")
 
 
 def test_verification_results_filters_match_ui_controls():
@@ -214,7 +304,12 @@ def test_snapshot_validation_rejects_unsafe_content_and_bad_references(tmp_path)
 
 
 def test_email_allowlist_comes_from_source_pdf_text(tmp_path):
-    allowed = demo_snapshot._source_emails(demo_snapshot.load_sources())
+    sources = []
+    for path in sorted(demo_snapshot.SOURCES.glob("*/source.json")):
+        source = json.loads(path.read_text())
+        if all((path.parent / doc["filename"]).is_file() for doc in source["documents"]):
+            sources.append((path.parent, source))
+    allowed = demo_snapshot._source_emails(sources)
     assert "j.jones@iqaluit.ca" in allowed
     assert "purchasing@townoflunenburg.ca" in allowed
     pdf = b"%PDF-demo"
@@ -306,8 +401,8 @@ def test_record_guards_copy_and_replay(tmp_path):
     assert not (source_dir / "original.pdf").exists()
     with pytest.raises(ValueError, match="--max-calls"):
         demo_snapshot.record(allow_live=True, max_calls=0, **kwargs)
-    with pytest.raises(ValueError, match="between 0 and 7"):
-        demo_snapshot.record(allow_live=True, max_calls=8, **kwargs)
+    with pytest.raises(ValueError, match="zero or greater"):
+        demo_snapshot.record(allow_live=True, max_calls=-1, **kwargs)
     assert provider.calls == 0
     marker = source_dir / "extractions/original.pending"
     marker.parent.mkdir()
@@ -316,7 +411,7 @@ def test_record_guards_copy_and_replay(tmp_path):
         demo_snapshot.record(allow_live=True, max_calls=1, **kwargs)
     assert provider.calls == 0
     marker.unlink()
-    assert demo_snapshot.record(allow_live=True, max_calls=1, **kwargs) == 1
+    assert demo_snapshot.record(allow_live=True, max_calls=8, **kwargs) == 1
     assert (source_dir / "original.pdf").read_bytes() == pdf
     assert not marker.exists()
     recording_path = source_dir / "extractions/original.json"
@@ -340,9 +435,42 @@ def test_committed_snapshot_contract():
         pytest.skip("Supervisor must regenerate the real-document snapshot")
     assert snapshot["schema_version"] == SCHEMA
     assert snapshot["provenance"]["generator"] == "apps/api/scripts/demo_snapshot.py"
-    assert len(snapshot["provenance"]["tenders"]) == 2
-    assert len(snapshot["documents"]) == 7
+    assert len(snapshot["provenance"]["tenders"]) == 4
+    assert len(snapshot["documents"]) == 15
     limitations = " ".join(snapshot["provenance"]["limitations"])
     for term in ("recorded live model", "scripted", "synthetic-sequences-v1", "vary"):
         assert term in limitations
     validate_snapshot(snapshot, output)
+
+
+def test_fact_targets_are_explicit_and_unique(tmp_path):
+    # N12
+    facts = [
+        {"id": "f1", "field_name": "Proposal closing"},
+        {"id": "f2", "field_name": "Inquiry deadline"},
+    ]
+    assert demo_snapshot._select_fact_id(facts, "Proposal closing") == "f1"
+    for rows in ([], [*facts, {"id": "f3", "field_name": "Proposal closing"}]):
+        with pytest.raises(ValueError, match="Fact target"):
+            demo_snapshot._select_fact_id(rows, "Proposal closing")
+    with pytest.raises(ValueError, match="Fact target"):
+        demo_snapshot._select_fact_id(facts, "proposal closing")
+
+    directory = tmp_path / "sample"
+    directory.mkdir()
+    source = {"documents": [{"key": "amendment-1", "kind": "amendment"}]}
+    accepted = {"decision": "accept", "target_fact": "Proposal closing", "rationale": "Scripted."}
+
+    def load(row):
+        (directory / "review-decisions.json").write_text(json.dumps({"amendment-1": {"0": row}}))
+        return demo_snapshot.load_review_decisions(directory, source)["amendment-1"][0]
+
+    assert load(accepted)["target_fact"] == "Proposal closing"
+    for invalid in (
+        accepted | {"target": "deadline"},
+        accepted | {"approve_category": True},
+        {"decision": "defer", "target_fact": "Proposal closing", "rationale": "Scripted."},
+        accepted | {"target_fact": " "},
+    ):
+        with pytest.raises(ValueError, match="Invalid review decision"):
+            load(invalid)

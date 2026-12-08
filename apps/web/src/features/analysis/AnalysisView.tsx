@@ -5,7 +5,7 @@ import { ChevronRight, FileSearch, ListChecks } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Note } from '@/components/workspace';
 import { cn } from '@/lib/utils';
-import { ChangeOperation } from './ChangesView';
+import { ChangeOperation, changeTarget } from './ChangesView';
 import { Checkbox } from '@/components/ui/checkbox';
 import type { Analysis } from './types';
 
@@ -37,7 +37,7 @@ export function AnalysisView({
     );
     return {
       finding,
-      name: snapshot?.requirements.find((item) => item.id === finding.requirement_id)?.name,
+      name: changeTarget(snapshot, finding)?.name,
     };
   };
   // Swatches only aid scanning; every count keeps its text label.
@@ -134,7 +134,11 @@ export function AnalysisView({
                 <div className="mt-auto flex flex-wrap items-end justify-between gap-2 pt-3">
                   <div className="min-w-0 font-mono text-xs break-all text-muted-foreground/80">
                     <span className="block">Finding ID: {f.finding_id}</span>
-                    <span className="block">Requirement ID: {f.requirement_id}</span>
+                    <span className="block">
+                      {f.requirement_id === null
+                        ? `Fact lineage ID: ${f.fact_lineage_id}`
+                        : `Requirement ID: ${f.requirement_id}`}
+                    </span>
                   </div>
                   <div className="flex items-center gap-2">
                     {f.superseded_by_finding_id && (
@@ -149,7 +153,7 @@ export function AnalysisView({
                       variant="ghost"
                       size="sm"
                       className="text-foreground-secondary hover:text-foreground"
-                      aria-label={`Inspect evidence for ${name ?? f.requirement_id} (${f.operation === 'add' ? 'added' : f.operation === 'remove' ? 'removed' : 'updated'}, v${snapshots.find((s) => s.id === f.from_state_id)?.version ?? 'unknown'} → v${snapshots.find((s) => s.id === f.to_state_id)?.version ?? 'unknown'})`}
+                      aria-label={`Inspect evidence for ${name ?? f.requirement_id ?? f.fact_lineage_id} (${f.operation === 'add' ? 'added' : f.operation === 'remove' ? 'removed' : 'updated'}, v${snapshots.find((s) => s.id === f.from_state_id)?.version ?? 'unknown'} → v${snapshots.find((s) => s.id === f.to_state_id)?.version ?? 'unknown'})`}
                       onClick={(e) => onInspect(f.finding_id, e.currentTarget)}
                     >
                       <FileSearch aria-hidden="true" className="size-4" />

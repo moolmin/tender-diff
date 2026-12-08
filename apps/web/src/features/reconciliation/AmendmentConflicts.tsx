@@ -45,7 +45,9 @@ export function AmendmentConflicts({
         const inputs = Array.isArray(snapshot.inputs) ? snapshot.inputs.filter(isRecord) : [];
         const current = drafts[conflict.id] ?? { action: '', input: '', reason: '' };
         const conflictCode = String(reference.conflict_code ?? 'unknown');
-        const targetId = String(reference.target_requirement_id ?? 'unknown');
+        const targetId = String(
+          reference.target_requirement_id ?? reference.target_fact_id ?? 'unknown',
+        );
         const recordDecision = async () => {
           if (locks.current.has(conflict.id)) return;
           locks.current.add(conflict.id);

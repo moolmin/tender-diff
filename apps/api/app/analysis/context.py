@@ -1,7 +1,7 @@
 """Consistent reads and deterministic state-range change detection."""
 
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from uuid import UUID
 
 from pydantic import ValidationError
@@ -38,6 +38,7 @@ from app.reconciliation.reconstruction import (
     RequirementRevision,
     RevisionMembership,
     build_document_coverage,
+    fact_lineage,
     reconstruct_state,
     validate_review_issues,
 )
@@ -71,6 +72,8 @@ class AnalysisContext:
     reconstruction: ReconstructionResult
     current_issues: tuple[ReviewIssue, ...]
     current_coverage: tuple[DocumentCoverage, ...]
+    # Accepted-fact row identity (any replayed snapshot) -> its baseline fact row identity.
+    fact_lineage: dict[UUID, UUID] = field(default_factory=dict)
 
 
 def begin_analysis_read(session: Session) -> None:
@@ -467,4 +470,5 @@ def build_analysis_context(
         reconstruction=replay,
         current_issues=current_issues,
         current_coverage=current_coverage,
+        fact_lineage=fact_lineage(history),
     )

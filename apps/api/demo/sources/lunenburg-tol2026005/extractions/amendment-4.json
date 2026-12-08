@@ -1,0 +1,138 @@
+{
+  "output": {
+    "document_kind": "amendment",
+    "instructions": [],
+    "proposals": [
+      {
+        "category": "insurance_requirement",
+        "evidence": [
+          {
+            "page_number": 1,
+            "quote": "It is not necessary to submit a certificate of insurance at the time of proposal submission, however, the successful proponent shall obtain one.",
+            "section_hint": "Question 1 answer",
+            "table_context": null
+          }
+        ],
+        "intent": "clarify",
+        "issue": "Clarification was requested because Sections 3.0 and 1.14 appear to differ on when a certificate of insurance is required.",
+        "previous_value": null,
+        "proposed_value": "It is not necessary to submit a certificate of insurance at the time of proposal submission, however, the successful proponent shall obtain one.",
+        "section_hint": "Sections 3.0 and 1.14",
+        "target_description": "Certificate of insurance submission with the proposal",
+        "target_quote": "certificates of insurance be supplied along with the proposal form"
+      },
+      {
+        "category": "date",
+        "evidence": [
+          {
+            "page_number": 1,
+            "quote": "As you note, the start date will be dependent on the supply of production-ready artwork.",
+            "section_hint": "Question 2 answer",
+            "table_context": null
+          },
+          {
+            "page_number": 1,
+            "quote": "There is a parallel RFP for the content development at this time, when complete, a more accurate date will be given to the successful vendor of this RFP.",
+            "section_hint": "Question 2 answer",
+            "table_context": null
+          },
+          {
+            "page_number": 1,
+            "quote": "provide an expected time duration from the time of receipt of the artwork, with start date unknown at this time.",
+            "section_hint": "Question 2 answer",
+            "table_context": null
+          }
+        ],
+        "intent": "clarify",
+        "issue": "The artwork supply date was requested but is unknown at this time.",
+        "previous_value": null,
+        "proposed_value": "The start date will be dependent on the supply of production-ready artwork. A more accurate date will be given to the successful vendor when the parallel RFP for content development is complete; the start date is unknown at this time.",
+        "section_hint": "Section 3.0 Proposal Form",
+        "target_description": "Date production-ready artwork will be supplied",
+        "target_quote": "Can you tell me the date artwork will be supplied?"
+      },
+      {
+        "category": "submission_instruction",
+        "evidence": [
+          {
+            "page_number": 1,
+            "quote": "If possible, please provide an expected time duration from the time of receipt of the artwork, with start date unknown at this time.",
+            "section_hint": "Question 2 answer",
+            "table_context": null
+          }
+        ],
+        "intent": "add",
+        "issue": null,
+        "previous_value": null,
+        "proposed_value": "If possible, please provide an expected time duration from the time of receipt of the artwork, with start date unknown at this time.",
+        "section_hint": "Section 3.0 Proposal Form",
+        "target_description": "Project timeline in the proposal",
+        "target_quote": "a project timeline including a start and end time"
+      },
+      {
+        "category": "other_requirement",
+        "evidence": [
+          {
+            "page_number": 1,
+            "quote": "The mounting systems are standardized. Town staff will provide technical information/images of the existing system to the successful vendor.",
+            "section_hint": "Question 3 answer",
+            "table_context": null
+          }
+        ],
+        "intent": "clarify",
+        "issue": "Clarification was requested on whether the mounting systems are standardized or require inspection.",
+        "previous_value": null,
+        "proposed_value": "The mounting systems are standardized. Town staff will provide technical information/images of the existing system to the successful vendor.",
+        "section_hint": "Section 2.2 Scope of Work",
+        "target_description": "Compatibility with existing mounting systems",
+        "target_quote": "Are the mounting systems standardized or does this require the inspection of all the mounting systems currently in use?"
+      },
+      {
+        "category": "mandatory_requirement",
+        "evidence": [
+          {
+            "page_number": 1,
+            "quote": "Section 2.2 Scope of Work does not include the provision of proofs.",
+            "section_hint": "Question 4",
+            "table_context": null
+          },
+          {
+            "page_number": 1,
+            "quote": "Proofs are required, and PDF proofs are acceptable.",
+            "section_hint": "Question 4 answer",
+            "table_context": null
+          }
+        ],
+        "intent": "add",
+        "issue": null,
+        "previous_value": null,
+        "proposed_value": "Proofs are required, and PDF proofs are acceptable.",
+        "section_hint": "Section 2.2 Scope of Work",
+        "target_description": "Provision of proofs",
+        "target_quote": "Section 2.2 Scope of Work does not include the provision of proofs."
+      }
+    ]
+  },
+  "prompt_version": "procurement-extraction-v4",
+  "provider_metadata": {
+    "actual_model": "gpt-6.1-terra",
+    "cached_input_tokens": 1377,
+    "duration_seconds": 21.116926041955594,
+    "input_size_bytes": 52198,
+    "input_tokens": 1763,
+    "max_input_size_bytes": 26214400,
+    "max_output_tokens": 16384,
+    "outcome": "completed",
+    "output_tokens": 1672,
+    "provider": "openai",
+    "reasoning_tokens": 516,
+    "request_id": null,
+    "request_timeout_seconds": 120.0,
+    "requested_model": "gpt-6.1-terra",
+    "response_id": null,
+    "retry_limit": 0,
+    "total_tokens": 3435
+  },
+  "recorded_at": "2026-12-08T02:16:05.593821+00:00",
+  "source_sha256": "9fcc1823252db53650023d091183ae5c463df7ced4a272c5d76d81fb12e1515b"
+}
